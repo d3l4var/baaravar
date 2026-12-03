@@ -1,0 +1,179 @@
+# گزارش عیب‌یابی و رفع ایرادات — بارآور
+
+| فیلد | مقدار |
+|------|--------|
+| شناسه | DEBUG-001 |
+| تاریخ | ۱۴۰۵/۰۹/۱۲ |
+| وضعیت | رفع‌شده |
+| دامنه | Migrationهای ۰۰۰۱ تا ۰۰۱۲ |
+
+---
+
+## خلاصه
+
+در بازبینی سیستماتیک Migrationهای SQLite، **۵ عیب بحرانی و منطقی** شناسایی و رفع شد. تمام رفع‌ها با تست عملی در SQLite 3.53 تأیید شده‌اند.
+
+| عیب | شدت | فایل‌های affected | وضعیت |
+|------|------|-------------------|-------|
+| BUG-001: BOOLEAN در STRICT tables | بحرانی | تمام ۱۲ Migration | رفع‌شده |
+| BUG-002: Trigger stock_movements no_update | بالا | 0007 | رفع‌شده |
+| BUG-003: Trigger توازن سند | بالا | 0009 | رفع‌شده |
+| BUG-004: سلسله‌مراتب حساب‌ها | متوسط | 0005 | رفع‌شده |
+| BUG-005: UNIQUE در business_events | بحرانی | 0002 | رفع‌شده |
+
+---
+
+## BUG-001: BOOLEAN در STRICT tables (بحرانی)
+
+**تأثیر:** تمام Migrationها در زمان اجرا fail می‌شدند — هیچ جدولی ساخته نمی‌شد.
+
+**علت:** SQLite STRICT tables فقط این نوع‌ها را می‌پذیرند: `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, `ANY`. نوع `BOOLEAN` پشتیبانی نمی‌شود.
+
+**تأیید عملی:**
+```
+Python SQLite version: 3.53.1
+Test: CREATE TABLE test (is_active BOOLEAN) STRICT
+Result: FAILED: unknown datatype "BOOLEAN"
+```
+
+**رفع:** تمام `BOOLEAN` به `INTEGER` تغییر یافت (در ۷ فایل: 0001, 0002, 0003, 0004, 0005, 0008, 0010). فایل‌های 0006, 0007, 0009, 0011, 0012 اصلاً BOOLEAN نداشتند.
+
+**فایل‌های اصلاح‌شده:** 0001, 0002, 0003, 0004, 0005, 0008, 0010
+
+---
+
+## BUG-002: Trigger stock_movements no_update (بالا)
+
+**تأثیر:** Trigger فقط وقتی `id` تغییر می‌کرد abort می‌کرد — اما `id` هرگز تغییر نمی‌کند. نتیجه: تمام UPDATEها بی‌صورت از فیلتر عبور می‌کردند.
+
+**کد قدیم (معیوب):**
+```sql
+WHEN NEW.id <> OLD.id THEN RAISE(ABORT, ...)
+```
+
+**تأیید عملی:**
+```
+UPDATE stock_movements SET qty = 999 WHERE id = 'sm-1'
+Result: succeeded (BUG - should be blocked)
+```
+
+**رفع:**
+```sql
+CREATE TRIGGER trg_stock_movements_no_update
+BEFORE UPDATE ON stock_movements FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'stock_movements rows are immutable');
+END;
+```
+
+**تأیید پس از رفع:**
+```
+UPDATE blocked: OK
+DELETE blocked: OK
+```
+
+**فایل اصلاح‌شده:** 0007
+
+---
+
+## BUG-003: Trigger توازن سند (بالا)
+
+**تأثیر:** Trigger هیچ محافظتی ارائه نمی‌کرد. شرط `COUNT(*) = COUNT(*)` همیشه true بود، و مقایسه از فیلدهای `total_debit/total_credit` در `journal_entries` (که توسط Application تنظیم می‌شدند) انجام می‌شد، نه از `SUM(debit)` و `SUM(credit)` در `journal_lines`.
+
+**مشکل اضافی:** Trigger بعد از INSERT هر خط اجرا می‌شد، پس در وسط ثبت (وقتی هنوز همه خطوط ثبت نشده‌اند) به‌اشتباه abort می‌کرد.
+
+**رفع:**
+- Trigger به `AFTER UPDATE OF status` تغییر یافت
+- فقط وقتی `status` به `'posted'` تغییر می‌کند چک می‌کند
+- مقایسه از `SUM(debit)` و `SUM(credit)` در `journal_lines` انجام می‌شود
+- چک اضافی: سند بدون خطوط قطعی نشود
+
+**تأیید پس از رفع:**
+```
+Unbalanced entry (100 debit, 80 credit) → blocked from posting: OK
+Balanced entry (100 debit, 100 credit) → posted successfully: OK
+Draft with partial lines → allowed (no premature block): OK
+```
+
+**فایل اصلاح‌شده:** 0009
+
+---
+
+## BUG-004: سلسله‌مراتب حساب‌ها (متوسط)
+
+**تأثیر:** حساب `acc-4100` به‌اشتباه 'فروش کالا' نام‌گذاری شده بود (باید 'کاهنده‌های درآمد' باشد). حساب `acc-4101` با `parent_id='acc-4100'` (level 2) اما `level=2` تعریف شده بود (باید level 3 باشد).
+
+**تضاد با سند:** `ACCOUNTING_RULES.md` بخش ۲ می‌گوید:
+- ۴۱۰۰ = کاهنده‌های درآمد (contra revenue)
+- ۴۱۰۰ شامل: تخفیف فروش، برگشت از فروش
+
+**رفع:**
+| قدیم | جدید |
+|------|------|
+| acc-4100 = 'فروش کالا' (revenue, level 2) | acc-4001 = 'فروش کالا' (revenue, level 2) — NEW |
+| acc-4101 = 'برگشت از فروش' (level 2 — WRONG) | acc-4100 = 'کاهنده‌های درآمد' (contra_revenue, level 2) |
+| — | acc-4101 = 'برگشت از فروش' (level 3) — FIXED |
+| — | acc-4102 = 'تخفیف فروش' (level 3) — NEW |
+
+**فایل اصلاح‌شده:** 0005
+
+---
+
+## BUG-005: UNIQUE در business_events (بحرانی)
+
+**تأثیر:** `UNIQUE (source_document_id, source_document_type)` مانع از ایجاد رویداد `sale.reversed` برای سندی می‌شد که قبلاً رویداد `sale.posted` داشت. این یعنی معکوس کردن فروش غیرممکن بود!
+
+**تأیید عملی:**
+```
+INSERT sale.posted for sale-001: OK
+INSERT sale.reversed for sale-001: FAILED - UNIQUE constraint
+```
+
+**رفع:** `UNIQUE (source_document_id, source_document_type)` حذف شد. کنترل یکتایی از طریق `UNIQUE (idempotency_key)` انجام می‌شود که مختص هر عملیات است.
+
+**تأیید پس از رفع:**
+```
+posted event for sale-001: OK
+reversed event for sale-001: OK (no conflict)
+```
+
+**فایل اصلاح‌شده:** 0002
+
+---
+
+## تست جامع نهایی
+
+تمام رفع‌ها در یک تست یکپارچه تأیید شدند:
+
+```
+=== Comprehensive Migration Fix Test ===
+
+1. Migration 0001 (fixed)
+   OK - tables created without BOOLEAN
+
+2. Migration 0002 (fixed - no UNIQUE on source)
+   OK - posted + reversed events for same sale allowed
+
+3. Migration 0007 (fixed trigger)
+   OK - UPDATE blocked (immutable)
+   OK - DELETE blocked
+
+4. Migration 0009 (fixed balance trigger)
+   OK - unbalanced entry blocked from posting
+   OK - balanced entry posted successfully
+
+=== ALL CRITICAL BUGS FIXED ===
+```
+
+---
+
+## نتیجه‌گیری
+
+- **۵ عیب** شناسایی و رفع شد
+- **۷ فایل Migration** به‌روزرسانی شد
+- تمام رفع‌ها با **تست عملی SQLite 3.53** تأیید شدند
+- Migrationها اکنون **قابل اجرا** هستند و منطق‌های محافظتی به‌درستی کار می‌کنند
+
+---
+
+*تاریخ بازبینی: ۱۴۰۵/۰۹/۱۲ — نسخه پس از رفع عیوب*
