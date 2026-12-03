@@ -337,3 +337,50 @@ func TestDeletePurchaseDraftOnly(t *testing.T) {
 		t.Fatal("posted purchase must not be deletable")
 	}
 }
+
+// PURD-005: ویرایش پیش‌نویس خرید مبالغ را بازمحاسبه می‌کند و اثر انبار ندارد
+func TestPurchaseDraftEdit(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-PD5", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	svc := purchasing.New(db)
+
+	purchaseID, _, err := svc.CreateDraft(context.Background(), purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 2, UnitPrice: 50000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if err := svc.AddItem(context.Background(), purchaseID, purchasing.Item{
+		ProductID: productID, Quantity: 2, UnitPrice: 60000,
+	}); err != nil {
+		t.Fatalf("cannot add item: %v", err)
+	}
+	var total int64
+	if err := db.QueryRow(`SELECT total FROM purchases WHERE id = ?`, purchaseID).Scan(&total); err != nil {
+		t.Fatalf("cannot read draft: %v", err)
+	}
+	if total != 220000 {
+		t.Fatalf("expected total 220000, got %d", total)
+	}
+	if got := stockOf(t, db, productID); got != 0 {
+		t.Fatalf("draft editing must not move stock, got %d", got)
+	}
+
+	var itemID string
+	if err := db.QueryRow(`SELECT id FROM purchase_items WHERE purchase_id = ? ORDER BY line_order LIMIT 1`, purchaseID).
+		Scan(&itemID); err != nil {
+		t.Fatalf("cannot read item: %v", err)
+	}
+	if err := svc.RemoveItem(context.Background(), purchaseID, itemID); err != nil {
+		t.Fatalf("cannot remove item: %v", err)
+	}
+	if err := db.QueryRow(`SELECT total FROM purchases WHERE id = ?`, purchaseID).Scan(&total); err != nil {
+		t.Fatalf("cannot read draft: %v", err)
+	}
+	if total != 120000 {
+		t.Fatalf("expected total 120000, got %d", total)
+	}
+}

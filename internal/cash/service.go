@@ -39,11 +39,11 @@ type Request struct {
 
 // Result نتیجه تراکنش نقدی
 type Result struct {
-	TransactionID string
-	EventID       string
-	Allocated     int64
-	Unallocated   int64
-	PrepaymentID  string
+	TransactionID string `json:"transactionId"`
+	EventID       string `json:"eventId"`
+	Allocated     int64  `json:"allocated"`
+	Unallocated   int64  `json:"unallocated"`
+	PrepaymentID  string `json:"prepaymentId"`
 }
 
 // Service سرویس صندوق

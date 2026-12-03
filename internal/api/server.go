@@ -1,0 +1,541 @@
+// Package api — API محلی REST بارآور
+//
+// این لایه فقط قراردادهای سرویس‌های دامنه را به HTTP نگاشت می‌کند و هیچ منطق
+// کسب‌وکار مستقلی ندارد؛ همه عملیات از مسیر سرویس‌های دامنه انجام می‌شود.
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/d3l4var/baaravar/internal/cash"
+	"github.com/d3l4var/baaravar/internal/closing"
+	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/products"
+	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/reporting"
+	"github.com/d3l4var/baaravar/internal/sales"
+)
+
+// Server سرور API محلی
+type Server struct {
+	db     *sql.DB
+	sales  *sales.Service
+	purch  *purchasing.Service
+	prod   *products.Service
+	cash   *cash.Service
+	report *reporting.Service
+	closer *closing.Service
+}
+
+// New ایجاد سرور
+func New(db *sql.DB) *Server {
+	return &Server{
+		db:     db,
+		sales:  sales.New(db),
+		purch:  purchasing.New(db),
+		prod:   products.New(db),
+		cash:   cash.New(db),
+		report: reporting.New(db),
+		closer: closing.New(db),
+	}
+}
+
+// Handler مسیرها را با میان‌افزار برمی‌گرداند.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
+	mux.HandleFunc("GET /api/reports/pnl", s.handlePnL)
+	mux.HandleFunc("GET /api/reports/trial-balance", s.handleTrialBalance)
+	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
+	mux.HandleFunc("GET /api/reports/low-stock", s.handleLowStock)
+
+	mux.HandleFunc("POST /api/sales/drafts", s.handleCreateSaleDraft)
+	mux.HandleFunc("POST /api/sales/{id}/post", s.handlePostSale)
+	mux.HandleFunc("POST /api/sales/{id}/items", s.handleAddSaleItem)
+	mux.HandleFunc("DELETE /api/sales/{id}/items/{itemId}", s.handleRemoveSaleItem)
+	mux.HandleFunc("DELETE /api/sales/{id}", s.handleDeleteSaleDraft)
+
+	mux.HandleFunc("POST /api/purchases/drafts", s.handleCreatePurchaseDraft)
+	mux.HandleFunc("POST /api/purchases/{id}/post", s.handlePostPurchase)
+	mux.HandleFunc("DELETE /api/purchases/{id}", s.handleDeletePurchaseDraft)
+
+	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
+	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
+
+	mux.HandleFunc("GET /api/periods", s.handlePeriods)
+	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
+	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
+
+	return withRecover(withJSON(withLogging(mux)))
+}
+
+// --- میان‌افزارها ---
+
+func withJSON(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s (%s)", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+func withRecover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("panic: %v", rec)
+				writeError(w, http.StatusInternalServerError, "internal_error", "خطای غیرمنتظره در سرور")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// --- کمکی‌ها ---
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.WriteHeader(status)
+	if payload == nil {
+		return
+	}
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		log.Printf("cannot encode response: %v", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]string{"code": code, "message": message})
+}
+
+// writeDomainError خطای دامنه را به کد وضعیت HTTP نگاشت می‌کند.
+func writeDomainError(w http.ResponseWriter, err error) {
+	var de *domainerrors.DomainError
+	if !errors.As(err, &de) {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	status := http.StatusInternalServerError
+	switch de.Code {
+	case domainerrors.CodeValidationFailed, domainerrors.CodeConversionInvalid:
+		status = http.StatusBadRequest
+	case domainerrors.CodeNotFound, domainerrors.CodeProductNotFound,
+		domainerrors.CodeDocumentNotFound, domainerrors.CodeAccountNotFound,
+		domainerrors.CodeCashAccountNotFound, domainerrors.CodeCustomerNotFound,
+		domainerrors.CodeSupplierNotFound, domainerrors.CodeStockNotFound:
+		status = http.StatusNotFound
+	case domainerrors.CodeConflict, domainerrors.CodeDuplicateEffect,
+		domainerrors.CodePostedDocImmutable, domainerrors.CodePeriodClosed,
+		domainerrors.CodeValuationPending:
+		status = http.StatusConflict
+	case domainerrors.CodeAllocationExceeds, domainerrors.CodeReturnExceedsOrig,
+		domainerrors.CodeUnbalancedJournal, domainerrors.CodeInsufficientStock:
+		status = http.StatusUnprocessableEntity
+	}
+	writeJSON(w, status, map[string]string{
+		"code":    string(de.Code),
+		"message": de.Message,
+		"detail":  de.Detail,
+	})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	defer r.Body.Close()
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "بدنه درخواست معتبر نیست: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// --- سلامت ---
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	var version string
+	if err := s.db.QueryRowContext(r.Context(), "SELECT sqlite_version()").Scan(&version); err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	var migrations int
+	_ = s.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM schema_migrations").Scan(&migrations)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"sqlite":     version,
+		"migrations": migrations,
+	})
+}
+
+// --- کالا و بارکد ---
+
+func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
+	m, err := s.prod.LookupByBarcode(r.Context(), r.PathValue("barcode"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// --- گزارش‌ها ---
+
+func (s *Server) handlePnL(w http.ResponseWriter, r *http.Request) {
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+	p, err := s.report.ProfitAndLoss(r.Context(), from, to)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) handleTrialBalance(w http.ResponseWriter, r *http.Request) {
+	asOf := r.URL.Query().Get("asOf")
+	if asOf == "" {
+		asOf = "9999-12-31"
+	}
+	rows, err := s.report.TrialBalance(r.Context(), asOf)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var debit, credit int64
+	for _, row := range rows {
+		debit += row.Debit
+		credit += row.Credit
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"accounts":    rows,
+		"totalDebit":  debit,
+		"totalCredit": credit,
+		"balanced":    debit == credit,
+	})
+}
+
+func (s *Server) handleStock(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.report.StockOnHand(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleLowStock(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.report.LowStock(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+// --- فروش ---
+
+type itemPayload struct {
+	ProductID    string `json:"productId"`
+	Quantity     int64  `json:"quantity"`
+	UnitPrice    int64  `json:"unitPrice"`
+	LineDiscount int64  `json:"lineDiscount"`
+}
+
+type saleDraftPayload struct {
+	CustomerID    string        `json:"customerId"`
+	FinancialDate string        `json:"financialDate"`
+	Items         []itemPayload `json:"items"`
+	PaidTotal     int64         `json:"paidTotal"`
+	Notes         string        `json:"notes"`
+}
+
+func toSaleItems(items []itemPayload) []sales.Item {
+	out := make([]sales.Item, 0, len(items))
+	for _, it := range items {
+		out = append(out, sales.Item{
+			ProductID: it.ProductID, Quantity: it.Quantity,
+			UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount,
+		})
+	}
+	return out
+}
+
+func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
+	var payload saleDraftPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	id, docNo, err := s.sales.CreateDraft(r.Context(), sales.SaleRequest{
+		CustomerID: payload.CustomerID, FinancialDate: payload.FinancialDate,
+		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"saleId": id, "documentNo": docNo})
+}
+
+func (s *Server) handlePostSale(w http.ResponseWriter, r *http.Request) {
+	res, err := s.sales.PostDraft(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAddSaleItem(w http.ResponseWriter, r *http.Request) {
+	var payload itemPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	if err := s.sales.AddItem(r.Context(), r.PathValue("id"), sales.Item{
+		ProductID: payload.ProductID, Quantity: payload.Quantity,
+		UnitPrice: payload.UnitPrice, LineDiscount: payload.LineDiscount,
+	}); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (s *Server) handleRemoveSaleItem(w http.ResponseWriter, r *http.Request) {
+	if err := s.sales.RemoveItem(r.Context(), r.PathValue("id"), r.PathValue("itemId")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
+	if err := s.sales.DeleteDraft(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+// --- خرید ---
+
+type purchaseDraftPayload struct {
+	SupplierID    string        `json:"supplierId"`
+	FinancialDate string        `json:"financialDate"`
+	Items         []itemPayload `json:"items"`
+	PaidTotal     int64         `json:"paidTotal"`
+	Notes         string        `json:"notes"`
+}
+
+func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Request) {
+	var payload purchaseDraftPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	items := make([]purchasing.Item, 0, len(payload.Items))
+	for _, it := range payload.Items {
+		items = append(items, purchasing.Item{
+			ProductID: it.ProductID, Quantity: it.Quantity,
+			UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount,
+		})
+	}
+	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
+		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
+		Items: items, PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"purchaseId": id, "documentNo": docNo})
+}
+
+func (s *Server) handlePostPurchase(w http.ResponseWriter, r *http.Request) {
+	res, err := s.purch.PostDraft(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDeletePurchaseDraft(w http.ResponseWriter, r *http.Request) {
+	if err := s.purch.DeleteDraft(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+// --- صندوق ---
+
+type allocationPayload struct {
+	ReceivableID string `json:"receivableId"`
+	PayableID    string `json:"payableId"`
+	Amount       int64  `json:"amount"`
+}
+
+type cashPayload struct {
+	CashAccountID string              `json:"cashAccountId"`
+	ContactID     string              `json:"contactId"`
+	Amount        int64               `json:"amount"`
+	FinancialDate string              `json:"financialDate"`
+	Description   string              `json:"description"`
+	Allocations   []allocationPayload `json:"allocations"`
+}
+
+func toAllocations(in []allocationPayload) []cash.Allocation {
+	out := make([]cash.Allocation, 0, len(in))
+	for _, a := range in {
+		out = append(out, cash.Allocation{ReceivableID: a.ReceivableID, PayableID: a.PayableID, Amount: a.Amount})
+	}
+	return out
+}
+
+func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
+	var payload cashPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.cash.Receive(r.Context(), cash.Request{
+		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
+		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
+		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
+	var payload cashPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.cash.Pay(r.Context(), cash.Request{
+		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
+		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
+		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+// --- دوره مالی ---
+
+func (s *Server) handlePeriods(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT id, name, start_date, end_date, status, is_current FROM fiscal_periods ORDER BY start_date`)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	type period struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		StartDate string `json:"startDate"`
+		EndDate   string `json:"endDate"`
+		Status    string `json:"status"`
+		IsCurrent bool   `json:"isCurrent"`
+	}
+	var out []period
+	for rows.Next() {
+		var p period
+		var isCurrent int
+		if err := rows.Scan(&p.ID, &p.Name, &p.StartDate, &p.EndDate, &p.Status, &isCurrent); err != nil {
+			writeError(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		p.IsCurrent = isCurrent == 1
+		out = append(out, p)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type periodActionPayload struct {
+	Reason string `json:"reason"`
+	User   string `json:"user"`
+}
+
+func (s *Server) handleClosePeriod(w http.ResponseWriter, r *http.Request) {
+	var payload periodActionPayload
+	if r.ContentLength > 0 && !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.closer.Close(r.Context(), r.PathValue("id"), payload.Reason, payload.User)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleReopenPeriod(w http.ResponseWriter, r *http.Request) {
+	var payload periodActionPayload
+	if r.ContentLength > 0 && !decodeJSON(w, r, &payload) {
+		return
+	}
+	if err := s.closer.Reopen(r.Context(), r.PathValue("id"), payload.Reason, payload.User); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusNoContent, nil)
+}
+
+// ListenAndServe سرور را روی پورت مشخص اجرا می‌کند.
+func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("server error: %w", err)
+	}
+	return nil
+}
+
+// parseInt برای پارامترهای عددی اختیاری
+func parseInt(s string, def int64) int64 {
+	if s == "" {
+		return def
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return def
+	}
+	return v
+}

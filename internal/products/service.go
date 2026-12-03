@@ -46,16 +46,16 @@ type Product struct {
 
 // Match نتیجه جست‌وجوی بارکد
 type Match struct {
-	ProductID         string
-	SKU               string
-	Name              string
-	ProductUnitRowID  string
-	UnitID            string
-	UnitName          string
-	FactorNumerator   int64
-	FactorDenominator int64
-	SalePrice         int64
-	HasPrice          bool
+	ProductID         string `json:"productId"`
+	SKU               string `json:"sku"`
+	Name              string `json:"name"`
+	ProductUnitRowID  string `json:"productUnitRowId"`
+	UnitID            string `json:"unitId"`
+	UnitName          string `json:"unitName"`
+	FactorNumerator   int64  `json:"factorNumerator"`
+	FactorDenominator int64  `json:"factorDenominator"`
+	SalePrice         int64  `json:"salePrice"`
+	HasPrice          bool   `json:"hasPrice"`
 }
 
 // Service سرویس کالا

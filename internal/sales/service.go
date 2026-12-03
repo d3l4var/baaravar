@@ -42,16 +42,16 @@ type SaleRequest struct {
 
 // Result نتیجه ثبت فروش
 type Result struct {
-	SaleID      string
-	DocumentNo  string
-	EventID     string
-	Subtotal    int64
-	Discount    int64
-	Total       int64
-	Paid        int64
-	Due         int64
-	Cost        int64
-	Provisional bool
+	SaleID      string `json:"saleId"`
+	DocumentNo  string `json:"documentNo"`
+	EventID     string `json:"eventId"`
+	Subtotal    int64  `json:"subtotal"`
+	Discount    int64  `json:"discount"`
+	Total       int64  `json:"total"`
+	Paid        int64  `json:"paid"`
+	Due         int64  `json:"due"`
+	Cost        int64  `json:"cost"`
+	Provisional bool   `json:"provisional"`
 }
 
 // ReturnItem قلم برگشت از فروش
@@ -71,10 +71,10 @@ type ReturnRequest struct {
 
 // ReturnResult نتیجه برگشت
 type ReturnResult struct {
-	ReturnID      string
-	DocumentNo    string
-	ReturnTotal   int64
-	RecoveredCost int64
+	ReturnID      string `json:"returnId"`
+	DocumentNo    string `json:"documentNo"`
+	ReturnTotal   int64  `json:"returnTotal"`
+	RecoveredCost int64  `json:"recoveredCost"`
 }
 
 // Service سرویس فروش
@@ -217,6 +217,143 @@ func (s *Service) PostDraft(ctx context.Context, saleID string) (Result, error) 
 		return Result{}, err
 	}
 	return result, nil
+}
+
+// AddItem یک قلم به پیش‌نویس اضافه می‌کند و مبالغ را بازمحاسبه می‌کند.
+func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
+	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
+	}
+	if item.Quantity*item.UnitPrice-item.LineDiscount < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف سطر از مبلغ سطر بیشتر است")
+	}
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDraft(ctx, tx, saleID); err != nil {
+			return err
+		}
+		name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, item.ProductID)
+		if err != nil {
+			return err
+		}
+		var order int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(line_order), 0) + 1 FROM sale_items WHERE sale_id = ?`, saleID).
+			Scan(&order); err != nil {
+			return fmt.Errorf("cannot compute line order: %w", err)
+		}
+		lineTotal := item.Quantity*item.UnitPrice - item.LineDiscount
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sale_items
+			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
+			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
+			  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'pending', 0, ?)`,
+			ids.New("si"), saleID, order, item.ProductID, unitID, name, sku, unitName,
+			item.Quantity, item.Quantity, item.UnitPrice, item.LineDiscount, lineTotal,
+			time.Now().UTC().UnixMilli(),
+		); err != nil {
+			return fmt.Errorf("cannot insert sale item: %w", err)
+		}
+		return s.recomputeDraft(ctx, tx, saleID)
+	})
+}
+
+// RemoveItem یک قلم را از پیش‌نویس حذف می‌کند و مبالغ را بازمحاسبه می‌کند.
+func (s *Service) RemoveItem(ctx context.Context, saleID, saleItemID string) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDraft(ctx, tx, saleID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			`DELETE FROM sale_items WHERE id = ? AND sale_id = ?`, saleItemID, saleID)
+		if err != nil {
+			return fmt.Errorf("cannot delete sale item: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("cannot read affected rows: %w", err)
+		}
+		if n == 0 {
+			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+				"قلم فاکتور یافت نشد", saleItemID)
+		}
+		return s.recomputeDraft(ctx, tx, saleID)
+	})
+}
+
+// recomputeDraft مبالغ پیش‌نویس را از اقلام بازمحاسبه می‌کند.
+func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string) error {
+	var subtotal, discount int64
+	rows, err := tx.QueryContext(ctx,
+		`SELECT quantity, unit_price, line_discount FROM sale_items WHERE sale_id = ?`, saleID)
+	if err != nil {
+		return fmt.Errorf("cannot read draft items: %w", err)
+	}
+	var qty, price, lineDiscount int64
+	var count int
+	for rows.Next() {
+		if err := rows.Scan(&qty, &price, &lineDiscount); err != nil {
+			rows.Close()
+			return fmt.Errorf("cannot scan draft item: %w", err)
+		}
+		subtotal += qty * price
+		discount += lineDiscount
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if count == 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید")
+	}
+
+	total := subtotal - discount
+	var paid int64
+	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM sales WHERE id = ?`, saleID).Scan(&paid); err != nil {
+		return fmt.Errorf("cannot read draft: %w", err)
+	}
+	if paid > total {
+		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مبلغ پرداختی از مبلغ جدید فاکتور بیشتر است",
+			fmt.Sprintf("پرداخت: %d، مبلغ: %d", paid, total))
+	}
+	due := total - paid
+	paymentStatus := "unpaid"
+	switch {
+	case due == 0:
+		paymentStatus = "paid"
+	case paid > 0:
+		paymentStatus = "partial"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sales
+		    SET subtotal = ?, discount_total = ?, total = ?, due_total = ?,
+		        payment_status = ?, updated_at = ?
+		  WHERE id = ?`,
+		subtotal, discount, total, due, paymentStatus, time.Now().UTC().UnixMilli(), saleID); err != nil {
+		return fmt.Errorf("cannot update draft totals: %w", err)
+	}
+	return nil
+}
+
+// requireDraft اطمینان می‌دهد سند در وضعیت پیش‌نویس است.
+func requireDraft(ctx context.Context, tx *sql.Tx, saleID string) error {
+	var status string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT document_status FROM sales WHERE id = ?`, saleID).Scan(&status); err != nil {
+		if err == sql.ErrNoRows {
+			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور یافت نشد", saleID)
+		}
+		return fmt.Errorf("cannot load sale: %w", err)
+	}
+	if status != "draft" {
+		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+			"ویرایش فقط برای پیش‌نویس مجاز است", status)
+	}
+	return nil
 }
 
 // DeleteDraft پیش‌نویس را حذف می‌کند. سند قطعی هرگز حذف نمی‌شود.

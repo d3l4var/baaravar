@@ -40,15 +40,15 @@ type PurchaseRequest struct {
 
 // Result نتیجه ثبت خرید
 type Result struct {
-	PurchaseID     string
-	DocumentNo     string
-	EventID        string
-	Subtotal       int64
-	Discount       int64
-	Total          int64
-	Paid           int64
-	Due            int64
-	CostAdjustment int64 // تعدیل بهای تمام‌شده ناشی از تسویه کسری
+	PurchaseID     string `json:"purchaseId"`
+	DocumentNo     string `json:"documentNo"`
+	EventID        string `json:"eventId"`
+	Subtotal       int64  `json:"subtotal"`
+	Discount       int64  `json:"discount"`
+	Total          int64  `json:"total"`
+	Paid           int64  `json:"paid"`
+	Due            int64  `json:"due"`
+	CostAdjustment int64  `json:"costAdjustment"` // تعدیل بهای تمام‌شده ناشی از تسویه کسری
 }
 
 // Service سرویس خرید
@@ -176,6 +176,142 @@ func (s *Service) PostDraft(ctx context.Context, purchaseID string) (Result, err
 		return Result{}, err
 	}
 	return result, nil
+}
+
+// AddItem یک قلم به پیش‌نویس خرید اضافه می‌کند و مبالغ را بازمحاسبه می‌کند.
+func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) error {
+	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
+	}
+	if item.Quantity*item.UnitPrice-item.LineDiscount < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف سطر از مبلغ سطر بیشتر است")
+	}
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDraftPurchase(ctx, tx, purchaseID); err != nil {
+			return err
+		}
+		name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, item.ProductID)
+		if err != nil {
+			return err
+		}
+		var order int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(line_order), 0) + 1 FROM purchase_items WHERE purchase_id = ?`, purchaseID).
+			Scan(&order); err != nil {
+			return fmt.Errorf("cannot compute line order: %w", err)
+		}
+		lineTotal := item.Quantity*item.UnitPrice - item.LineDiscount
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO purchase_items
+			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
+			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
+			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
+			  returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?)`,
+			ids.New("pi"), purchaseID, order, item.ProductID, unitID, name, sku, unitName,
+			item.Quantity, item.Quantity, item.UnitPrice, item.LineDiscount, lineTotal,
+			time.Now().UTC().UnixMilli(),
+		); err != nil {
+			return fmt.Errorf("cannot insert purchase item: %w", err)
+		}
+		return s.recomputeDraft(ctx, tx, purchaseID)
+	})
+}
+
+// RemoveItem یک قلم را از پیش‌نویس خرید حذف می‌کند.
+func (s *Service) RemoveItem(ctx context.Context, purchaseID, purchaseItemID string) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDraftPurchase(ctx, tx, purchaseID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			`DELETE FROM purchase_items WHERE id = ? AND purchase_id = ?`, purchaseItemID, purchaseID)
+		if err != nil {
+			return fmt.Errorf("cannot delete purchase item: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("cannot read affected rows: %w", err)
+		}
+		if n == 0 {
+			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+				"قلم فاکتور یافت نشد", purchaseItemID)
+		}
+		return s.recomputeDraft(ctx, tx, purchaseID)
+	})
+}
+
+func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID string) error {
+	var subtotal, discount int64
+	rows, err := tx.QueryContext(ctx,
+		`SELECT quantity, unit_price, line_discount FROM purchase_items WHERE purchase_id = ?`, purchaseID)
+	if err != nil {
+		return fmt.Errorf("cannot read draft items: %w", err)
+	}
+	var qty, price, lineDiscount int64
+	var count int
+	for rows.Next() {
+		if err := rows.Scan(&qty, &price, &lineDiscount); err != nil {
+			rows.Close()
+			return fmt.Errorf("cannot scan draft item: %w", err)
+		}
+		subtotal += qty * price
+		discount += lineDiscount
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if count == 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید")
+	}
+
+	total := subtotal - discount
+	var paid int64
+	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM purchases WHERE id = ?`, purchaseID).Scan(&paid); err != nil {
+		return fmt.Errorf("cannot read draft: %w", err)
+	}
+	if paid > total {
+		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مبلغ پرداختی از مبلغ جدید فاکتور بیشتر است",
+			fmt.Sprintf("پرداخت: %d، مبلغ: %d", paid, total))
+	}
+	due := total - paid
+	paymentStatus := "unpaid"
+	switch {
+	case due == 0:
+		paymentStatus = "paid"
+	case paid > 0:
+		paymentStatus = "partial"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE purchases
+		    SET subtotal = ?, discount_total = ?, total = ?, due_total = ?,
+		        payment_status = ?, updated_at = ?
+		  WHERE id = ?`,
+		subtotal, discount, total, due, paymentStatus, time.Now().UTC().UnixMilli(), purchaseID); err != nil {
+		return fmt.Errorf("cannot update draft totals: %w", err)
+	}
+	return nil
+}
+
+func requireDraftPurchase(ctx context.Context, tx *sql.Tx, purchaseID string) error {
+	var status string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT invoice_status FROM purchases WHERE id = ?`, purchaseID).Scan(&status); err != nil {
+		if err == sql.ErrNoRows {
+			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور خرید یافت نشد", purchaseID)
+		}
+		return fmt.Errorf("cannot load purchase: %w", err)
+	}
+	if status != "draft" {
+		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+			"ویرایش فقط برای پیش‌نویس مجاز است", status)
+	}
+	return nil
 }
 
 // DeleteDraft پیش‌نویس را حذف می‌کند. سند قطعی هرگز حذف نمی‌شود.

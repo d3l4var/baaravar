@@ -8,9 +8,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -33,7 +36,7 @@ func main() {
 	case "migrate":
 		handleMigrate()
 	case "serve":
-		fmt.Println("[baravar] سرور API — هنوز پیاده‌سازی نشده")
+		handleServe()
 	case "version":
 		fmt.Printf("baravar %s\n", version)
 	case "health-check":
@@ -312,6 +315,27 @@ func handleLookup() {
 		fmt.Printf("قیمت فروش جاری: %s\n", rial(m.SalePrice))
 	} else {
 		fmt.Println("قیمت فروش ثبت نشده است")
+	}
+}
+
+// handleServe سرور API محلی را اجرا می‌کند.
+func handleServe() {
+	port := flagValue("--port", "8080")
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fmt.Printf("بارآور — سرور API محلی روی http://127.0.0.1:%s\n", port)
+	if err := api.New(db).ListenAndServe(ctx, "127.0.0.1:"+port); err != nil {
+		fmt.Fprintf(os.Stderr, "خطای سرور: %v\n", err)
+		os.Exit(1)
 	}
 }
 

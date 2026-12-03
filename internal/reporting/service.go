@@ -20,16 +20,16 @@ func New(db *sql.DB) *Service { return &Service{db: db} }
 
 // PnL صورت سود و زیان دوره
 type PnL struct {
-	From            string
-	To              string
-	Revenue         int64 // درآمد فروش خالص (اعتبار − بدهکار حساب ۴۰۰۱)
-	SalesReturns    int64 // برگشت از فروش (۴۱۰۱)
-	SalesDiscounts  int64 // تخفیف فروش (۴۱۰۲)
-	NetRevenue      int64 // درآمد خالص
-	COGS            int64 // بهای کالای فروش‌رفته خالص (۵۰۰۱)
-	GrossProfit     int64 // سود ناخالص
-	ProvisionalCost int64 // بهای موقت حل‌نشده
-	HasProvisional  bool
+	From            string `json:"from"`
+	To              string `json:"to"`
+	Revenue         int64  `json:"revenue"`         // درآمد فروش خالص (اعتبار − بدهکار حساب ۴۰۰۱)
+	SalesReturns    int64  `json:"salesReturns"`    // برگشت از فروش (۴۱۰۱)
+	SalesDiscounts  int64  `json:"salesDiscounts"`  // تخفیف فروش (۴۱۰۲)
+	NetRevenue      int64  `json:"netRevenue"`      // درآمد خالص
+	COGS            int64  `json:"cogs"`            // بهای کالای فروش‌رفته خالص (۵۰۰۱)
+	GrossProfit     int64  `json:"grossProfit"`     // سود ناخالص
+	ProvisionalCost int64  `json:"provisionalCost"` // بهای موقت حل‌نشده
+	HasProvisional  bool   `json:"hasProvisional"`
 }
 
 // ProfitAndLoss صورت سود و زیان بازه را از دفتر کل می‌سازد.
@@ -61,11 +61,11 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 
 // AccountBalance مانده یک حساب در تراز آزمایشی
 type AccountBalance struct {
-	Code    string
-	Name    string
-	Debit   int64
-	Credit  int64
-	Balance int64 // بدهکار − بستانکار
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Debit   int64  `json:"debit"`
+	Credit  int64  `json:"credit"`
+	Balance int64  `json:"balance"` // بدهکار − بستانکار
 }
 
 // TrialBalance تراز آزمایشی تا تاریخ مشخص را برمی‌گرداند.
@@ -98,13 +98,13 @@ func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalan
 
 // StockRow یک ردیف گزارش موجودی
 type StockRow struct {
-	ProductID string
-	SKU       string
-	Name      string
-	Quantity  int64
-	Value     int64
-	MinStock  int64
-	BelowMin  bool
+	ProductID string `json:"productId"`
+	SKU       string `json:"sku"`
+	Name      string `json:"name"`
+	Quantity  int64  `json:"quantity"`
+	Value     int64  `json:"value"`
+	MinStock  int64  `json:"minStock"`
+	BelowMin  bool   `json:"belowMin"`
 }
 
 // StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
@@ -226,9 +226,9 @@ func (s *Service) accountNet(ctx context.Context, from, to string, codes []strin
 
 // SalesDaily خلاصه فروش روزانه (برای داشبورد)
 type SalesDaily struct {
-	Date  string
-	Count int64
-	Total int64
+	Date  string `json:"date"`
+	Count int64  `json:"count"`
+	Total int64  `json:"total"`
 }
 
 // DailySales خلاصه فروش هر روز در بازه را برمی‌گرداند.

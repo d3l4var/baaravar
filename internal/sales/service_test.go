@@ -503,3 +503,76 @@ func TestDeleteDraftOnly(t *testing.T) {
 		t.Fatal("posted sale must not be deletable")
 	}
 }
+
+// DRAFT-005: افزودن/حذف قلم پیش‌نویس، مبالغ را بازمحاسبه می‌کند
+func TestDraftEditRecalculatesTotals(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-D5", "کالا", costing.MethodMovingAverage)
+	otherID := testsupport.CreateProduct(t, db, "SKU-D5B", "کالای دوم", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-D5")
+	seedStock(t, db, otherID, 10, 50000, "P-D5B")
+
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	svc := sales.New(db)
+	saleID, _, err := svc.CreateDraft(context.Background(), sales.SaleRequest{
+		CustomerID:    customerID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 100000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+
+	if err := svc.AddItem(context.Background(), saleID, sales.Item{
+		ProductID: otherID, Quantity: 3, UnitPrice: 60000,
+	}); err != nil {
+		t.Fatalf("cannot add item: %v", err)
+	}
+	var total, due int64
+	if err := db.QueryRow(`SELECT total, due_total FROM sales WHERE id = ?`, saleID).Scan(&total, &due); err != nil {
+		t.Fatalf("cannot read draft: %v", err)
+	}
+	if total != 380000 || due != 380000 {
+		t.Fatalf("expected total/due 380000, got %d/%d", total, due)
+	}
+
+	var itemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ? ORDER BY line_order LIMIT 1`, saleID).
+		Scan(&itemID); err != nil {
+		t.Fatalf("cannot read item: %v", err)
+	}
+	if err := svc.RemoveItem(context.Background(), saleID, itemID); err != nil {
+		t.Fatalf("cannot remove item: %v", err)
+	}
+	if err := db.QueryRow(`SELECT total, due_total FROM sales WHERE id = ?`, saleID).Scan(&total, &due); err != nil {
+		t.Fatalf("cannot read draft: %v", err)
+	}
+	if total != 180000 || due != 180000 {
+		t.Fatalf("expected total/due 180000, got %d/%d", total, due)
+	}
+	if got := stockOf(t, db, productID); got != 10 {
+		t.Fatalf("draft editing must not move stock, got %d", got)
+	}
+}
+
+// DRAFT-006: ویرایش سند قطعی ممنوع است
+func TestDraftEditRejectedAfterPosting(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-D6", "کالا", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-D6")
+
+	svc := sales.New(db)
+	sale, err := svc.Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err != nil {
+		t.Fatalf("cannot post sale: %v", err)
+	}
+	if err := svc.AddItem(context.Background(), sale.SaleID, sales.Item{
+		ProductID: productID, Quantity: 1, UnitPrice: 100000,
+	}); err == nil {
+		t.Fatal("expected edit rejection for posted sale")
+	}
+}
