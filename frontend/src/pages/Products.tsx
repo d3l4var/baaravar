@@ -17,6 +17,7 @@ export default function Products() {
   const [barcode, setBarcode] = useState('')
   const [minStock, setMinStock] = useState(0)
   const [costMethod, setCostMethod] = useState('moving_average')
+  const [priceDraft, setPriceDraft] = useState<Record<string, number>>({})
 
   function reload() {
     api.stock().then(setRows).catch((e: Error) => setError(e.message))
@@ -33,6 +34,31 @@ export default function Products() {
       })
       .catch(() => setUnits([]))
   }, [])
+
+  async function savePrice(p: ProductListItem) {
+    const amount = priceDraft[p.id]
+    if (amount === undefined || amount < 0) {
+      setError('قیمت معتبر وارد کنید')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      await api.setPrice(p.id, { unitRowId: p.baseUnitRowId, priceType: 'sale', amount })
+      setMessage(`قیمت «${p.name}» به ${rial(amount)} تغییر کرد`)
+      setPriceDraft((prev) => {
+        const next = { ...prev }
+        delete next[p.id]
+        return next
+      })
+      reload()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function createProduct(e: React.FormEvent) {
     e.preventDefault()
@@ -181,6 +207,7 @@ export default function Products() {
                 <th>نام</th>
                 <th>واحد</th>
                 <th>قیمت فروش</th>
+                <th>تغییر قیمت</th>
                 <th>روش بهای تمام‌شده</th>
               </tr>
             </thead>
@@ -191,6 +218,26 @@ export default function Products() {
                   <td>{p.name}</td>
                   <td>{p.unitName}</td>
                   <td>{p.salePrice > 0 ? rial(p.salePrice) : <span className="muted">—</span>}</td>
+                  <td>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1000}
+                      className="qty"
+                      placeholder={String(p.salePrice)}
+                      value={priceDraft[p.id] ?? ''}
+                      onChange={(e) =>
+                        setPriceDraft({ ...priceDraft, [p.id]: Number(e.target.value) })
+                      }
+                    />
+                    <button
+                      className="ghost"
+                      disabled={busy || priceDraft[p.id] === undefined}
+                      onClick={() => savePrice(p)}
+                    >
+                      ثبت
+                    </button>
+                  </td>
                   <td>{p.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</td>
                 </tr>
               ))}

@@ -153,11 +153,14 @@ type ListItem struct {
 	MinStock   int64  `json:"minStock"`
 	SalePrice  int64  `json:"salePrice"`
 	IsActive   bool   `json:"isActive"`
+	// BaseUnitRowID شناسه ردیف واحد پایه در product_units (برای تغییر قیمت)
+	BaseUnitRowID string `json:"baseUnitRowId"`
 }
 
 // List فهرست کالاها را به همراه واحد پایه و آخرین قیمت فروش برمی‌گرداند.
 func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, error) {
 	query := `SELECT p.id, p.sku, p.name, u.name, p.cost_method, p.min_stock, p.is_active,
+	                 COALESCE(pu.id, ''),
 	                 COALESCE((SELECT pr.amount FROM product_prices pr
 	                            WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
 	                              AND pr.valid_until IS NULL
@@ -181,7 +184,7 @@ func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, e
 		var it ListItem
 		var active int
 		if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.UnitName, &it.CostMethod,
-			&it.MinStock, &active, &it.SalePrice); err != nil {
+			&it.MinStock, &active, &it.BaseUnitRowID, &it.SalePrice); err != nil {
 			return nil, fmt.Errorf("cannot scan product: %w", err)
 		}
 		it.IsActive = active == 1

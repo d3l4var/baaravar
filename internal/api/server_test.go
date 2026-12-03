@@ -430,3 +430,106 @@ func TestProductAndCashEndpoints(t *testing.T) {
 		t.Fatalf("cash account must expose balance: %v", accounts[0])
 	}
 }
+
+// API-010: تنظیمات — خواندن، به‌روزرسانی و اعتبارسنجی نوع مقدار
+func TestSettingsEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	resp, settings := doJSONArray(t, f.srv.URL+"/api/settings")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("settings: expected 200, got %d", resp.StatusCode)
+	}
+	if len(settings) == 0 {
+		t.Fatal("expected seeded settings")
+	}
+
+	resp, body := doJSON(t, http.MethodPut, f.srv.URL+"/api/settings", map[string]any{
+		"category": "ui", "key": "calendar", "value": "gregorian",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update setting: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+
+	var stored string
+	if err := f.db.QueryRow(`SELECT value FROM settings WHERE category = 'ui' AND key = 'calendar'`).
+		Scan(&stored); err != nil {
+		t.Fatalf("cannot read setting: %v", err)
+	}
+	if stored != "gregorian" {
+		t.Fatalf("expected stored value gregorian, got %s", stored)
+	}
+
+	// مقدار غیرعددی برای تنظیم int باید رد شود
+	resp, _ = doJSON(t, http.MethodPut, f.srv.URL+"/api/settings", map[string]any{
+		"category": "backup", "key": "interval_hours", "value": "بسیار زیاد",
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid int setting: expected 400, got %d", resp.StatusCode)
+	}
+
+	// تنظیم ناموجود → 404
+	resp, _ = doJSON(t, http.MethodPut, f.srv.URL+"/api/settings", map[string]any{
+		"category": "ui", "key": "nope", "value": "x",
+	})
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown setting: expected 404, got %d", resp.StatusCode)
+	}
+}
+
+// API-011: تغییر قیمت کالا — قیمت جدید در فهرست دیده می‌شود و قیمت قبلی بسته می‌شود.
+func TestProductPriceUpdate(t *testing.T) {
+	f := newFixture(t)
+
+	resp, list := doJSONArray(t, f.srv.URL+"/api/products")
+	if resp.StatusCode != http.StatusOK || len(list) == 0 {
+		t.Fatalf("product list failed: %d", resp.StatusCode)
+	}
+	var target map[string]any
+	for _, p := range list {
+		if p["id"] == f.productID {
+			target = p
+		}
+	}
+	if target == nil {
+		t.Fatal("seeded product missing from list")
+	}
+	unitRowID, _ := target["baseUnitRowId"].(string)
+	if unitRowID == "" {
+		t.Fatal("product list must expose baseUnitRowId for price updates")
+	}
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/products/"+f.productID+"/prices",
+		map[string]any{"unitRowId": unitRowID, "priceType": "sale", "amount": 123000})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("set price: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, list = doJSONArray(t, f.srv.URL+"/api/products")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("product list failed: %d", resp.StatusCode)
+	}
+	for _, p := range list {
+		if p["id"] == f.productID {
+			if p["salePrice"].(float64) != 123000 {
+				t.Fatalf("expected new sale price 123000, got %v", p["salePrice"])
+			}
+		}
+	}
+
+	var openPrices int
+	if err := f.db.QueryRow(
+		`SELECT COUNT(*) FROM product_prices WHERE product_id = ? AND price_type = 'sale' AND valid_until IS NULL`,
+		f.productID).Scan(&openPrices); err != nil {
+		t.Fatalf("cannot count open prices: %v", err)
+	}
+	if openPrices != 1 {
+		t.Fatalf("exactly one open sale price expected, got %d", openPrices)
+	}
+
+	// قیمت منفی رد می‌شود
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/products/"+f.productID+"/prices",
+		map[string]any{"unitRowId": unitRowID, "priceType": "sale", "amount": -5})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("negative price: expected 400, got %d", resp.StatusCode)
+	}
+}

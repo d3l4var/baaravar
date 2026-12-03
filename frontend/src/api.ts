@@ -83,6 +83,15 @@ export interface Unit {
   unitType: string
 }
 
+export interface Setting {
+  category: string
+  key: string
+  value: string
+  valueType: string
+  description?: string
+  isSystem: boolean
+}
+
 export interface ProductListItem {
   id: string
   sku: string
@@ -92,6 +101,7 @@ export interface ProductListItem {
   minStock: number
   salePrice: number
   isActive: boolean
+  baseUnitRowId: string
 }
 
 export interface Contact {
@@ -197,6 +207,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   units: () => request<Unit[]>('/api/units'),
+  settings: () => request<Setting[]>('/api/settings'),
+  updateSetting: (payload: { category: string; key: string; value: string }) =>
+    request<{ category: string; key: string; value: string }>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  setPrice: (productId: string, payload: { unitRowId?: string; priceType?: string; amount: number }) =>
+    request<{ productId: string; unitRowId: string; priceType: string; amount: number }>(
+      `/api/products/${productId}/prices`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   productList: () => request<ProductListItem[]>('/api/products'),
   createProduct: (payload: {
     sku: string

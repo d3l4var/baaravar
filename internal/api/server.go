@@ -27,6 +27,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
+	"github.com/d3l4var/baaravar/internal/settings"
 )
 
 // Server سرور API محلی
@@ -40,6 +41,7 @@ type Server struct {
 	report *reporting.Service
 	closer *closing.Service
 	cont   *contacts.Service
+	set    *settings.Service
 }
 
 // New ایجاد سرور
@@ -53,6 +55,7 @@ func New(db *sql.DB) *Server {
 		report: reporting.New(db),
 		closer: closing.New(db),
 		cont:   contacts.New(db),
+		set:    settings.New(db),
 	}
 }
 
@@ -72,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
 	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
 	mux.HandleFunc("GET /api/units", s.handleUnits)
+	mux.HandleFunc("POST /api/products/{id}/prices", s.handleSetPrice)
 	mux.HandleFunc("GET /api/reports/pnl", s.handlePnL)
 	mux.HandleFunc("GET /api/reports/trial-balance", s.handleTrialBalance)
 	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
@@ -94,6 +98,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
+
+	mux.HandleFunc("GET /api/settings", s.handleSettings)
+	mux.HandleFunc("PUT /api/settings", s.handleUpdateSetting)
 
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
@@ -266,6 +273,76 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, p)
+}
+
+type setPricePayload struct {
+	UnitRowID string `json:"unitRowId"`
+	PriceType string `json:"priceType"`
+	Amount    int64  `json:"amount"`
+}
+
+func (s *Server) handleSetPrice(w http.ResponseWriter, r *http.Request) {
+	var payload setPricePayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	if payload.UnitRowID == "" {
+		payload.UnitRowID = ""
+	}
+	productID := r.PathValue("id")
+	// اگر ردیف واحد ارسال نشده باشد، ردیف واحد پایه استفاده می‌شود.
+	if payload.UnitRowID == "" {
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT id FROM product_units WHERE product_id = ? AND is_base = 1`,
+			productID).Scan(&payload.UnitRowID); err != nil {
+			writeDomainError(w, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"واحد پایه کالا یافت نشد", productID))
+			return
+		}
+	}
+	if payload.PriceType == "" {
+		payload.PriceType = "sale"
+	}
+	if err := s.prod.SetPrice(r.Context(), productID, payload.UnitRowID,
+		payload.PriceType, payload.Amount, time.Now()); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"productId": productID,
+		"unitRowId": payload.UnitRowID,
+		"priceType": payload.PriceType,
+		"amount":    payload.Amount,
+	})
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	items, err := s.set.List(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+type settingPayload struct {
+	Category string `json:"category"`
+	Key      string `json:"key"`
+	Value    string `json:"value"`
+}
+
+func (s *Server) handleUpdateSetting(w http.ResponseWriter, r *http.Request) {
+	var payload settingPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	if err := s.set.Set(r.Context(), payload.Category, payload.Key, payload.Value); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"category": payload.Category, "key": payload.Key, "value": payload.Value,
+	})
 }
 
 type unitRow struct {

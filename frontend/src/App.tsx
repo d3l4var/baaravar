@@ -5,7 +5,9 @@ import Purchases from './pages/Purchases'
 import Products from './pages/Products'
 import Contacts from './pages/Contacts'
 import Cash from './pages/Cash'
+import Settings from './pages/Settings'
 import Reports from './pages/Reports'
+import { todayJalali } from './jalali'
 
 type Tab =
   | 'dashboard'
@@ -14,6 +16,7 @@ type Tab =
   | 'products'
   | 'contacts'
   | 'cash'
+  | 'settings'
   | 'reports'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -23,6 +26,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'products', label: 'کالاها و انبار' },
   { id: 'contacts', label: 'طرف حساب‌ها' },
   { id: 'cash', label: 'صندوق و بانک' },
+  { id: 'settings', label: 'تنظیمات' },
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
@@ -35,6 +39,9 @@ export default function App() {
         <div className="brand">
           <span className="brand-name">بارآور</span>
           <span className="brand-sub">حسابداری و مدیریت فروشگاه</span>
+        </div>
+        <div className="today" title="تاریخ امروز (شمسی)">
+          {todayJalali()}
         </div>
         <nav className="tabs">
           {TABS.map((t) => (
@@ -56,6 +63,7 @@ export default function App() {
         {tab === 'products' && <Products />}
         {tab === 'contacts' && <Contacts />}
         {tab === 'cash' && <Cash />}
+        {tab === 'settings' && <Settings />}
         {tab === 'reports' && <Reports />}
       </main>
     </div>
