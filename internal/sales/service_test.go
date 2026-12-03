@@ -352,3 +352,154 @@ func TestSalePostClosedPeriod(t *testing.T) {
 		t.Fatalf("stock must stay 5 after rejected sale, got %d", got)
 	}
 }
+
+// DRAFT-001: پیش‌نویس هیچ اثر انبار یا حسابداری ندارد
+func TestDraftHasNoSideEffects(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-D1", "شکر", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-D1")
+
+	svc := sales.New(db)
+	saleID, docNo, err := svc.CreateDraft(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 100000}},
+		PaidTotal:     200000,
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if docNo == "" || saleID == "" {
+		t.Fatal("draft must have id and document number")
+	}
+
+	var status string
+	var eventID sql.NullString
+	var revenue int64
+	if err := db.QueryRow(`SELECT document_status, business_event_id, total FROM sales WHERE id = ?`, saleID).
+		Scan(&status, &eventID, &revenue); err != nil {
+		t.Fatalf("cannot read draft: %v", err)
+	}
+	if status != "draft" || eventID.Valid {
+		t.Fatalf("expected draft without business event, got %s/%v", status, eventID)
+	}
+	if revenue != 200000 {
+		t.Fatalf("expected draft total 200000, got %d", revenue)
+	}
+	if got := stockOf(t, db, productID); got != 10 {
+		t.Fatalf("draft must not move stock, got %d", got)
+	}
+	if got := balanceOf(t, db, "4001"); got != 0 {
+		t.Fatalf("draft must not post revenue, got %d", got)
+	}
+	var entries int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM journal_entries`).Scan(&entries); err != nil {
+		t.Fatalf("cannot count entries: %v", err)
+	}
+	if entries != 0 {
+		t.Fatalf("draft must not create journal entries, got %d", entries)
+	}
+}
+
+// DRAFT-002: قطعی‌سازی پیش‌نویس تمام اثرات را اعمال می‌کند
+func TestPostDraftAppliesEffects(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-D2", "برنج", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-D2")
+
+	svc := sales.New(db)
+	saleID, _, err := svc.CreateDraft(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000}},
+		PaidTotal:     300000,
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+
+	res, err := svc.PostDraft(context.Background(), saleID)
+	if err != nil {
+		t.Fatalf("cannot post draft: %v", err)
+	}
+	if res.Total != 300000 || res.Cost != 240000 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if got := stockOf(t, db, productID); got != 7 {
+		t.Fatalf("expected stock 7, got %d", got)
+	}
+	if got := balanceOf(t, db, "4001"); got != -300000 {
+		t.Fatalf("expected revenue credit 300000, got %d", got)
+	}
+
+	var status string
+	if err := db.QueryRow(`SELECT document_status FROM sales WHERE id = ?`, saleID).Scan(&status); err != nil {
+		t.Fatalf("cannot read sale: %v", err)
+	}
+	if status != "posted" {
+		t.Fatalf("expected posted, got %s", status)
+	}
+}
+
+// DRAFT-003: قطعی‌سازی دوباره پیش‌نویس باید رد شود
+func TestPostDraftTwiceRejected(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-D3", "چای", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 5, 80000, "P-D3")
+
+	svc := sales.New(db)
+	saleID, _, err := svc.CreateDraft(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if _, err := svc.PostDraft(context.Background(), saleID); err != nil {
+		t.Fatalf("cannot post draft: %v", err)
+	}
+	if _, err := svc.PostDraft(context.Background(), saleID); err == nil {
+		t.Fatal("expected conflict on second post")
+	}
+	if got := stockOf(t, db, productID); got != 4 {
+		t.Fatalf("stock must change once (4), got %d", got)
+	}
+}
+
+// DRAFT-004: حذف پیش‌نویس مجاز و حذف سند قطعی ممنوع است
+func TestDeleteDraftOnly(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-D4", "روغن", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 5, 80000, "P-D4")
+
+	svc := sales.New(db)
+	draftID, _, err := svc.CreateDraft(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if err := svc.DeleteDraft(context.Background(), draftID); err != nil {
+		t.Fatalf("cannot delete draft: %v", err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sales WHERE id = ?`, draftID).Scan(&count); err != nil {
+		t.Fatalf("cannot count: %v", err)
+	}
+	if count != 0 {
+		t.Fatal("draft must be deleted")
+	}
+
+	posted, err := svc.Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err != nil {
+		t.Fatalf("cannot post sale: %v", err)
+	}
+	if err := svc.DeleteDraft(context.Background(), posted.SaleID); err == nil {
+		t.Fatal("posted sale must not be deletable")
+	}
+}

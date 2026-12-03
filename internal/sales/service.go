@@ -1,9 +1,8 @@
-// Package sales — ثبت فروش، برگشت از فروش و اثرات اتمیک آن
+// Package sales — ثبت فروش، پیش‌نویس سند، برگشت از فروش و اثرات اتمیک آن
 //
-// هر فروش در یک تراکنش اتمیک: سند فروش (با Snapshot) → خروج انبار →
-// بهای تمام‌شده → سند دفتر کل → دریافتنی/دریافت.
-// هیچ ماژولی مستقیماً در جداول ماژول دیگر نمی‌نویسد؛ ارتباط از طریق
-// قرارداد سرویس‌ها انجام می‌شود (MODULE_CONTRACTS §6).
+// چرخه عمر سند (MODULE_CONTRACTS §8): draft → posted → reversed.
+// پیش‌نویس هیچ اثر انبار، بهای تمام‌شده یا حسابداری ندارد؛ تمام اثرات
+// در لحظه قطعی‌سازی و در یک تراکنش اتمیک اعمال می‌شوند.
 package sales
 
 import (
@@ -31,7 +30,7 @@ type Item struct {
 	LineDiscount int64 // تخفیف سطر (ریال)
 }
 
-// SaleRequest درخواست ثبت فروش
+// SaleRequest درخواست ثبت یا پیش‌نویس فروش
 type SaleRequest struct {
 	CustomerID     string // برای فروش نسیه الزامی است
 	FinancialDate  string // ISO-8601 میلادی
@@ -109,236 +108,76 @@ type saleItemRow struct {
 	returned     int64
 }
 
-// Post فروش را ثبت و قطعی می‌کند.
-//
-// ایدمپوتنسی: اگر همین فروش قبلاً قطعی شده باشد، خطای تعارض برگردانده می‌شود
-// و هیچ اثر مالی تکراری ایجاد نمی‌شود.
-func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
-	if len(req.Items) == 0 {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور فروش بدون قلم مجاز نیست")
+type saleTotals struct {
+	subtotal int64
+	discount int64
+	total    int64
+	due      int64
+}
+
+func (r SaleRequest) validate() (saleTotals, error) {
+	if len(r.Items) == 0 {
+		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور فروش بدون قلم مجاز نیست")
 	}
-	if req.FinancialDate == "" {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
+	if r.FinancialDate == "" {
+		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
 	}
-	var subtotal, discount int64
-	for i, it := range req.Items {
+	var t saleTotals
+	for i, it := range r.Items {
 		if it.ProductID == "" {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"شناسه کالا در قلم فاکتور الزامی است", fmt.Sprintf("قلم %d", i+1))
 		}
 		if it.Quantity <= 0 {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"مقدار قلم فروش باید مثبت باشد", fmt.Sprintf("قلم %d", i+1))
 		}
 		if it.UnitPrice < 0 || it.LineDiscount < 0 {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
 		}
-		line := it.Quantity*it.UnitPrice - it.LineDiscount
-		if line < 0 {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+		if it.Quantity*it.UnitPrice-it.LineDiscount < 0 {
+			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"تخفیف سطر از مبلغ سطر بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
-		subtotal += it.Quantity * it.UnitPrice
-		discount += it.LineDiscount
+		t.subtotal += it.Quantity * it.UnitPrice
+		t.discount += it.LineDiscount
 	}
-	total := subtotal - discount
-	if req.PaidTotal < 0 || req.PaidTotal > total {
-		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", req.PaidTotal, total))
+	t.total = t.subtotal - t.discount
+	if r.PaidTotal < 0 || r.PaidTotal > t.total {
+		return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", r.PaidTotal, t.total))
 	}
-	due := total - req.PaidTotal
-	if due > 0 && req.CustomerID == "" {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+	t.due = t.total - r.PaidTotal
+	if t.due > 0 && r.CustomerID == "" {
+		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"فروش نسیه بدون مشتری مجاز نیست")
 	}
+	return t, nil
+}
 
-	saleID := ids.New("sale")
-	key := req.IdempotencyKey
-	if key == "" {
-		key = "sale.posted:" + saleID
+// Post فروش را در یک تراکنش ثبت و قطعی می‌کند (پیش‌نویس + قطعی‌سازی).
+func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
+	totals, err := req.validate()
+	if err != nil {
+		return Result{}, err
 	}
-
+	key := req.IdempotencyKey
 	var result Result
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		saleID, docNo, err := s.createDraftTx(ctx, tx, req, totals)
 		if err != nil {
 			return err
 		}
-		docNo, err := audit.NextDocumentNo(ctx, tx, "sale", period.ID, "S-"+yearOf(req.FinancialDate), 6)
+		if key == "" {
+			key = "sale.posted:" + saleID
+		}
+		result, err = s.postDraftTx(ctx, tx, saleID, key)
 		if err != nil {
 			return err
 		}
-
-		ev, err := events.Record(ctx, tx, events.BusinessEvent{
-			EventType:        events.EventTypeSalePosted,
-			SourceDocumentID: saleID,
-			SourceDocType:    "sale",
-			OccurredAt:       time.Now().UTC(),
-			FinancialDate:    req.FinancialDate,
-			FiscalPeriodID:   period.ID,
-			IdempotencyKey:   key,
-			ContentHash:      events.HashContent(saleID, fmt.Sprint(total), fmt.Sprint(len(req.Items))),
-		})
-		if err != nil {
-			return err
-		}
-		if ev.Replayed {
-			return domainerrors.NewWithDetail(domainerrors.CodeConflict,
-				"این فروش قبلاً ثبت شده است", saleID)
-		}
-
-		paymentStatus := "unpaid"
-		switch {
-		case due == 0:
-			paymentStatus = "paid"
-		case req.PaidTotal > 0:
-			paymentStatus = "partial"
-		}
-
-		now := time.Now().UTC().UnixMilli()
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sales
-			 (id, document_no, business_event_id, customer_id, financial_date, fiscal_period_id,
-			  subtotal, discount_total, tax_total, total, paid_total, due_total,
-			  document_status, payment_status, revenue_status, notes, created_at, updated_at, posted_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'posted', ?, 'recognized', ?, ?, ?, ?)`,
-			saleID, docNo, ev.EventID, nullString(req.CustomerID), req.FinancialDate, period.ID,
-			subtotal, discount, total, req.PaidTotal, due, paymentStatus, nullString(req.Notes),
-			now, now, now,
-		); err != nil {
-			return fmt.Errorf("cannot insert sale: %w", err)
-		}
-
-		// اقلام فاکتور با Snapshot مشخصات کالا در زمان فروش
-		stockLines := make([]inventory.Line, 0, len(req.Items))
-		var totalCost int64
-		provisional := false
-		for i, it := range req.Items {
-			name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, it.ProductID)
-			if err != nil {
-				return err
-			}
-			lineTotal := it.Quantity*it.UnitPrice - it.LineDiscount
-			itemID := ids.New("si")
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO sale_items
-				 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
-				  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-				  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'pending', 0, ?)`,
-				itemID, saleID, i+1, it.ProductID, unitID, name, sku, unitName,
-				it.Quantity, it.Quantity, it.UnitPrice, it.LineDiscount, lineTotal, now,
-			); err != nil {
-				return fmt.Errorf("cannot insert sale item: %w", err)
-			}
-
-			costRes, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
-				EventID:            ev.EventID,
-				ProductID:          it.ProductID,
-				FinancialDate:      req.FinancialDate,
-				Quantity:           it.Quantity,
-				SourceDocumentID:   saleID,
-				SourceDocumentType: "sale",
-				SaleItemID:         itemID,
-			})
-			if err != nil {
-				return err
-			}
-			totalCost += costRes.Amount
-			if costRes.Provisional {
-				provisional = true
-			}
-			costStatus := "valued"
-			if costRes.Provisional {
-				costStatus = "provisional"
-			}
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE sale_items SET cost_amount = ?, cost_status = ? WHERE id = ?`,
-				costRes.Amount, costStatus, itemID); err != nil {
-				return fmt.Errorf("cannot update sale item cost: %w", err)
-			}
-
-			stockLines = append(stockLines, inventory.Line{
-				ProductID:     it.ProductID,
-				LocationID:    inventoryLocationMain,
-				QuantityDelta: -it.Quantity,
-			})
-		}
-
-		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
-			EventID:            ev.EventID,
-			DocumentType:       "sale_issue",
-			FinancialDate:      req.FinancialDate,
-			SourceDocumentID:   saleID,
-			SourceDocumentType: "sale",
-		}, stockLines); err != nil {
-			return err
-		}
-
-		// فروش نقدی مستقیم به صندوق می‌رود؛ فروش نسیه (یا ترکیبی) ابتدا
-		// دریافتنی می‌شود و بخش پرداخت‌شده جداگانه به صندوق منتقل می‌گردد.
-		saleEventType := "sale.posted"
-		if due > 0 {
-			saleEventType = "sale.credit_posted"
-		}
-		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-			EventID:            ev.EventID,
-			EventType:          saleEventType,
-			FinancialDate:      req.FinancialDate,
-			PeriodID:           period.ID,
-			Description:        "فروش " + docNo,
-			Amounts:            accounting.Amounts{Subtotal: subtotal, Discount: discount, Total: total, Amount: total},
-			SourceDocumentID:   saleID,
-			SourceDocumentType: "sale",
-		}); err != nil {
-			return err
-		}
-		if due > 0 && req.PaidTotal > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:            ev.EventID,
-				EventType:          "sale.cash_received",
-				FinancialDate:      req.FinancialDate,
-				PeriodID:           period.ID,
-				Description:        "دریافت هم‌زمان با فروش " + docNo,
-				Amounts:            accounting.Amounts{Amount: req.PaidTotal},
-				SourceDocumentID:   saleID,
-				SourceDocumentType: "sale",
-			}); err != nil {
-				return err
-			}
-		}
-		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-			EventID:            ev.EventID,
-			EventType:          "sale.cost_posted",
-			FinancialDate:      req.FinancialDate,
-			PeriodID:           period.ID,
-			Description:        "بهای کالای فروش‌رفته " + docNo,
-			Amounts:            accounting.Amounts{Cost: totalCost},
-			SourceDocumentID:   saleID,
-			SourceDocumentType: "sale",
-		}); err != nil {
-			return err
-		}
-
-		// فروش نسیه: ایجاد مطالبه برای مشتری
-		if due > 0 {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO receivables
-				 (id, contact_id, source_document_id, source_document_type, business_event_id,
-				  original_amount, allocated_amount, balance, status, created_at)
-				 VALUES (?, ?, ?, 'sale', ?, ?, ?, ?, ?, ?)`,
-				ids.New("recv"), req.CustomerID, saleID, ev.EventID,
-				total, req.PaidTotal, due, receivableStatus(due, req.PaidTotal), now,
-			); err != nil {
-				return fmt.Errorf("cannot insert receivable: %w", err)
-			}
-		}
-
-		result = Result{
-			SaleID: saleID, DocumentNo: docNo, EventID: ev.EventID,
-			Subtotal: subtotal, Discount: discount, Total: total,
-			Paid: req.PaidTotal, Due: due, Cost: totalCost, Provisional: provisional,
+		if result.DocumentNo == "" {
+			result.DocumentNo = docNo
 		}
 		return nil
 	})
@@ -346,6 +185,303 @@ func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
 		return Result{}, err
 	}
 	return result, nil
+}
+
+// CreateDraft پیش‌نویس فاکتور فروش را ذخیره می‌کند (بدون هیچ اثر مالی).
+func (s *Service) CreateDraft(ctx context.Context, req SaleRequest) (string, string, error) {
+	totals, err := req.validate()
+	if err != nil {
+		return "", "", err
+	}
+	var saleID, docNo string
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		saleID, docNo, err = s.createDraftTx(ctx, tx, req, totals)
+		return err
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return saleID, docNo, nil
+}
+
+// PostDraft پیش‌نویس را قطعی می‌کند و اثرات انبار/بهای تمام‌شده/حسابداری را اعمال می‌کند.
+func (s *Service) PostDraft(ctx context.Context, saleID string) (Result, error) {
+	var result Result
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		result, err = s.postDraftTx(ctx, tx, saleID, "sale.posted:"+saleID)
+		return err
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
+// DeleteDraft پیش‌نویس را حذف می‌کند. سند قطعی هرگز حذف نمی‌شود.
+func (s *Service) DeleteDraft(ctx context.Context, saleID string) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var status string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT document_status FROM sales WHERE id = ?`, saleID).Scan(&status); err != nil {
+			if err == sql.ErrNoRows {
+				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور یافت نشد", saleID)
+			}
+			return fmt.Errorf("cannot load sale: %w", err)
+		}
+		if status != "draft" {
+			return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+				"فقط پیش‌نویس قابل حذف است", status)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sale_items WHERE sale_id = ?`, saleID); err != nil {
+			return fmt.Errorf("cannot delete draft items: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sales WHERE id = ?`, saleID); err != nil {
+			return fmt.Errorf("cannot delete draft: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest, totals saleTotals) (string, string, error) {
+	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
+	if err != nil {
+		return "", "", err
+	}
+	docNo, err := audit.NextDocumentNo(ctx, tx, "sale", period.ID, "S-"+yearOf(req.FinancialDate), 6)
+	if err != nil {
+		return "", "", err
+	}
+
+	saleID := ids.New("sale")
+	now := time.Now().UTC().UnixMilli()
+	paymentStatus := "unpaid"
+	switch {
+	case totals.due == 0:
+		paymentStatus = "paid"
+	case req.PaidTotal > 0:
+		paymentStatus = "partial"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sales
+		 (id, document_no, business_event_id, customer_id, financial_date, fiscal_period_id,
+		  subtotal, discount_total, tax_total, total, paid_total, due_total,
+		  document_status, payment_status, revenue_status, notes, created_at, updated_at)
+		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
+		saleID, docNo, nullString(req.CustomerID), req.FinancialDate, period.ID,
+		totals.subtotal, totals.discount, totals.total, req.PaidTotal, totals.due,
+		paymentStatus, nullString(req.Notes), now, now,
+	); err != nil {
+		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
+	}
+
+	for i, it := range req.Items {
+		name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, it.ProductID)
+		if err != nil {
+			return "", "", err
+		}
+		lineTotal := it.Quantity*it.UnitPrice - it.LineDiscount
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sale_items
+			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
+			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
+			  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'pending', 0, ?)`,
+			ids.New("si"), saleID, i+1, it.ProductID, unitID, name, sku, unitName,
+			it.Quantity, it.Quantity, it.UnitPrice, it.LineDiscount, lineTotal, now,
+		); err != nil {
+			return "", "", fmt.Errorf("cannot insert sale item: %w", err)
+		}
+	}
+	return saleID, docNo, nil
+}
+
+func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempotencyKey string) (Result, error) {
+	var (
+		docNo      string
+		customerID sql.NullString
+		date       string
+		periodID   string
+		subtotal   int64
+		discount   int64
+		total      int64
+		paid       int64
+		due        int64
+		status     string
+	)
+	err := tx.QueryRowContext(ctx,
+		`SELECT document_no, customer_id, financial_date, fiscal_period_id, subtotal, discount_total,
+		        total, paid_total, due_total, document_status
+		   FROM sales WHERE id = ?`, saleID).
+		Scan(&docNo, &customerID, &date, &periodID, &subtotal, &discount, &total, &paid, &due, &status)
+	if err == sql.ErrNoRows {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور یافت نشد", saleID)
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("cannot load sale: %w", err)
+	}
+	if status != "draft" {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"این فاکتور قبلاً قطعی شده است", status)
+	}
+
+	period, err := fiscal.RequireOpen(ctx, tx, date)
+	if err != nil {
+		return Result{}, err
+	}
+	if period.ID != periodID {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"دوره مالی سند با تاریخ مالی هم‌خوانی ندارد", periodID)
+	}
+
+	ev, err := events.Record(ctx, tx, events.BusinessEvent{
+		EventType:        events.EventTypeSalePosted,
+		SourceDocumentID: saleID,
+		SourceDocType:    "sale",
+		OccurredAt:       time.Now().UTC(),
+		FinancialDate:    date,
+		FiscalPeriodID:   period.ID,
+		IdempotencyKey:   idempotencyKey,
+		ContentHash:      events.HashContent(saleID, fmt.Sprint(total)),
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if ev.Replayed {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"این فروش قبلاً ثبت شده است", saleID)
+	}
+
+	items, err := s.loadItems(ctx, tx, saleID)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(items) == 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور بدون قلم قابل قطعی‌سازی نیست")
+	}
+
+	stockLines := make([]inventory.Line, 0, len(items))
+	var totalCost int64
+	provisional := false
+	for _, it := range items {
+		costRes, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
+			EventID:            ev.EventID,
+			ProductID:          it.productID,
+			FinancialDate:      date,
+			Quantity:           it.quantity,
+			SourceDocumentID:   saleID,
+			SourceDocumentType: "sale",
+			SaleItemID:         it.id,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		totalCost += costRes.Amount
+		if costRes.Provisional {
+			provisional = true
+		}
+		costStatus := "valued"
+		if costRes.Provisional {
+			costStatus = "provisional"
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sale_items SET cost_amount = ?, cost_status = ? WHERE id = ?`,
+			costRes.Amount, costStatus, it.id); err != nil {
+			return Result{}, fmt.Errorf("cannot update sale item cost: %w", err)
+		}
+		stockLines = append(stockLines, inventory.Line{
+			ProductID:     it.productID,
+			LocationID:    inventoryLocationMain,
+			QuantityDelta: -it.quantity,
+		})
+	}
+
+	if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
+		EventID:            ev.EventID,
+		DocumentType:       "sale_issue",
+		FinancialDate:      date,
+		SourceDocumentID:   saleID,
+		SourceDocumentType: "sale",
+	}, stockLines); err != nil {
+		return Result{}, err
+	}
+
+	// فروش نقدی مستقیم به صندوق می‌رود؛ فروش نسیه (یا ترکیبی) ابتدا
+	// دریافتنی می‌شود و بخش پرداخت‌شده جداگانه به صندوق منتقل می‌گردد.
+	saleEventType := "sale.posted"
+	if due > 0 {
+		saleEventType = "sale.credit_posted"
+	}
+	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+		EventID:            ev.EventID,
+		EventType:          saleEventType,
+		FinancialDate:      date,
+		PeriodID:           period.ID,
+		Description:        "فروش " + docNo,
+		Amounts:            accounting.Amounts{Subtotal: subtotal, Discount: discount, Total: total, Amount: total},
+		SourceDocumentID:   saleID,
+		SourceDocumentType: "sale",
+	}); err != nil {
+		return Result{}, err
+	}
+	if due > 0 && paid > 0 {
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          "sale.cash_received",
+			FinancialDate:      date,
+			PeriodID:           period.ID,
+			Description:        "دریافت هم‌زمان با فروش " + docNo,
+			Amounts:            accounting.Amounts{Amount: paid},
+			SourceDocumentID:   saleID,
+			SourceDocumentType: "sale",
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+		EventID:            ev.EventID,
+		EventType:          "sale.cost_posted",
+		FinancialDate:      date,
+		PeriodID:           period.ID,
+		Description:        "بهای کالای فروش‌رفته " + docNo,
+		Amounts:            accounting.Amounts{Cost: totalCost},
+		SourceDocumentID:   saleID,
+		SourceDocumentType: "sale",
+	}); err != nil {
+		return Result{}, err
+	}
+
+	// فروش نسیه: ایجاد مطالبه برای مشتری
+	if due > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO receivables
+			 (id, contact_id, source_document_id, source_document_type, business_event_id,
+			  original_amount, allocated_amount, balance, status, created_at)
+			 VALUES (?, ?, ?, 'sale', ?, ?, ?, ?, ?, ?)`,
+			ids.New("recv"), customerID.String, saleID, ev.EventID,
+			total, paid, due, receivableStatus(due, paid), time.Now().UTC().UnixMilli(),
+		); err != nil {
+			return Result{}, fmt.Errorf("cannot insert receivable: %w", err)
+		}
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sales
+		    SET business_event_id = ?, document_status = 'posted', revenue_status = 'recognized',
+		        posted_at = ?, updated_at = ?
+		  WHERE id = ?`,
+		ev.EventID, now, now, saleID,
+	); err != nil {
+		return Result{}, fmt.Errorf("cannot post sale: %w", err)
+	}
+
+	return Result{
+		SaleID: saleID, DocumentNo: docNo, EventID: ev.EventID,
+		Subtotal: subtotal, Discount: discount, Total: total,
+		Paid: paid, Due: due, Cost: totalCost, Provisional: provisional,
+	}, nil
 }
 
 // Return برگشت (کلی یا جزئی) از فروش را ثبت می‌کند.

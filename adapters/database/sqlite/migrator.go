@@ -307,6 +307,13 @@ func (m *Migrator) getAppliedMigrations() (map[int]appliedMigrationInfo, error) 
 // فایل‌های SQL نباید خودشان رکورد Migration را درج کنند؛ در غیر این صورت
 // دو منبع حقیقت برای دفتر Migrationها ایجاد می‌شود و checksum واقعی از دست می‌رود.
 func (m *Migrator) executeMigration(file migrationFile) error {
+	// Migrationهای بازسازی جدول (table rebuild) به PRAGMA خارج از تراکنش نیاز دارند.
+	// این موارد با دستور «-- migrate:no-transaction» علامت‌گذاری می‌شوند و
+	// مسئولیت اتمیک بودن با خود فایل است (BEGIN/COMMIT داخل فایل).
+	if strings.Contains(file.Content, "migrate:no-transaction") {
+		return m.executeWithoutTransaction(file)
+	}
+
 	tx, err := m.db.Begin()
 	if err != nil {
 		return fmt.Errorf("cannot begin transaction: %w", err)
@@ -329,6 +336,23 @@ func (m *Migrator) executeMigration(file migrationFile) error {
 	}
 
 	return tx.Commit()
+}
+
+// executeWithoutTransaction اجرای Migration بدون پوشش تراکنش اجراکننده.
+// فقط برای Migrationهایی که به PRAGMA در سطح اتصال نیاز دارند استفاده می‌شود
+// (مثلاً PRAGMA foreign_keys=OFF برای بازسازی جدول در SQLite).
+func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
+	if _, err := m.db.Exec(file.Content); err != nil {
+		return fmt.Errorf("SQL execution failed (no-transaction migration): %w", err)
+	}
+	checksum := simpleChecksum(file.Content)
+	if _, err := m.db.Exec(
+		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
+		file.Version, file.Name, currentTimestamp(), checksum,
+	); err != nil {
+		return fmt.Errorf("cannot record migration: %w", err)
+	}
+	return nil
 }
 
 // simpleChecksum یک checksum ساده برای محتوای Migration
