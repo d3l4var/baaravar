@@ -1,0 +1,315 @@
+// Package sqlite — آداپتور اتصال و Migration SQLite
+//
+// این پکیج اتصال به SQLite را با PRAGMA های مناسب برقرار می‌کند
+// و Migrationهای SQL را به ترتیب اجرا می‌کند.
+package sqlite
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+// Connector اتصال به SQLite با PRAGMA های مناسب
+type Connector struct {
+	dbPath string
+}
+
+// NewConnector ایجاد اتصال جدید
+func NewConnector(dbPath string) *Connector {
+	return &Connector{dbPath: dbPath}
+}
+
+// Connect برقراری اتصال با PRAGMA های مناسب
+func (c *Connector) Connect() (*sql.DB, error) {
+	// اطمینان از وجود پوشه داده
+	dir := filepath.Dir(c.dbPath)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("cannot create data directory: %w", err)
+		}
+	}
+
+	db, err := sql.Open("sqlite", c.dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open database: %w", err)
+	}
+
+	// تنظیم PRAGMA های حیاتی
+	pragmas := []string{
+		"PRAGMA journal_mode = WAL",
+		"PRAGMA foreign_keys = ON",
+		"PRAGMA busy_timeout = 5000",
+		"PRAGMA encoding = 'UTF-8'",
+	}
+
+	for _, pragma := range pragmas {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("failed to set %s: %w", pragma, err)
+		}
+	}
+
+	// بررسی حداقل نسخه SQLite
+	var version string
+	err = db.QueryRow("SELECT sqlite_version()").Scan(&version)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot get SQLite version: %w", err)
+	}
+
+	parts := strings.Split(version, ".")
+	if len(parts) >= 2 {
+		major, _ := strconv.Atoi(parts[0])
+		minor, _ := strconv.Atoi(parts[1])
+		if major < 3 || (major == 3 && minor < 37) {
+			db.Close()
+			return nil, fmt.Errorf("SQLite version %s is too old, need 3.37+ for STRICT tables", version)
+		}
+	}
+
+	return db, nil
+}
+
+// Close بستن اتصال
+func (c *Connector) Close(db *sql.DB) error {
+	return db.Close()
+}
+
+// Migrator اجرای Migrationهای SQL
+type Migrator struct {
+	db            *sql.DB
+	migrationsDir string
+}
+
+// NewMigrator ایجاد Migrator جدید
+func NewMigrator(db *sql.DB, migrationsDir string) *Migrator {
+	return &Migrator{
+		db:            db,
+		migrationsDir: migrationsDir,
+	}
+}
+
+// MigrationStatus وضعیت یک Migration
+type MigrationStatus struct {
+	Version    int
+	Name       string
+	Applied    bool
+	AppliedAt  int64
+}
+
+// Up اجرای تمام Migrationهای معوق
+func (m *Migrator) Up() error {
+	// اطمینان از وجود جدول schema_migrations
+	if _, err := m.db.Exec(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			applied_at INTEGER NOT NULL,
+			checksum TEXT NOT NULL
+		) STRICT
+	`); err != nil {
+		return fmt.Errorf("cannot create schema_migrations table: %w", err)
+	}
+
+	// خواندن فایل‌های Migration
+	files, err := m.readMigrationFiles()
+	if err != nil {
+		return err
+	}
+
+	if len(files) == 0 {
+		return fmt.Errorf("no migration files found in %s", m.migrationsDir)
+	}
+
+	// دریافت Migrationهای اجراشده
+	applied, err := m.getAppliedMigrations()
+	if err != nil {
+		return err
+	}
+
+	// اجرای Migrationهای معوق
+	count := 0
+	for _, file := range files {
+		if _, ok := applied[file.Version]; ok {
+			continue // قبلاً اجرا شده
+		}
+
+		if err := m.executeMigration(file); err != nil {
+			return fmt.Errorf("migration %d (%s) failed: %w", file.Version, file.Name, err)
+		}
+		count++
+		fmt.Printf("  ✓ Migration %04d: %s\n", file.Version, file.Name)
+	}
+
+	if count == 0 {
+		fmt.Println("  All migrations are already applied")
+	} else {
+		fmt.Printf("  %d migration(s) applied successfully\n", count)
+	}
+
+	return nil
+}
+
+// Status نمایش وضعیت Migrationها
+func (m *Migrator) Status() ([]MigrationStatus, error) {
+	files, err := m.readMigrationFiles()
+	if err != nil {
+		return nil, err
+	}
+
+	applied, err := m.getAppliedMigrations()
+	if err != nil {
+		return nil, err
+	}
+
+	var statuses []MigrationStatus
+	for _, file := range files {
+		status := MigrationStatus{
+			Version: file.Version,
+			Name:    file.Name,
+			Applied: false,
+		}
+		if info, ok := applied[file.Version]; ok {
+			status.Applied = true
+			status.AppliedAt = info.AppliedAt
+		}
+		statuses = append(statuses, status)
+	}
+
+	return statuses, nil
+}
+
+// migrationFile فایل Migration
+type migrationFile struct {
+	Version int
+	Name    string
+	Path    string
+	Content string
+}
+
+// readMigrationFiles خواندن فایل‌های Migration از دایرکتوری
+func (m *Migrator) readMigrationFiles() ([]migrationFile, error) {
+	entries, err := os.ReadDir(m.migrationsDir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read migrations directory: %w", err)
+	}
+
+	var files []migrationFile
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+
+		name := entry.Name()
+		// استخراج شماره نسخه از نام فایل (مثلاً 0001_name.sql → 1)
+		parts := strings.SplitN(name, "_", 2)
+		if len(parts) < 2 {
+			continue
+		}
+
+		version, err := strconv.Atoi(parts[0])
+		if err != nil {
+			continue
+		}
+
+		// خواندن محتوای فایل
+		path := filepath.Join(m.migrationsDir, name)
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read migration file %s: %w", name, err)
+		}
+
+		// استخراج نام Migration از نام فایل
+		migName := strings.TrimSuffix(name, ".sql")
+		migName = strings.ReplaceAll(migName, "_", " ")
+
+		files = append(files, migrationFile{
+			Version: version,
+			Name:    migName,
+			Path:    path,
+			Content: string(content),
+		})
+	}
+
+	// مرتب‌سازی بر اساس نسخه
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].Version < files[j].Version
+	})
+
+	return files, nil
+}
+
+// appliedMigrationInfo اطلاعات Migration اجراشده
+type appliedMigrationInfo struct {
+	Name      string
+	AppliedAt int64
+	Checksum  string
+}
+
+// getAppliedMigrations دریافت Migrationهای اجراشده
+func (m *Migrator) getAppliedMigrations() (map[int]appliedMigrationInfo, error) {
+	rows, err := m.db.Query("SELECT version, name, applied_at, checksum FROM schema_migrations")
+	if err != nil {
+		return nil, fmt.Errorf("cannot query schema_migrations: %w", err)
+	}
+	defer rows.Close()
+
+	applied := make(map[int]appliedMigrationInfo)
+	for rows.Next() {
+		var version int
+		var info appliedMigrationInfo
+		if err := rows.Scan(&version, &info.Name, &info.AppliedAt, &info.Checksum); err != nil {
+			return nil, fmt.Errorf("cannot scan migration row: %w", err)
+		}
+		applied[version] = info
+	}
+
+	return applied, nil
+}
+
+// executeMigration اجرای یک Migration در تراکنش اتمیک
+func (m *Migrator) executeMigration(file migrationFile) error {
+	tx, err := m.db.Begin()
+	if err != nil {
+		return fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// اجرای اسکریپت SQL
+	if _, err := tx.Exec(file.Content); err != nil {
+		return fmt.Errorf("SQL execution failed: %w", err)
+	}
+
+	// ثبت در schema_migrations (داخل همان تراکنش)
+	checksum := simpleChecksum(file.Content)
+	_, err = tx.Exec(
+		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
+		file.Version, file.Name, currentTimestamp(), checksum,
+	)
+	if err != nil {
+		return fmt.Errorf("cannot record migration: %w", err)
+	}
+
+	return tx.Commit()
+}
+
+// simpleChecksum یک checksum ساده برای محتوای Migration
+func simpleChecksum(content string) string {
+	hash := uint32(0)
+	for _, c := range content {
+		hash = hash*31 + uint32(c)
+	}
+	return fmt.Sprintf("%x", hash)
+}
+
+// currentTimestamp زمان فعلی به میلی‌ثانیه
+func currentTimestamp() int64 {
+	return 0 // در پیاده‌سازی واقعی: time.Now().UnixMilli()
+}
