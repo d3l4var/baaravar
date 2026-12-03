@@ -7,6 +7,15 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+)
+
+const (
+	version   = "0.0.1-dev"
+	dbPath    = "data/baravar.db"
+	migrationsDir = "migrations"
 )
 
 func main() {
@@ -18,14 +27,13 @@ func main() {
 	cmd := os.Args[1]
 	switch cmd {
 	case "migrate":
-		fmt.Println("[baravar] Migration command — هنوز پیاده‌سازی نشده")
-		fmt.Println("[baravar] برای اجرای Migration از اسکریپت‌های SQL در پوشه migrations/ استفاده کنید")
+		handleMigrate()
 	case "serve":
 		fmt.Println("[baravar] سرور API — هنوز پیاده‌سازی نشده")
 	case "version":
-		fmt.Println("baravar v0.0.1-dev")
+		fmt.Printf("baravar %s\n", version)
 	case "health-check":
-		fmt.Println("[baravar] بررسی سلامت — هنوز پیاده‌سازی نشده")
+		handleHealthCheck()
 	case "backup":
 		fmt.Println("[baravar] پشتیبان‌گیری — هنوز پیاده‌سازی نشده")
 	case "restore":
@@ -39,6 +47,141 @@ func main() {
 	}
 }
 
+// handleMigrate مدیریت دستورات Migration
+func handleMigrate() {
+	if len(os.Args) < 3 {
+		fmt.Println("استفاده: baravar migrate <up|status|down>")
+		return
+	}
+
+	subCmd := os.Args[2]
+
+	// اتصال به دیتابیس
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	// مسیر Migrationها (relative به دایرکتوری اجرا یا absolute)
+	migDir := migrationsDir
+	if abs, err := filepath.Abs(migrationsDir); err == nil {
+		migDir = abs
+	}
+
+	migrator := sqlite.NewMigrator(db, migDir)
+
+	switch subCmd {
+	case "up":
+		fmt.Println("اجرای Migrationها...")
+		if err := migrator.Up(); err != nil {
+			fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "status":
+		statuses, err := migrator.Status()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا در بررسی وضعیت: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("\nوضعیت Migrationها:")
+		fmt.Println("================================")
+		appliedCount := 0
+		for _, s := range statuses {
+			status := "❌ اجرا نشده"
+			if s.Applied {
+				status = "✓ اجرا شده"
+				appliedCount++
+			}
+			fmt.Printf("  %04d %-40s %s\n", s.Version, s.Name, status)
+		}
+		fmt.Println("================================")
+		fmt.Printf("مجموع: %d از %d اجرا شده\n", appliedCount, len(statuses))
+
+	case "down":
+		fmt.Println("[baravar] بازگردانی Migration — هنوز پیاده‌سازی نشده")
+
+	default:
+		fmt.Fprintf(os.Stderr, "دستور Migration ناشناخته: %s\n", subCmd)
+		fmt.Println("دستورات مجاز: up, status, down")
+		os.Exit(1)
+	}
+}
+
+// handleHealthCheck بررسی سلامت سیستم
+func handleHealthCheck() {
+	fmt.Println("بررسی سلامت سیستم...")
+	fmt.Println("================================")
+
+	// اتصال به دیتابیس
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Printf("  ❌ اتصال دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	fmt.Println("  ✓ اتصال دیتابیس برقرار است")
+
+	// بررسی نسخه SQLite
+	var ver string
+	if err := db.QueryRow("SELECT sqlite_version()").Scan(&ver); err == nil {
+		fmt.Printf("  ✓ نسخه SQLite: %s\n", ver)
+	}
+
+	// بررسی PRAGMA ها
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err == nil {
+		fmt.Printf("  ✓ حالت ژورنال: %s\n", mode)
+	}
+
+	var fkEnabled int
+	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fkEnabled); err == nil {
+		if fkEnabled == 1 {
+			fmt.Println("  ✓ کلید خارجی: فعال")
+		} else {
+			fmt.Println("  ⚠ کلید خارجی: غیرفعال")
+		}
+	}
+
+	// بررسی تعداد Migrationهای اجراشده
+	var migCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&migCount); err == nil {
+		fmt.Printf("  ✓ Migrationهای اجراشده: %d\n", migCount)
+	} else {
+		fmt.Println("  ⚠ جدول schema_migrations وجود ندارد — Migration اجرا نشده")
+	}
+
+	// بررسی سلامت Triggerها
+	if migCount > 0 {
+		var triggerCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggerCount); err == nil {
+			fmt.Printf("  ✓ Triggerهای فعال: %d\n", triggerCount)
+		}
+
+		// بررسی توازن اسناد حسابداری
+		var unbalanced int
+		if err := db.QueryRow(`
+			SELECT COUNT(*) FROM journal_entries je
+			WHERE je.status = 'posted'
+			AND (SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE journal_entry_id = je.id)
+			  <> (SELECT COALESCE(SUM(credit),0) FROM journal_lines WHERE journal_entry_id = je.id)
+		`).Scan(&unbalanced); err == nil {
+			if unbalanced == 0 {
+				fmt.Println("  ✓ تمام اسناد حسابداری متوازن هستند")
+			} else {
+				fmt.Printf("  ❌ تعداد سند نامتوازن: %d\n", unbalanced)
+			}
+		}
+	}
+
+	fmt.Println("================================")
+	fmt.Println("بررسی سلامت تکمیل شد")
+}
+
 func printUsage() {
 	fmt.Println(`بارآور — نرم‌افزار حسابداری و مدیریت فروشگاه
 
@@ -46,7 +189,7 @@ func printUsage() {
   baravar <command> [flags]
 
 دستورات:
-  migrate       اجرای Migration پایگاه داده
+  migrate       اجرای Migration پایگاه داده (up, status, down)
   serve         اجرای سرور API
   backup        پشتیبان‌گیری از دیتابیس
   restore       بازیابی از پشتیبان
@@ -57,5 +200,6 @@ func printUsage() {
 مثال:
   baravar migrate up
   baravar migrate status
+  baravar health-check
   baravar serve --port 8080`)
 }
