@@ -106,6 +106,9 @@ func TestSalePostCash(t *testing.T) {
 	if got := balanceOf(t, db, "5001"); got != 160000 {
 		t.Fatalf("expected COGS debit 160000, got %d", got)
 	}
+	if got := balanceOf(t, db, "1101"); got != 200000 {
+		t.Fatalf("expected cash 200000, got %d", got)
+	}
 
 	var paymentStatus, docStatus string
 	if err := db.QueryRow(`SELECT payment_status, document_status FROM sales WHERE id = ?`, res.SaleID).
@@ -145,6 +148,47 @@ func TestSalePostCreditCreatesReceivable(t *testing.T) {
 	}
 	if original != 300000 || allocated != 0 || balance != 300000 || status != "open" {
 		t.Fatalf("unexpected receivable: %d/%d/%d/%s", original, allocated, balance, status)
+	}
+	if got := balanceOf(t, db, "1101"); got != 0 {
+		t.Fatalf("credit sale must not touch cash, got %d", got)
+	}
+	if got := balanceOf(t, db, "1201"); got != 300000 {
+		t.Fatalf("expected receivable debit 300000, got %d", got)
+	}
+}
+
+// SALE-006: فروش با پرداخت جزئی — بخش نقدی به صندوق و باقی به دریافتنی.
+func TestSalePartialPayment(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-S8", "کره", costing.MethodMovingAverage)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری تست")
+	seedStock(t, db, productID, 10, 80000, "P-8")
+
+	res, err := sales.New(db).Post(context.Background(), sales.SaleRequest{
+		CustomerID:    customerID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err != nil {
+		t.Fatalf("cannot post partial sale: %v", err)
+	}
+	if res.Due != 200000 {
+		t.Fatalf("expected due 200000, got %d", res.Due)
+	}
+	if got := balanceOf(t, db, "1101"); got != 100000 {
+		t.Fatalf("expected cash 100000, got %d", got)
+	}
+	// دریافتنی: ۳۰۰٬۰۰۰ بدهکار − ۱۰۰٬۰۰۰ بستانکار = ۲۰۰٬۰۰۰
+	if got := balanceOf(t, db, "1201"); got != 200000 {
+		t.Fatalf("expected net receivable 200000, got %d", got)
+	}
+	var paymentStatus string
+	if err := db.QueryRow(`SELECT payment_status FROM sales WHERE id = ?`, res.SaleID).Scan(&paymentStatus); err != nil {
+		t.Fatalf("cannot read sale: %v", err)
+	}
+	if paymentStatus != "partial" {
+		t.Fatalf("expected partial payment status, got %s", paymentStatus)
 	}
 }
 

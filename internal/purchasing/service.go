@@ -228,6 +228,20 @@ func (s *Service) Post(ctx context.Context, req PurchaseRequest) (Result, error)
 		}); err != nil {
 			return err
 		}
+		if req.PaidTotal > 0 {
+			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+				EventID:            ev.EventID,
+				EventType:          "purchase.cash_paid",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "پرداخت هم‌زمان با خرید " + docNo,
+				Amounts:            accounting.Amounts{Amount: req.PaidTotal},
+				SourceDocumentID:   purchaseID,
+				SourceDocumentType: "purchase",
+			}); err != nil {
+				return err
+			}
+		}
 		if costAdjustment != 0 {
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 				EventID:            ev.EventID,

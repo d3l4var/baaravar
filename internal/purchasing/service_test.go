@@ -64,7 +64,14 @@ func TestPurchasePostCash(t *testing.T) {
 		t.Fatalf("cannot count payables: %v", err)
 	}
 	if payables != 0 {
-		t.Fatalf("expected no payable for cash purchase, got %d", payables)
+		t.Fatalf("expected no payable row for cash purchase, got %d", payables)
+	}
+	// پرداختنی ایجاد و در همان سند تسویه می‌شود: مانده خالص باید صفر باشد
+	if got := balanceOf(t, db, "2101"); got != 0 {
+		t.Fatalf("expected net payable 0 after cash payment, got %d", got)
+	}
+	if got := balanceOf(t, db, "1101"); got != -800000 {
+		t.Fatalf("expected cash -800000 (payment), got %d", got)
 	}
 }
 

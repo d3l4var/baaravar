@@ -1,0 +1,251 @@
+// Package reporting — گزارش‌های مدیریتی و مالی (فقط خواندن)
+//
+// گزارش‌ها فقط از اسناد قطعی دفتر کل و گردش‌های ثبت‌شده خوانده می‌شوند؛
+// هیچ عددی مستقل از دفتر کل محاسبه نمی‌شود (اصل Auditability).
+package reporting
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+// Service سرویس گزارش‌گیری
+type Service struct {
+	db *sql.DB
+}
+
+// New ایجاد سرویس گزارش
+func New(db *sql.DB) *Service { return &Service{db: db} }
+
+// PnL صورت سود و زیان دوره
+type PnL struct {
+	From            string
+	To              string
+	Revenue         int64 // درآمد فروش خالص (اعتبار − بدهکار حساب ۴۰۰۱)
+	SalesReturns    int64 // برگشت از فروش (۴۱۰۱)
+	SalesDiscounts  int64 // تخفیف فروش (۴۱۰۲)
+	NetRevenue      int64 // درآمد خالص
+	COGS            int64 // بهای کالای فروش‌رفته خالص (۵۰۰۱)
+	GrossProfit     int64 // سود ناخالص
+	ProvisionalCost int64 // بهای موقت حل‌نشده
+	HasProvisional  bool
+}
+
+// ProfitAndLoss صورت سود و زیان بازه را از دفتر کل می‌سازد.
+func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, error) {
+	balances, err := s.accountNet(ctx, from, to, []string{"4001", "4101", "4102", "5001"})
+	if err != nil {
+		return PnL{}, err
+	}
+	p := PnL{From: from, To: to}
+	p.Revenue = -balances["4001"] // حساب درآمد ماهیت بستانکار دارد
+	p.SalesReturns = balances["4101"]
+	p.SalesDiscounts = balances["4102"]
+	p.COGS = balances["5001"]
+	p.NetRevenue = p.Revenue - p.SalesReturns - p.SalesDiscounts
+	p.GrossProfit = p.NetRevenue - p.COGS
+
+	var provisional int64
+	var count int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(provisional_total), 0), COUNT(*)
+		   FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+		Scan(&provisional, &count); err != nil {
+		return PnL{}, fmt.Errorf("cannot compute provisional cost: %w", err)
+	}
+	p.ProvisionalCost = provisional
+	p.HasProvisional = count > 0
+	return p, nil
+}
+
+// AccountBalance مانده یک حساب در تراز آزمایشی
+type AccountBalance struct {
+	Code    string
+	Name    string
+	Debit   int64
+	Credit  int64
+	Balance int64 // بدهکار − بستانکار
+}
+
+// TrialBalance تراز آزمایشی تا تاریخ مشخص را برمی‌گرداند.
+func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalance, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT jl.account_code, a.name,
+		        COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		   JOIN accounts a ON a.code = jl.account_code
+		  WHERE je.status = 'posted' AND je.financial_date <= ?
+		  GROUP BY jl.account_code, a.name
+		  ORDER BY jl.account_code`, asOf)
+	if err != nil {
+		return nil, fmt.Errorf("cannot build trial balance: %w", err)
+	}
+	defer rows.Close()
+
+	var out []AccountBalance
+	for rows.Next() {
+		var b AccountBalance
+		if err := rows.Scan(&b.Code, &b.Name, &b.Debit, &b.Credit); err != nil {
+			return nil, fmt.Errorf("cannot scan trial balance row: %w", err)
+		}
+		b.Balance = b.Debit - b.Credit
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// StockRow یک ردیف گزارش موجودی
+type StockRow struct {
+	ProductID string
+	SKU       string
+	Name      string
+	Quantity  int64
+	Value     int64
+	MinStock  int64
+	BelowMin  bool
+}
+
+// StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
+func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0)
+		   FROM products p
+		  WHERE p.is_active = 1
+		  ORDER BY p.sku`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read stock on hand: %w", err)
+	}
+
+	// ابتدا تمام ردیف‌ها خوانده و Cursor بسته می‌شود؛ سپس ارزش هر کالا
+	// محاسبه می‌شود. با تک‌اتصال SQLite، اجرای کوئری داخل حلقه روی Cursor باز
+	// باعث بن‌بست می‌شود.
+	type rawRow struct {
+		row    StockRow
+		method string
+	}
+	var raw []rawRow
+	for rows.Next() {
+		var r StockRow
+		var method string
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("cannot scan stock row: %w", err)
+		}
+		raw = append(raw, rawRow{row: r, method: method})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	out := make([]StockRow, 0, len(raw))
+	for _, rr := range raw {
+		value, err := s.stockValue(ctx, rr.row.ProductID, rr.method)
+		if err != nil {
+			return nil, err
+		}
+		rr.row.Value = value
+		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity <= rr.row.MinStock
+		out = append(out, rr.row)
+	}
+	return out, nil
+}
+
+// LowStock فقط کالاهایی را برمی‌گرداند که به حداقل موجودی رسیده‌اند.
+func (s *Service) LowStock(ctx context.Context) ([]StockRow, error) {
+	all, err := s.StockOnHand(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var low []StockRow
+	for _, r := range all {
+		if r.BelowMin {
+			low = append(low, r)
+		}
+	}
+	return low, nil
+}
+
+func (s *Service) stockValue(ctx context.Context, productID, method string) (int64, error) {
+	var value int64
+	var err error
+	if method == "fifo" {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT COALESCE(SUM(remaining_value), 0) FROM cost_layers WHERE product_id = ?`,
+			productID).Scan(&value)
+	} else {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT COALESCE(value_total, 0) FROM moving_average_values WHERE product_id = ?`,
+			productID).Scan(&value)
+		if err == sql.ErrNoRows {
+			return 0, nil
+		}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("cannot read stock value: %w", err)
+	}
+	return value, nil
+}
+
+// accountNet مانده خالص (بدهکار − بستانکار) چند حساب را در بازه برمی‌گرداند.
+func (s *Service) accountNet(ctx context.Context, from, to string, codes []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(codes))
+	for _, c := range codes {
+		out[c] = 0
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT jl.account_code, COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE je.status = 'posted' AND je.financial_date >= ? AND je.financial_date <= ?
+		  GROUP BY jl.account_code`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("cannot aggregate accounts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var debit, credit int64
+		if err := rows.Scan(&code, &debit, &credit); err != nil {
+			return nil, fmt.Errorf("cannot scan account aggregate: %w", err)
+		}
+		if _, ok := out[code]; ok {
+			out[code] = debit - credit
+		}
+	}
+	return out, rows.Err()
+}
+
+// SalesDaily خلاصه فروش روزانه (برای داشبورد)
+type SalesDaily struct {
+	Date  string
+	Count int64
+	Total int64
+}
+
+// DailySales خلاصه فروش هر روز در بازه را برمی‌گرداند.
+func (s *Service) DailySales(ctx context.Context, from, to string) ([]SalesDaily, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT financial_date, COUNT(*), COALESCE(SUM(total), 0)
+		   FROM sales
+		  WHERE document_status = 'posted' AND financial_date >= ? AND financial_date <= ?
+		  GROUP BY financial_date
+		  ORDER BY financial_date`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("cannot aggregate daily sales: %w", err)
+	}
+	defer rows.Close()
+	var out []SalesDaily
+	for rows.Next() {
+		var d SalesDaily
+		if err := rows.Scan(&d.Date, &d.Count, &d.Total); err != nil {
+			return nil, fmt.Errorf("cannot scan daily sales: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

@@ -276,9 +276,15 @@ func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
 			return err
 		}
 
+		// فروش نقدی مستقیم به صندوق می‌رود؛ فروش نسیه (یا ترکیبی) ابتدا
+		// دریافتنی می‌شود و بخش پرداخت‌شده جداگانه به صندوق منتقل می‌گردد.
+		saleEventType := "sale.posted"
+		if due > 0 {
+			saleEventType = "sale.credit_posted"
+		}
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
-			EventType:          "sale.posted",
+			EventType:          saleEventType,
 			FinancialDate:      req.FinancialDate,
 			PeriodID:           period.ID,
 			Description:        "فروش " + docNo,
@@ -287,6 +293,20 @@ func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
 			SourceDocumentType: "sale",
 		}); err != nil {
 			return err
+		}
+		if due > 0 && req.PaidTotal > 0 {
+			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+				EventID:            ev.EventID,
+				EventType:          "sale.cash_received",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "دریافت هم‌زمان با فروش " + docNo,
+				Amounts:            accounting.Amounts{Amount: req.PaidTotal},
+				SourceDocumentID:   saleID,
+				SourceDocumentType: "sale",
+			}); err != nil {
+				return err
+			}
 		}
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,

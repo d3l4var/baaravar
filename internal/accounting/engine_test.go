@@ -147,10 +147,7 @@ func TestACC002CashSalePosting(t *testing.T) {
 func TestACC003CreditSalePosting(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	engine := accounting.New(db)
-	seedRule(t, db, "sale.credit_posted", []struct{ Code, Entry, Source string }{
-		{"1201", "debit", "event_amount"},
-		{"4001", "credit", "subtotal"},
-	})
+	// قاعده sale.credit_posted در Migration 0015 وارد شده است.
 	eventID := recordEvent(t, db, "sale.posted:sale-2", events.EventTypeSalePosted, "sale", "sale-2")
 
 	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
@@ -169,6 +166,13 @@ func TestACC003CreditSalePosting(t *testing.T) {
 	}
 	if recv != 500000 {
 		t.Fatalf("expected receivable 500000, got %d", recv)
+	}
+	cash, err := engine.Balance(context.Background(), "1101", testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("cannot read cash balance: %v", err)
+	}
+	if cash != 0 {
+		t.Fatalf("credit sale must not touch cash, got %d", cash)
 	}
 }
 

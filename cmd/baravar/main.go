@@ -5,11 +5,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+	"github.com/d3l4var/baaravar/internal/reporting"
 )
 
 const (
@@ -34,6 +36,8 @@ func main() {
 		fmt.Printf("baravar %s\n", version)
 	case "health-check":
 		handleHealthCheck()
+	case "report":
+		handleReport()
 	case "backup":
 		fmt.Println("[baravar] پشتیبان‌گیری — هنوز پیاده‌سازی نشده")
 	case "restore":
@@ -180,6 +184,155 @@ func handleHealthCheck() {
 
 	fmt.Println("================================")
 	fmt.Println("بررسی سلامت تکمیل شد")
+}
+
+// handleReport گزارش‌های مالی و انبار را روی خروجی استاندارد چاپ می‌کند.
+func handleReport() {
+	if len(os.Args) < 3 {
+		fmt.Println("استفاده: baravar report <pnl|trial-balance|stock|low-stock|sales> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		return
+	}
+
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	rep := reporting.New(db)
+	ctx := context.Background()
+	from, to := flagValue("--from", ""), flagValue("--to", "")
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+
+	switch os.Args[2] {
+	case "pnl":
+		p, err := rep.ProfitAndLoss(ctx, from, to)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("صورت سود و زیان (%s تا %s)\n", p.From, p.To)
+		fmt.Println("----------------------------------------")
+		fmt.Printf("  درآمد فروش        %s\n", rial(p.Revenue))
+		fmt.Printf("  برگشت از فروش     %s\n", rial(p.SalesReturns))
+		fmt.Printf("  تخفیف فروش        %s\n", rial(p.SalesDiscounts))
+		fmt.Printf("  درآمد خالص        %s\n", rial(p.NetRevenue))
+		fmt.Printf("  بهای تمام‌شده      %s\n", rial(p.COGS))
+		fmt.Printf("  سود ناخالص        %s\n", rial(p.GrossProfit))
+		if p.HasProvisional {
+			fmt.Printf("  ⚠ بهای موقت حل‌نشده: %s\n", rial(p.ProvisionalCost))
+		}
+
+	case "trial-balance":
+		rows, err := rep.TrialBalance(ctx, to)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("تراز آزمایشی")
+		fmt.Println("----------------------------------------")
+		var debit, credit int64
+		for _, r := range rows {
+			debit += r.Debit
+			credit += r.Credit
+			fmt.Printf("  %s %-32s بدهکار %s  بستانکار %s\n", r.Code, r.Name, rial(r.Debit), rial(r.Credit))
+		}
+		fmt.Println("----------------------------------------")
+		fmt.Printf("  جمع بدهکار: %s   جمع بستانکار: %s\n", rial(debit), rial(credit))
+		if debit == credit {
+			fmt.Println("  ✓ تراز است")
+		} else {
+			fmt.Println("  ❌ تراز نیست")
+		}
+
+	case "stock":
+		rows, err := rep.StockOnHand(ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("موجودی کالاها")
+		fmt.Println("----------------------------------------")
+		for _, r := range rows {
+			mark := ""
+			if r.BelowMin {
+				mark = " ⚠ زیر حداقل"
+			}
+			fmt.Printf("  %-12s %-24s مقدار %6d  ارزش %s%s\n", r.SKU, r.Name, r.Quantity, rial(r.Value), mark)
+		}
+
+	case "low-stock":
+		rows, err := rep.LowStock(ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("هشدار کاهش موجودی")
+		fmt.Println("----------------------------------------")
+		if len(rows) == 0 {
+			fmt.Println("  هیچ کالایی زیر حداقل موجودی نیست")
+		}
+		for _, r := range rows {
+			fmt.Printf("  %-12s %-24s موجودی %d (حداقل %d)\n", r.SKU, r.Name, r.Quantity, r.MinStock)
+		}
+
+	case "sales":
+		rows, err := rep.DailySales(ctx, from, to)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("فروش روزانه")
+		fmt.Println("----------------------------------------")
+		for _, d := range rows {
+			fmt.Printf("  %s  تعداد %4d  مبلغ %s\n", d.Date, d.Count, rial(d.Total))
+		}
+
+	default:
+		fmt.Fprintf(os.Stderr, "گزارش ناشناخته: %s\n", os.Args[2])
+		os.Exit(1)
+	}
+}
+
+// flagValue مقدار یک فلگ ساده (--name value) را برمی‌گرداند.
+func flagValue(name, def string) string {
+	for i, a := range os.Args {
+		if a == name && i+1 < len(os.Args) {
+			return os.Args[i+1]
+		}
+		if len(a) > len(name)+1 && a[:len(name)+1] == name+"=" {
+			return a[len(name)+1:]
+		}
+	}
+	return def
+}
+
+// rial قالب‌بندی مبلغ ریالی با جداکننده هزارگان.
+func rial(v int64) string {
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	s := fmt.Sprintf("%d", v)
+	var out []rune
+	for i, c := range []rune(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			out = append(out, '٬')
+		}
+		out = append(out, c)
+	}
+	res := string(out)
+	if neg {
+		res = "-" + res
+	}
+	return res + " ریال"
 }
 
 func printUsage() {
