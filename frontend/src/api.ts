@@ -59,6 +59,41 @@ export interface SaleResult {
   provisional: boolean
 }
 
+export interface CashAccount {
+  id: string
+  name: string
+  type: string
+  accountCode: string
+  balance: number
+  isActive: boolean
+}
+
+export interface CashResult {
+  transactionId: string
+  eventId: string
+  allocated: number
+  unallocated: number
+  prepaymentId?: string
+}
+
+export interface Unit {
+  id: string
+  name: string
+  symbol: string
+  unitType: string
+}
+
+export interface ProductListItem {
+  id: string
+  sku: string
+  name: string
+  unitName: string
+  costMethod: string
+  minStock: number
+  salePrice: number
+  isActive: boolean
+}
+
 export interface Contact {
   id: string
   name: string
@@ -138,6 +173,45 @@ export const api = {
     request<SaleResult>(`/api/sales/${saleId}/post`, { method: 'POST' }),
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
+  cashAccounts: () => request<CashAccount[]>('/api/cash/accounts'),
+  receipt: (payload: {
+    cashAccountId: string
+    contactId?: string
+    amount: number
+    financialDate: string
+    description?: string
+  }) =>
+    request<CashResult>('/api/cash/receipts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  payment: (payload: {
+    cashAccountId: string
+    contactId?: string
+    amount: number
+    financialDate: string
+    description?: string
+  }) =>
+    request<CashResult>('/api/cash/payments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  units: () => request<Unit[]>('/api/units'),
+  productList: () => request<ProductListItem[]>('/api/products'),
+  createProduct: (payload: {
+    sku: string
+    name: string
+    baseUnitId: string
+    costMethod: string
+    minStock: number
+    salePrice: number
+    barcode?: string
+    barcodeType?: string
+  }) =>
+    request<{ id: string; sku: string; name: string }>('/api/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   contacts: (role?: string) =>
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>

@@ -68,7 +68,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/products", s.handleListProducts)
+	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
 	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
+	mux.HandleFunc("GET /api/units", s.handleUnits)
 	mux.HandleFunc("GET /api/reports/pnl", s.handlePnL)
 	mux.HandleFunc("GET /api/reports/trial-balance", s.handleTrialBalance)
 	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
@@ -85,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/purchases/{id}/post", s.handlePostPurchase)
 	mux.HandleFunc("DELETE /api/purchases/{id}", s.handleDeletePurchaseDraft)
 
+	mux.HandleFunc("GET /api/cash/accounts", s.handleCashAccounts)
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
 
@@ -215,6 +219,94 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- کالا و بارکد ---
+
+func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
+	includeInactive := r.URL.Query().Get("all") == "1"
+	items, err := s.prod.List(r.Context(), includeInactive)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+type createProductPayload struct {
+	SKU        string `json:"sku"`
+	Name       string `json:"name"`
+	BaseUnitID string `json:"baseUnitId"`
+	CostMethod string `json:"costMethod"`
+	MinStock   int64  `json:"minStock"`
+	SalePrice  int64  `json:"salePrice"`
+	Barcode    string `json:"barcode"`
+	BarcodeTyp string `json:"barcodeType"`
+}
+
+func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
+	var payload createProductPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	req := products.CreateRequest{
+		SKU:        payload.SKU,
+		Name:       payload.Name,
+		BaseUnitID: payload.BaseUnitID,
+		CostMethod: payload.CostMethod,
+		MinStock:   payload.MinStock,
+		SalePrice:  payload.SalePrice,
+	}
+	if payload.Barcode != "" {
+		req.Barcodes = []products.BarcodeInput{{
+			Barcode: payload.Barcode,
+			Type:    payload.BarcodeTyp,
+		}}
+	}
+	p, err := s.prod.Create(r.Context(), req)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+type unitRow struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Symbol   string `json:"symbol"`
+	UnitType string `json:"unitType"`
+}
+
+func (s *Server) handleUnits(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT id, name, symbol, unit_type FROM units WHERE is_active = 1 ORDER BY name`)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []unitRow{}
+	for rows.Next() {
+		var u unitRow
+		if err := rows.Scan(&u.ID, &u.Name, &u.Symbol, &u.UnitType); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCashAccounts(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.cash.Accounts(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, accounts)
+}
 
 func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	m, err := s.prod.LookupByBarcode(r.Context(), r.PathValue("barcode"))

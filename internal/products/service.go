@@ -36,12 +36,12 @@ type CreateRequest struct {
 
 // Product کالای ایجادشده
 type Product struct {
-	ID         string
-	SKU        string
-	Name       string
-	BaseUnitID string
-	CostMethod string
-	UnitRowID  string
+	ID         string `json:"id"`
+	SKU        string `json:"sku"`
+	Name       string `json:"name"`
+	BaseUnitID string `json:"baseUnitId"`
+	CostMethod string `json:"costMethod"`
+	UnitRowID  string `json:"unitRowId"`
 }
 
 // Match نتیجه جست‌وجوی بارکد
@@ -141,6 +141,53 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 	}
 	return Product{ID: id, SKU: req.SKU, Name: req.Name, BaseUnitID: req.BaseUnitID,
 		CostMethod: req.CostMethod, UnitRowID: unitRowID}, nil
+}
+
+// ListItem کالا در فهرست مدیریتی
+type ListItem struct {
+	ID         string `json:"id"`
+	SKU        string `json:"sku"`
+	Name       string `json:"name"`
+	UnitName   string `json:"unitName"`
+	CostMethod string `json:"costMethod"`
+	MinStock   int64  `json:"minStock"`
+	SalePrice  int64  `json:"salePrice"`
+	IsActive   bool   `json:"isActive"`
+}
+
+// List فهرست کالاها را به همراه واحد پایه و آخرین قیمت فروش برمی‌گرداند.
+func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, error) {
+	query := `SELECT p.id, p.sku, p.name, u.name, p.cost_method, p.min_stock, p.is_active,
+	                 COALESCE((SELECT pr.amount FROM product_prices pr
+	                            WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
+	                              AND pr.valid_until IS NULL
+	                            ORDER BY pr.valid_from DESC LIMIT 1), 0)
+	            FROM products p
+	            JOIN units u ON u.id = p.base_unit_id
+	            LEFT JOIN product_units pu ON pu.product_id = p.id AND pu.is_base = 1`
+	if !includeInactive {
+		query += ` WHERE p.is_active = 1`
+	}
+	query += ` ORDER BY p.name`
+
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list products: %w", err)
+	}
+	defer rows.Close()
+
+	var out []ListItem
+	for rows.Next() {
+		var it ListItem
+		var active int
+		if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.UnitName, &it.CostMethod,
+			&it.MinStock, &active, &it.SalePrice); err != nil {
+			return nil, fmt.Errorf("cannot scan product: %w", err)
+		}
+		it.IsActive = active == 1
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // AddUnit واحد معامله‌پذیر جدید (مثلاً کارتن ۲۴ عددی) اضافه می‌کند.

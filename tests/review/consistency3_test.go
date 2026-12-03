@@ -154,3 +154,43 @@ func TestDocumentNumberingIsUnique(t *testing.T) {
 	}
 	_ = sql.ErrNoRows
 }
+
+// REVIEW-014: هر کد حساب دفتر کل باید فقط یک صندوق/حساب بانکی داشته باشد
+// (Migration 0010 و 0016 صندوق‌های تکراری ساخته بودند).
+func TestCashAccountsAreUniquePerAccountCode(t *testing.T) {
+	db := testsupport.OpenDB(t)
+
+	rows, err := db.Query(`SELECT account_code, COUNT(*) FROM cash_accounts GROUP BY account_code HAVING COUNT(*) > 1`)
+	if err != nil {
+		t.Fatalf("cannot query cash accounts: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var count int
+		if err := rows.Scan(&code, &count); err != nil {
+			t.Fatalf("cannot scan: %v", err)
+		}
+		t.Fatalf("account code %s is used by %d cash accounts", code, count)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("row error: %v", err)
+	}
+
+	var dup int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM cash_accounts WHERE id IN ('ca-cash-main', 'ca-pos-main')`).Scan(&dup); err != nil {
+		t.Fatalf("cannot check legacy ids: %v", err)
+	}
+	if dup != 0 {
+		t.Fatalf("legacy duplicate cash accounts must be merged, found %d", dup)
+	}
+
+	var accounts int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM cash_accounts WHERE is_active = 1`).Scan(&accounts); err != nil {
+		t.Fatalf("cannot count accounts: %v", err)
+	}
+	if accounts != 3 {
+		t.Fatalf("expected 3 canonical cash accounts (cash, pos, bank), got %d", accounts)
+	}
+}

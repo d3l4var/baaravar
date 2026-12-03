@@ -77,6 +77,21 @@ func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[str
 	return resp, out
 }
 
+// doJSONArray برای پاسخ‌هایی که آرایه جیسون برمی‌گردانند.
+func doJSONArray(t *testing.T, url string) (*http.Response, []map[string]any) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	var out []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("cannot decode array response: %v", err)
+	}
+	return resp, out
+}
+
 // API-001: سلامت سرویس
 func TestHealthEndpoint(t *testing.T) {
 	srv, _, _ := newServer(t)
@@ -360,5 +375,58 @@ func TestContactsEndpoints(t *testing.T) {
 	resp, _ = doJSON(t, http.MethodGet, f.srv.URL+"/api/contacts/nope/balance", nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown contact, got %d", resp.StatusCode)
+	}
+}
+
+// API-009: فهرست/ایجاد کالا، واحدها و صندوق‌ها
+func TestProductAndCashEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	resp, units := doJSONArray(t, f.srv.URL+"/api/units")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("units: expected 200, got %d", resp.StatusCode)
+	}
+	if len(units) == 0 {
+		t.Fatal("expected a non-empty unit list")
+	}
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-API-9", "name": "کالای آزمون", "baseUnitId": "unit-piece",
+		"costMethod": "fifo", "minStock": 2, "salePrice": 150000,
+		"barcode": "6260109999993", "barcodeType": "ean13",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create product: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	if body["sku"] != "SKU-API-9" {
+		t.Fatalf("unexpected product payload: %v", body)
+	}
+
+	// SKU تکراری → 409
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-API-9", "name": "تکراری", "baseUnitId": "unit-piece",
+		"costMethod": "fifo", "minStock": 0, "salePrice": 0,
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("duplicate SKU: expected 409, got %d", resp.StatusCode)
+	}
+
+	resp, list := doJSONArray(t, f.srv.URL+"/api/products")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("product list: expected 200, got %d", resp.StatusCode)
+	}
+	if len(list) < 2 {
+		t.Fatalf("expected at least 2 products, got %d", len(list))
+	}
+
+	resp, accounts := doJSONArray(t, f.srv.URL+"/api/cash/accounts")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cash accounts: expected 200, got %d", resp.StatusCode)
+	}
+	if len(accounts) == 0 {
+		t.Fatal("expected cash accounts")
+	}
+	if _, has := accounts[0]["balance"]; !has {
+		t.Fatalf("cash account must expose balance: %v", accounts[0])
 	}
 }

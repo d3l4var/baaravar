@@ -4,9 +4,17 @@ import Sales from './pages/Sales'
 import Purchases from './pages/Purchases'
 import Products from './pages/Products'
 import Contacts from './pages/Contacts'
+import Cash from './pages/Cash'
 import Reports from './pages/Reports'
 
-type Tab = 'dashboard' | 'sales' | 'purchases' | 'products' | 'contacts' | 'reports'
+type Tab =
+  | 'dashboard'
+  | 'sales'
+  | 'purchases'
+  | 'products'
+  | 'contacts'
+  | 'cash'
+  | 'reports'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'داشبورد' },
@@ -14,6 +22,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'purchases', label: 'خرید' },
   { id: 'products', label: 'کالاها و انبار' },
   { id: 'contacts', label: 'طرف حساب‌ها' },
+  { id: 'cash', label: 'صندوق و بانک' },
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
@@ -46,6 +55,7 @@ export default function App() {
         {tab === 'purchases' && <Purchases />}
         {tab === 'products' && <Products />}
         {tab === 'contacts' && <Contacts />}
+        {tab === 'cash' && <Cash />}
         {tab === 'reports' && <Reports />}
       </main>
     </div>

@@ -543,6 +543,42 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 	return Result{TransactionID: moveID, EventID: ev.EventID, Allocated: req.creditAmount}, nil
 }
 
+// Account صندوق یا حساب بانکی با مانده جاری
+type Account struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Type     string `json:"type"` // cash | pos | bank
+	Code     string `json:"accountCode"`
+	Balance  int64  `json:"balance"`
+	IsActive bool   `json:"isActive"`
+}
+
+// Accounts فهرست صندوق‌ها و حساب‌های بانکی را با مانده برمی‌گرداند.
+func (s *Service) Accounts(ctx context.Context) ([]Account, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, name, account_type, account_code, current_balance, is_active
+		   FROM cash_accounts ORDER BY account_type, name`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list cash accounts: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Account
+	for rows.Next() {
+		var a Account
+		var active int
+		if err := rows.Scan(&a.ID, &a.Name, &a.Type, &a.Code, &a.Balance, &active); err != nil {
+			return nil, fmt.Errorf("cannot scan cash account: %w", err)
+		}
+		a.IsActive = active == 1
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RebuildBalances مانده نمایشی صندوق‌ها را از تراکنش‌های ثبت‌شده بازسازی می‌کند
 // و تعداد حساب‌های مغایرت‌دار پیش از بازسازی را برمی‌گرداند.
 func (s *Service) RebuildBalances(ctx context.Context, tx *sql.Tx) (int, error) {
