@@ -1,0 +1,175 @@
+package costing_test
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/testsupport"
+)
+
+func recordEvent(t *testing.T, db *sql.DB, key string, et events.EventType, docType, docID string) string {
+	t.Helper()
+	var eventID string
+	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+		res, err := events.Record(context.Background(), tx, events.BusinessEvent{
+			EventType:        et,
+			SourceDocumentID: docID,
+			SourceDocType:    docType,
+			OccurredAt:       time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC),
+			FinancialDate:    testsupport.FinancialDate,
+			FiscalPeriodID:   testsupport.PeriodID,
+			IdempotencyKey:   key,
+			ContentHash:      events.HashContent(key),
+		})
+		eventID = res.EventID
+		return err
+	})
+	return eventID
+}
+
+func receive(t *testing.T, db *sql.DB, e *costing.Engine, ev, productID string, qty, unitCost int64) costing.Settlement {
+	t.Helper()
+	var s costing.Settlement
+	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+		var err error
+		s, err = e.Receive(context.Background(), tx, costing.Receipt{
+			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			Quantity: qty, UnitCost: unitCost, SourceDocumentID: "purchase-1", SourceDocumentType: "purchase",
+		})
+		return err
+	})
+	return s
+}
+
+func issue(t *testing.T, db *sql.DB, e *costing.Engine, ev, productID string, qty int64) costing.Result {
+	t.Helper()
+	var r costing.Result
+	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+		var err error
+		r, err = e.Issue(context.Background(), tx, costing.IssueRequest{
+			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			Quantity: qty, SourceDocumentID: "sale-1", SourceDocumentType: "sale",
+		})
+		return err
+	})
+	return r
+}
+
+// COST-001: میانگین موزون متحرک — مثال سند ACCOUNTING_RULES §8.1
+func TestCOST001MovingAverage(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	e := costing.New(db)
+	productID := testsupport.CreateProduct(t, db, "SKU-MA", "شوینده", costing.MethodMovingAverage)
+
+	receive(t, db, e, recordEvent(t, db, "purchase.posted:ma1", events.EventTypePurchasePosted, "purchase", "ma1"), productID, 10, 80000)
+	receive(t, db, e, recordEvent(t, db, "purchase.posted:ma2", events.EventTypePurchasePosted, "purchase", "ma2"), productID, 10, 90000)
+
+	qty, value, err := e.StockValue(context.Background(), productID)
+	if err != nil {
+		t.Fatalf("cannot read stock value: %v", err)
+	}
+	if qty != 20 || value != 1700000 {
+		t.Fatalf("expected 20 units worth 1700000, got %d units worth %d", qty, value)
+	}
+
+	res := issue(t, db, e, recordEvent(t, db, "sale.posted:ma3", events.EventTypeSalePosted, "sale", "ma3"), productID, 12)
+	if res.Amount != 1020000 {
+		t.Fatalf("expected COGS 1020000, got %d", res.Amount)
+	}
+	if res.Provisional {
+		t.Fatal("expected a fully valued issue")
+	}
+
+	qty, value, err = e.StockValue(context.Background(), productID)
+	if err != nil {
+		t.Fatalf("cannot read stock value: %v", err)
+	}
+	if qty != 8 || value != 680000 {
+		t.Fatalf("expected 8 units worth 680000, got %d units worth %d", qty, value)
+	}
+}
+
+// COST-002: FIFO — مصرف لایه‌های قدیمی‌تر ابتدا (ACCOUNTING_RULES §8.2)
+func TestCOST002FIFO(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	e := costing.New(db)
+	productID := testsupport.CreateProduct(t, db, "SKU-FIFO", "کنسرو", costing.MethodFIFO)
+
+	receive(t, db, e, recordEvent(t, db, "purchase.posted:f1", events.EventTypePurchasePosted, "purchase", "f1"), productID, 10, 80000)
+	receive(t, db, e, recordEvent(t, db, "purchase.posted:f2", events.EventTypePurchasePosted, "purchase", "f2"), productID, 10, 90000)
+
+	res := issue(t, db, e, recordEvent(t, db, "sale.posted:f3", events.EventTypeSalePosted, "sale", "f3"), productID, 12)
+	if res.Amount != 980000 {
+		t.Fatalf("expected FIFO COGS 980000, got %d", res.Amount)
+	}
+
+	qty, value, err := e.StockValue(context.Background(), productID)
+	if err != nil {
+		t.Fatalf("cannot read stock value: %v", err)
+	}
+	if qty != 8 || value != 720000 {
+		t.Fatalf("expected 8 units worth 720000, got %d units worth %d", qty, value)
+	}
+
+	var allocations int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM cost_allocations WHERE product_id = ?`, productID).Scan(&allocations); err != nil {
+		t.Fatalf("cannot count allocations: %v", err)
+	}
+	if allocations != 2 {
+		t.Fatalf("expected 2 layer allocations, got %d", allocations)
+	}
+}
+
+// COST-003: تسویه کسری — بهای موقت با ورود بعدی تعدیل می‌شود.
+func TestCOST003ShortfallSettlement(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	e := costing.New(db)
+	productID := testsupport.CreateProduct(t, db, "SKU-SH", "ماست", costing.MethodMovingAverage)
+
+	receive(t, db, e, recordEvent(t, db, "purchase.posted:sh1", events.EventTypePurchasePosted, "purchase", "sh1"), productID, 10, 80000)
+
+	res := issue(t, db, e, recordEvent(t, db, "sale.posted:sh2", events.EventTypeSalePosted, "sale", "sh2"), productID, 12)
+	if res.Amount != 960000 {
+		t.Fatalf("expected 800000 real + 160000 provisional = 960000, got %d", res.Amount)
+	}
+	if !res.Provisional || res.ProvisionalAmount != 160000 {
+		t.Fatalf("expected provisional amount 160000, got %+v", res)
+	}
+
+	var status string
+	var shortQty int64
+	if err := db.QueryRow(`SELECT status, shortfall_quantity FROM negative_stock_shortfalls WHERE id = ?`, res.ShortfallID).
+		Scan(&status, &shortQty); err != nil {
+		t.Fatalf("cannot read shortfall: %v", err)
+	}
+	if status != "pending" || shortQty != 2 {
+		t.Fatalf("expected pending shortfall of 2, got %s/%d", status, shortQty)
+	}
+
+	settlement := receive(t, db, e, recordEvent(t, db, "purchase.posted:sh3", events.EventTypePurchasePosted, "purchase", "sh3"), productID, 20, 90000)
+	if settlement.SettledQuantity != 2 {
+		t.Fatalf("expected 2 units settled, got %d", settlement.SettledQuantity)
+	}
+	if settlement.Adjustment != 20000 {
+		t.Fatalf("expected adjustment 20000 (180000 actual - 160000 provisional), got %d", settlement.Adjustment)
+	}
+
+	if err := db.QueryRow(`SELECT status FROM negative_stock_shortfalls WHERE id = ?`, res.ShortfallID).Scan(&status); err != nil {
+		t.Fatalf("cannot read shortfall status: %v", err)
+	}
+	if status != "settled" {
+		t.Fatalf("expected settled shortfall, got %s", status)
+	}
+
+	qty, value, err := e.StockValue(context.Background(), productID)
+	if err != nil {
+		t.Fatalf("cannot read stock value: %v", err)
+	}
+	if qty != 18 || value != 1620000 {
+		t.Fatalf("expected 18 units worth 1620000, got %d units worth %d", qty, value)
+	}
+}
