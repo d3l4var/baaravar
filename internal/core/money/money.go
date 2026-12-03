@@ -1,0 +1,131 @@
+// Package money — نوع پولی بارآور
+//
+// مبلغ به‌صورت INTEGER بر حسب ریال ذخیره می‌شود.
+// استفاده از float برای مبلغ ممنوع است (ADR-006).
+package money
+
+import (
+	"fmt"
+	"math"
+)
+
+// Money مبلغ ریالی به‌صورت عدد صحیح ۶۴ بیتی
+type Money int64
+
+// صفر
+var Zero Money = 0
+
+// New ایجاد مبلغ از مقدار ریال
+func New(rial int64) Money {
+	return Money(rial)
+}
+
+// FromToman تبدیل تومان به ریال (ضرب در ۱۰)
+func FromToman(toman int64) Money {
+	return Money(toman * 10)
+}
+
+// ToToman تبدیل ریال به تومان (تقسیم بر ۱۰)
+func (m Money) ToToman() int64 {
+	return int64(m) / 10
+}
+
+// Rial مقدار ریال
+func (m Money) Rial() int64 {
+	return int64(m)
+}
+
+// Add جمع دو مبلغ با بررسی سرریز
+func (m Money) Add(other Money) (Money, error) {
+	// بررسی سرریز
+	if other > 0 && m > math.MaxInt64-other {
+		return 0, fmt.Errorf("money overflow: %d + %d", m, other)
+	}
+	if other < 0 && m < math.MinInt64-other {
+		return 0, fmt.Errorf("money underflow: %d + %d", m, other)
+	}
+	return m + other, nil
+}
+
+// Sub تفریق دو مبلغ با بررسی سرریز
+func (m Money) Sub(other Money) (Money, error) {
+	return m.Add(-other)
+}
+
+// Mul ضرب مبلغ در ضریب صحیح با بررسی سرریز
+func (m Money) Mul(factor int64) (Money, error) {
+	if m == 0 || factor == 0 {
+		return Zero, nil
+	}
+	// بررسی سرریز
+	if m > 0 && factor > 0 && m > math.MaxInt64/factor {
+		return 0, fmt.Errorf("money overflow: %d * %d", m, factor)
+	}
+	if m < 0 && factor < 0 && m < math.MaxInt64/factor {
+		return 0, fmt.Errorf("money overflow: %d * %d", m, factor)
+	}
+	if m > 0 && factor < 0 && m > math.MinInt64/factor {
+		return 0, fmt.Errorf("money underflow: %d * %d", m, factor)
+	}
+	if m < 0 && factor > 0 && m < math.MinInt64/factor {
+		return 0, fmt.Errorf("money underflow: %d * %d", m, factor)
+	}
+	return m * Money(factor), nil
+}
+
+// IsNegative آیا منفی است
+func (m Money) IsNegative() bool {
+	return m < 0
+}
+
+// IsPositive آیا مثبت است
+func (m Money) IsPositive() bool {
+	return m > 0
+}
+
+// IsZero آیا صفر است
+func (m Money) IsZero() bool {
+	return m == 0
+}
+
+// Abs مقدار مطلق
+func (m Money) Abs() Money {
+	if m < 0 {
+		return -m
+	}
+	return m
+}
+
+// Compare مقایسه دو مبلغ: -1, 0, 1
+func (m Money) Compare(other Money) int {
+	if m < other {
+		return -1
+	}
+	if m > other {
+		return 1
+	}
+	return 0
+}
+
+// String نمایش متنی به ریال
+func (m Money) String() string {
+	return fmt.Sprintf("%d ریال", int64(m))
+}
+
+// StringToman نمایش متنی به تومان
+func (m Money) StringToman() string {
+	return fmt.Sprintf("%d تومان", m.ToToman())
+}
+
+// Sum جمع چند مبلغ با بررسی سرریز
+func Sum(amounts ...Money) (Money, error) {
+	var total Money
+	for _, a := range amounts {
+		var err error
+		total, err = total.Add(a)
+		if err != nil {
+			return 0, fmt.Errorf("sum failed: %w", err)
+		}
+	}
+	return total, nil
+}
