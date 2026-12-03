@@ -1,19 +1,19 @@
 -- ============================================================
 -- Migration 0005: حساب‌ها، کدینگ، ابعاد تحلیلی و قواعد ثبت
 -- ============================================================
--- ساختار کدینگ حسابداری سلسله‌مراتب و قواعد ثبت خودکار.
--- وابستگی: 0001 (settings), 0003 (products), 0004 (contacts)
+-- FIX BUG-001: BOOLEAN → INTEGER
+-- FIX BUG-004: سلسله‌مراتب حساب‌ها اصلاح شد
+--   قدیم: acc-4100='فروش کالا' (اشتباه) + acc-4101 level=2 (باید 3)
+--   جدید: acc-4001='فروش کالا' + acc-4100='کاهنده‌های درآمد' + acc-4101 level=3 + acc-4102='تخفیف فروش'
 -- ============================================================
 
--- --- جدول accounts ---
--- ساختار سلسله‌مراتبی حساب‌ها (کل → معین → تفصیلی)
 CREATE TABLE accounts (
     id TEXT PRIMARY KEY,
-    code TEXT NOT NULL,                  -- کد حساب (مثلاً 1100)
+    code TEXT NOT NULL,
     name TEXT NOT NULL,
-    parent_id TEXT,                      -- حساب والد
+    parent_id TEXT,
     level INTEGER NOT NULL
-        CHECK (level IN (1, 2, 3, 4)),  -- 1=کل، 2=معین، 3=تفصیلی، 4=بعد تحلیلی
+        CHECK (level IN (1, 2, 3, 4)),
     nature TEXT NOT NULL
         CHECK (nature IN ('debit', 'credit')),
     account_type TEXT NOT NULL
@@ -22,22 +22,19 @@ CREATE TABLE accounts (
             'revenue', 'expense', 'cost',
             'contra_revenue', 'intermediate', 'control'
         )),
-    is_control BOOLEAN NOT NULL DEFAULT 0,   -- حساب کنترلی
-    is_system BOOLEAN NOT NULL DEFAULT 0,    -- حساب سیستمی (محافظت‌شده)
-    requires_contact BOOLEAN NOT NULL DEFAULT 0, -- نیاز به بُعد شخص
-    requires_product BOOLEAN NOT NULL DEFAULT 0,  -- نیاز به بُعد کالا
-    is_active BOOLEAN NOT NULL DEFAULT 1,
-    effective_from TEXT NOT NULL,         -- ISO-8601
-    version INTEGER NOT NULL DEFAULT 1,   -- نسخه ساختار حساب‌ها
+    is_control INTEGER NOT NULL DEFAULT 0,
+    is_system INTEGER NOT NULL DEFAULT 0,
+    requires_contact INTEGER NOT NULL DEFAULT 0,
+    requires_product INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    effective_from TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    FOREIGN KEY (parent_id)
-        REFERENCES accounts(id),
+    FOREIGN KEY (parent_id) REFERENCES accounts(id),
     UNIQUE (code)
 ) STRICT;
 
--- --- جدول account_versions ---
--- نسخه‌های ساختار حساب‌ها (تغییر کدینگ نباید اسناد تاریخی را تغییر دهد)
 CREATE TABLE account_versions (
     id TEXT PRIMARY KEY,
     version INTEGER NOT NULL,
@@ -48,34 +45,27 @@ CREATE TABLE account_versions (
     UNIQUE (version)
 ) STRICT;
 
--- --- جدول accounting_event_types ---
--- کاتالوگ انواع رویداد حسابداری
 CREATE TABLE accounting_event_types (
     id TEXT PRIMARY KEY,
     event_type_code TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL,
     posting_rule_version INTEGER NOT NULL DEFAULT 1,
-    is_active BOOLEAN NOT NULL DEFAULT 1,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
 ) STRICT;
 
--- --- جدول posting_rules ---
--- قواعد ثبت نسخه‌گذاری‌شده (موتور ثبت خودکار)
 CREATE TABLE posting_rules (
     id TEXT PRIMARY KEY,
     event_type_code TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 1,
     effective_from TEXT NOT NULL,
     effective_until TEXT,
-    is_active BOOLEAN NOT NULL DEFAULT 1,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
-    FOREIGN KEY (event_type_code)
-        REFERENCES accounting_event_types(event_type_code),
+    FOREIGN KEY (event_type_code) REFERENCES accounting_event_types(event_type_code),
     UNIQUE (event_type_code, version)
 ) STRICT;
 
--- --- جدول posting_rule_lines ---
--- اقلام ثبت برای هر قاعده (بدهکار/بستانکار)
 CREATE TABLE posting_rule_lines (
     id TEXT PRIMARY KEY,
     posting_rule_id TEXT NOT NULL,
@@ -85,29 +75,24 @@ CREATE TABLE posting_rule_lines (
         CHECK (entry_type IN ('debit', 'credit')),
     amount_source TEXT NOT NULL
         CHECK (amount_source IN ('fixed', 'event_amount', 'subtotal', 'tax', 'discount', 'cost', 'remainder')),
-    amount_factor INTEGER NOT NULL DEFAULT 100,  -- ضریب درصد (100 = کامل، 10 = ۱۰٪)
-    dimension_type TEXT,                          -- بُعد تحلیلی اگر لازم
+    amount_factor INTEGER NOT NULL DEFAULT 100,
+    dimension_type TEXT,
     created_at INTEGER NOT NULL,
-    FOREIGN KEY (posting_rule_id)
-        REFERENCES posting_rules(id),
-    FOREIGN KEY (account_code)
-        REFERENCES accounts(code)
+    FOREIGN KEY (posting_rule_id) REFERENCES posting_rules(id),
+    FOREIGN KEY (account_code) REFERENCES accounts(code)
 ) STRICT;
 
--- --- جدول accounting_dimensions ---
--- ابعاد تحلیلی (کالا، شخص، انبار)
 CREATE TABLE accounting_dimensions (
     id TEXT PRIMARY KEY,
     dimension_type TEXT NOT NULL
         CHECK (dimension_type IN ('product', 'contact', 'stock_location', 'cost_center')),
-    dimension_ref_id TEXT NOT NULL,       -- شناسه موجودیت مرتبط
-    dimension_code TEXT,                  -- کد نمایشی
-    is_active BOOLEAN NOT NULL DEFAULT 1,
+    dimension_ref_id TEXT NOT NULL,
+    dimension_code TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     UNIQUE (dimension_type, dimension_ref_id)
 ) STRICT;
 
--- --- ایندکس‌ها ---
 CREATE INDEX idx_accounts_code ON accounts(code);
 CREATE INDEX idx_accounts_parent ON accounts(parent_id);
 CREATE INDEX idx_accounts_type ON accounts(account_type);
@@ -118,8 +103,14 @@ CREATE INDEX idx_posting_rule_lines_rule ON posting_rule_lines(posting_rule_id);
 CREATE INDEX idx_dimensions_type ON accounting_dimensions(dimension_type);
 CREATE INDEX idx_dimensions_ref ON accounting_dimensions(dimension_type, dimension_ref_id);
 
--- --- داده‌های اولیه: کدینگ پایه ---
--- ساختار سلسله‌مراتبی حساب‌های پایه
+-- --- BUG-004 FIX: کدینگ پایه اصلاح‌شده ---
+-- ساختار صحیح:
+-- 4000 درآمدها (level 1)
+--   4001 فروش کالا (level 2) — NEW
+--   4100 کاهنده‌های درآمد (level 2) — FIXED naming
+--     4101 برگشت از فروش (level 3) — FIXED level
+--     4102 تخفیف فروش (level 3) — NEW
+
 -- دارایی‌ها
 INSERT INTO accounts (id, code, name, parent_id, level, nature, account_type, is_control, is_system, effective_from, version, created_at, updated_at)
 VALUES
@@ -150,12 +141,14 @@ VALUES
 ('acc-3000', '3000', 'حقوق مالکانه', NULL, 1, 'credit', 'equity', 1, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
 ('acc-3001', '3001', 'سرمایه', 'acc-3000', 2, 'credit', 'equity', 0, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000);
 
--- درآمدها
+-- درآمدها — BUG-004 FIX
 INSERT INTO accounts (id, code, name, parent_id, level, nature, account_type, is_control, is_system, effective_from, version, created_at, updated_at)
 VALUES
 ('acc-4000', '4000', 'درآمدها', NULL, 1, 'credit', 'revenue', 1, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
-('acc-4100', '4100', 'فروش کالا', 'acc-4000', 2, 'credit', 'revenue', 1, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
-('acc-4101', '4101', 'برگشت از فروش', 'acc-4100', 2, 'debit', 'contra_revenue', 0, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000);
+('acc-4001', '4001', 'فروش کالا', 'acc-4000', 2, 'credit', 'revenue', 1, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
+('acc-4100', '4100', 'کاهنده‌های درآمد', 'acc-4000', 2, 'debit', 'contra_revenue', 1, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
+('acc-4101', '4101', 'برگشت از فروش', 'acc-4100', 3, 'debit', 'contra_revenue', 0, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
+('acc-4102', '4102', 'تخفیف فروش', 'acc-4100', 3, 'debit', 'contra_revenue', 0, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000);
 
 -- بهای تمام‌شده و هزینه‌ها
 INSERT INTO accounts (id, code, name, parent_id, level, nature, account_type, is_control, is_system, effective_from, version, created_at, updated_at)
@@ -175,11 +168,9 @@ VALUES
 ('acc-6000', '6000', 'حساب‌های واسط و کنترلی', NULL, 1, 'debit', 'intermediate', 1, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000),
 ('acc-6001', '6001', 'ارزش‌گذاری موقت', 'acc-6000', 2, 'debit', 'intermediate', 0, 1, '2026-01-01', 1, strftime('%s','now')*1000, strftime('%s','now')*1000);
 
--- نسخه اولیه کدینگ
 INSERT INTO account_versions (id, version, effective_from, effective_until, change_reason, created_at)
 VALUES ('av-1', 1, '2026-01-01', NULL, 'کدینگ پایه اولیه', strftime('%s','now')*1000);
 
--- انواع رویداد حسابداری
 INSERT INTO accounting_event_types (id, event_type_code, description, posting_rule_version, is_active, created_at)
 VALUES
 ('aet-01', 'sale.posted', 'فروش قطعی', 1, 1, strftime('%s','now')*1000),
@@ -194,6 +185,5 @@ VALUES
 ('aet-10', 'cost.method_changed', 'تغییر روش بهای تمام‌شده', 1, 1, strftime('%s','now')*1000),
 ('aet-11', 'fiscal_period.closed', 'بستن دوره مالی', 1, 1, strftime('%s','now')*1000);
 
--- ثبت Migration
 INSERT INTO schema_migrations (version, name, applied_at, checksum)
 VALUES (5, 'accounts_chart_posting_rules', strftime('%s', 'now') * 1000, '0005_checksum_placeholder');
