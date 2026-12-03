@@ -191,3 +191,149 @@ func TestPurchaseRequiresSupplier(t *testing.T) {
 		t.Fatalf("expected validation_failed, got %v", err)
 	}
 }
+
+// PURD-001: پیش‌نویس خرید هیچ اثر انبار یا حسابداری ندارد
+func TestPurchaseDraftHasNoSideEffects(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-PD1", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+
+	purchaseID, docNo, err := purchasing.New(db).CreateDraft(context.Background(), purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 4, UnitPrice: 50000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if purchaseID == "" || docNo == "" {
+		t.Fatal("draft must have id and document number")
+	}
+
+	var invoiceStatus, receiptStatus string
+	var eventID sql.NullString
+	var received int64
+	if err := db.QueryRow(`SELECT invoice_status, receipt_status, business_event_id FROM purchases WHERE id = ?`, purchaseID).
+		Scan(&invoiceStatus, &receiptStatus, &eventID); err != nil {
+		t.Fatalf("cannot read draft: %v", err)
+	}
+	if invoiceStatus != "draft" || receiptStatus != "pending" || eventID.Valid {
+		t.Fatalf("unexpected draft state: %s/%s/%v", invoiceStatus, receiptStatus, eventID)
+	}
+	if err := db.QueryRow(`SELECT received_quantity FROM purchase_items WHERE purchase_id = ?`, purchaseID).
+		Scan(&received); err != nil {
+		t.Fatalf("cannot read item: %v", err)
+	}
+	if received != 0 {
+		t.Fatalf("draft must not register receipt, got %d", received)
+	}
+	if got := stockOf(t, db, productID); got != 0 {
+		t.Fatalf("draft must not move stock, got %d", got)
+	}
+	if got := balanceOf(t, db, "1301"); got != 0 {
+		t.Fatalf("draft must not post inventory, got %d", got)
+	}
+}
+
+// PURD-002: قطعی‌سازی پیش‌نویس خرید تمام اثرات را اعمال می‌کند
+func TestPostPurchaseDraftAppliesEffects(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-PD2", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	svc := purchasing.New(db)
+
+	purchaseID, _, err := svc.CreateDraft(context.Background(), purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 4, UnitPrice: 50000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	res, err := svc.PostDraft(context.Background(), purchaseID)
+	if err != nil {
+		t.Fatalf("cannot post draft: %v", err)
+	}
+	if res.Total != 200000 {
+		t.Fatalf("expected total 200000, got %d", res.Total)
+	}
+	if got := stockOf(t, db, productID); got != 4 {
+		t.Fatalf("expected stock 4, got %d", got)
+	}
+	if got := balanceOf(t, db, "1301"); got != 200000 {
+		t.Fatalf("expected inventory debit 200000, got %d", got)
+	}
+	var invoiceStatus, receiptStatus string
+	if err := db.QueryRow(`SELECT invoice_status, receipt_status FROM purchases WHERE id = ?`, purchaseID).
+		Scan(&invoiceStatus, &receiptStatus); err != nil {
+		t.Fatalf("cannot read purchase: %v", err)
+	}
+	if invoiceStatus != "posted" || receiptStatus != "received" {
+		t.Fatalf("expected posted/received, got %s/%s", invoiceStatus, receiptStatus)
+	}
+}
+
+// PURD-003: قطعی‌سازی دوباره پیش‌نویس خرید باید رد شود
+func TestPostPurchaseDraftTwiceRejected(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-PD3", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	svc := purchasing.New(db)
+
+	purchaseID, _, err := svc.CreateDraft(context.Background(), purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 2, UnitPrice: 50000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if _, err := svc.PostDraft(context.Background(), purchaseID); err != nil {
+		t.Fatalf("cannot post draft: %v", err)
+	}
+	if _, err := svc.PostDraft(context.Background(), purchaseID); err == nil {
+		t.Fatal("expected conflict on second post")
+	}
+	if got := stockOf(t, db, productID); got != 2 {
+		t.Fatalf("stock must change once (2), got %d", got)
+	}
+}
+
+// PURD-004: حذف پیش‌نویس خرید مجاز و حذف سند قطعی ممنوع است
+func TestDeletePurchaseDraftOnly(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-PD4", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	svc := purchasing.New(db)
+
+	draftID, _, err := svc.CreateDraft(context.Background(), purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 50000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot create draft: %v", err)
+	}
+	if err := svc.DeleteDraft(context.Background(), draftID); err != nil {
+		t.Fatalf("cannot delete draft: %v", err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM purchases WHERE id = ?`, draftID).Scan(&count); err != nil {
+		t.Fatalf("cannot count: %v", err)
+	}
+	if count != 0 {
+		t.Fatal("draft must be deleted")
+	}
+
+	posted, err := svc.Post(context.Background(), purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 50000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot post purchase: %v", err)
+	}
+	if err := svc.DeleteDraft(context.Background(), posted.PurchaseID); err == nil {
+		t.Fatal("posted purchase must not be deletable")
+	}
+}

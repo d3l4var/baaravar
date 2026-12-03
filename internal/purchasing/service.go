@@ -1,7 +1,7 @@
-// Package purchasing — ثبت خرید و اثرات اتمیک آن
+// Package purchasing — ثبت خرید، پیش‌نویس سند و اثرات اتمیک آن
 //
-// چرخه خرید: سند خرید (با Snapshot) → ورود انبار → لایه بهای تمام‌شده
-// (و تسویه کسری‌های قبلی) → سند دفتر کل → پرداختنی/پرداخت.
+// چرخه خرید: پیش‌نویس سند (با Snapshot) → قطعی‌سازی: ورود انبار → لایه بهای
+// تمام‌شده (و تسویه کسری‌های قبلی) → سند دفتر کل → پرداختنی/پرداخت.
 package purchasing
 
 import (
@@ -28,7 +28,7 @@ type Item struct {
 	LineDiscount int64
 }
 
-// PurchaseRequest درخواست ثبت خرید
+// PurchaseRequest درخواست ثبت یا پیش‌نویس خرید
 type PurchaseRequest struct {
 	SupplierID     string
 	FinancialDate  string
@@ -64,216 +64,78 @@ func New(db *sql.DB) *Service {
 	return &Service{db: db, inv: inventory.New(), cost: costing.New(db), acc: accounting.New(db)}
 }
 
-// Post خرید را ثبت و قطعی می‌کند (فاکتور و دریافت کالا هم‌زمان).
-func (s *Service) Post(ctx context.Context, req PurchaseRequest) (Result, error) {
-	if len(req.Items) == 0 {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور خرید بدون قلم مجاز نیست")
+type purchaseTotals struct {
+	subtotal int64
+	discount int64
+	total    int64
+	due      int64
+}
+
+type purchaseItemRow struct {
+	id       string
+	product  string
+	quantity int64
+	unitCost int64
+}
+
+func (r PurchaseRequest) validate() (purchaseTotals, error) {
+	if len(r.Items) == 0 {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور خرید بدون قلم مجاز نیست")
 	}
-	if req.SupplierID == "" {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "تأمین‌کننده الزامی است")
+	if r.SupplierID == "" {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تأمین‌کننده الزامی است")
 	}
-	if req.FinancialDate == "" {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
+	if r.FinancialDate == "" {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
 	}
-	var subtotal, discount int64
-	for i, it := range req.Items {
+	var t purchaseTotals
+	for i, it := range r.Items {
 		if it.ProductID == "" || it.Quantity <= 0 {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"کالا و مقدار مثبت در هر قلم الزامی است", fmt.Sprintf("قلم %d", i+1))
 		}
 		if it.UnitPrice < 0 || it.LineDiscount < 0 {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
 		}
 		if it.Quantity*it.UnitPrice-it.LineDiscount < 0 {
-			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"تخفیف سطر از مبلغ سطر بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
-		subtotal += it.Quantity * it.UnitPrice
-		discount += it.LineDiscount
+		t.subtotal += it.Quantity * it.UnitPrice
+		t.discount += it.LineDiscount
 	}
-	total := subtotal - discount
-	if req.PaidTotal < 0 || req.PaidTotal > total {
-		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", req.PaidTotal, total))
+	t.total = t.subtotal - t.discount
+	if r.PaidTotal < 0 || r.PaidTotal > t.total {
+		return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", r.PaidTotal, t.total))
 	}
-	due := total - req.PaidTotal
+	t.due = t.total - r.PaidTotal
+	return t, nil
+}
 
-	purchaseID := ids.New("pur")
+// Post خرید را در یک تراکنش ثبت و قطعی می‌کند (پیش‌نویس + قطعی‌سازی).
+func (s *Service) Post(ctx context.Context, req PurchaseRequest) (Result, error) {
+	totals, err := req.validate()
+	if err != nil {
+		return Result{}, err
+	}
 	key := req.IdempotencyKey
-	if key == "" {
-		key = "purchase.posted:" + purchaseID
-	}
-
 	var result Result
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		purchaseID, docNo, err := s.createDraftTx(ctx, tx, req, totals)
 		if err != nil {
 			return err
 		}
-		docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
+		if key == "" {
+			key = "purchase.posted:" + purchaseID
+		}
+		result, err = s.postDraftTx(ctx, tx, purchaseID, key)
 		if err != nil {
 			return err
 		}
-		ev, err := events.Record(ctx, tx, events.BusinessEvent{
-			EventType:        events.EventTypePurchasePosted,
-			SourceDocumentID: purchaseID,
-			SourceDocType:    "purchase",
-			OccurredAt:       time.Now().UTC(),
-			FinancialDate:    req.FinancialDate,
-			FiscalPeriodID:   period.ID,
-			IdempotencyKey:   key,
-			ContentHash:      events.HashContent(purchaseID, fmt.Sprint(total), fmt.Sprint(len(req.Items))),
-		})
-		if err != nil {
-			return err
-		}
-		if ev.Replayed {
-			return domainerrors.NewWithDetail(domainerrors.CodeConflict,
-				"این خرید قبلاً ثبت شده است", purchaseID)
-		}
-
-		paymentStatus := "unpaid"
-		switch {
-		case due == 0:
-			paymentStatus = "paid"
-		case req.PaidTotal > 0:
-			paymentStatus = "partial"
-		}
-
-		now := time.Now().UTC().UnixMilli()
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO purchases
-			 (id, document_no, business_event_id, supplier_id, financial_date, receipt_date,
-			  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
-			  landed_cost_total, total, paid_total, due_total, invoice_status, receipt_status,
-			  payment_status, notes, created_at, updated_at, posted_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, 'posted', 'received', ?, ?, ?, ?, ?)`,
-			purchaseID, docNo, ev.EventID, req.SupplierID, req.FinancialDate, req.FinancialDate,
-			period.ID, subtotal, discount, total, req.PaidTotal, due, paymentStatus,
-			nullString(req.Notes), now, now, now,
-		); err != nil {
-			return fmt.Errorf("cannot insert purchase: %w", err)
-		}
-
-		stockLines := make([]inventory.Line, 0, len(req.Items))
-		var costAdjustment int64
-		for i, it := range req.Items {
-			name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, it.ProductID)
-			if err != nil {
-				return err
-			}
-			lineTotal := it.Quantity*it.UnitPrice - it.LineDiscount
-			itemID := ids.New("pi")
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO purchase_items
-				 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
-				  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-				  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
-				  returned_quantity, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, 0, ?)`,
-				itemID, purchaseID, i+1, it.ProductID, unitID, name, sku, unitName,
-				it.Quantity, it.Quantity, it.UnitPrice, it.LineDiscount, lineTotal,
-				it.Quantity, now,
-			); err != nil {
-				return fmt.Errorf("cannot insert purchase item: %w", err)
-			}
-
-			// بهای واحد پس از تخفیف سطر — همان مبنای لایه ارزش‌گذاری
-			unitCost := it.UnitPrice
-			if it.LineDiscount > 0 {
-				unitCost = lineTotal / it.Quantity
-			}
-			settlement, err := s.cost.Receive(ctx, tx, costing.Receipt{
-				EventID:            ev.EventID,
-				ProductID:          it.ProductID,
-				FinancialDate:      req.FinancialDate,
-				Quantity:           it.Quantity,
-				UnitCost:           unitCost,
-				SourceDocumentID:   purchaseID,
-				SourceDocumentType: "purchase",
-				PurchaseItemID:     itemID,
-			})
-			if err != nil {
-				return err
-			}
-			costAdjustment += settlement.Adjustment
-
-			stockLines = append(stockLines, inventory.Line{
-				ProductID:     it.ProductID,
-				LocationID:    mainLocation,
-				QuantityDelta: it.Quantity,
-			})
-		}
-
-		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
-			EventID:            ev.EventID,
-			DocumentType:       "purchase_receipt",
-			FinancialDate:      req.FinancialDate,
-			SourceDocumentID:   purchaseID,
-			SourceDocumentType: "purchase",
-		}, stockLines); err != nil {
-			return err
-		}
-
-		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-			EventID:            ev.EventID,
-			EventType:          "purchase.posted",
-			FinancialDate:      req.FinancialDate,
-			PeriodID:           period.ID,
-			Description:        "خرید " + docNo,
-			Amounts:            accounting.Amounts{Subtotal: subtotal, Discount: discount, Total: total, Amount: total},
-			SourceDocumentID:   purchaseID,
-			SourceDocumentType: "purchase",
-		}); err != nil {
-			return err
-		}
-		if req.PaidTotal > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:            ev.EventID,
-				EventType:          "purchase.cash_paid",
-				FinancialDate:      req.FinancialDate,
-				PeriodID:           period.ID,
-				Description:        "پرداخت هم‌زمان با خرید " + docNo,
-				Amounts:            accounting.Amounts{Amount: req.PaidTotal},
-				SourceDocumentID:   purchaseID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
-		}
-		if costAdjustment != 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:            ev.EventID,
-				EventType:          "inventory.revalued",
-				FinancialDate:      req.FinancialDate,
-				PeriodID:           period.ID,
-				Description:        "تعدیل بهای تمام‌شده کسری موجودی " + docNo,
-				Amounts:            accounting.Amounts{Amount: costAdjustment},
-				SourceDocumentID:   purchaseID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
-		}
-
-		if due > 0 {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO payables
-				 (id, contact_id, source_document_id, source_document_type, business_event_id,
-				  original_amount, allocated_amount, balance, status, created_at)
-				 VALUES (?, ?, ?, 'purchase', ?, ?, ?, ?, ?, ?)`,
-				ids.New("pay"), req.SupplierID, purchaseID, ev.EventID,
-				total, req.PaidTotal, due, payableStatus(due, req.PaidTotal), now,
-			); err != nil {
-				return fmt.Errorf("cannot insert payable: %w", err)
-			}
-		}
-
-		result = Result{
-			PurchaseID: purchaseID, DocumentNo: docNo, EventID: ev.EventID,
-			Subtotal: subtotal, Discount: discount, Total: total,
-			Paid: req.PaidTotal, Due: due, CostAdjustment: costAdjustment,
+		if result.DocumentNo == "" {
+			result.DocumentNo = docNo
 		}
 		return nil
 	})
@@ -281,6 +143,318 @@ func (s *Service) Post(ctx context.Context, req PurchaseRequest) (Result, error)
 		return Result{}, err
 	}
 	return result, nil
+}
+
+// CreateDraft پیش‌نویس فاکتور خرید را ذخیره می‌کند (بدون اثر انبار یا حسابداری).
+func (s *Service) CreateDraft(ctx context.Context, req PurchaseRequest) (string, string, error) {
+	totals, err := req.validate()
+	if err != nil {
+		return "", "", err
+	}
+	var purchaseID, docNo string
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		purchaseID, docNo, err = s.createDraftTx(ctx, tx, req, totals)
+		return err
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return purchaseID, docNo, nil
+}
+
+// PostDraft پیش‌نویس را قطعی می‌کند و اثرات انبار/لایه هزینه/حسابداری را اعمال می‌کند.
+func (s *Service) PostDraft(ctx context.Context, purchaseID string) (Result, error) {
+	var result Result
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		result, err = s.postDraftTx(ctx, tx, purchaseID, "purchase.posted:"+purchaseID)
+		return err
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
+// DeleteDraft پیش‌نویس را حذف می‌کند. سند قطعی هرگز حذف نمی‌شود.
+func (s *Service) DeleteDraft(ctx context.Context, purchaseID string) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var status string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT invoice_status FROM purchases WHERE id = ?`, purchaseID).Scan(&status); err != nil {
+			if err == sql.ErrNoRows {
+				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور خرید یافت نشد", purchaseID)
+			}
+			return fmt.Errorf("cannot load purchase: %w", err)
+		}
+		if status != "draft" {
+			return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+				"فقط پیش‌نویس قابل حذف است", status)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM purchase_items WHERE purchase_id = ?`, purchaseID); err != nil {
+			return fmt.Errorf("cannot delete draft items: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM purchases WHERE id = ?`, purchaseID); err != nil {
+			return fmt.Errorf("cannot delete draft: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseRequest, totals purchaseTotals) (string, string, error) {
+	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
+	if err != nil {
+		return "", "", err
+	}
+	docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
+	if err != nil {
+		return "", "", err
+	}
+
+	purchaseID := ids.New("pur")
+	now := time.Now().UTC().UnixMilli()
+	paymentStatus := "unpaid"
+	switch {
+	case totals.due == 0:
+		paymentStatus = "paid"
+	case req.PaidTotal > 0:
+		paymentStatus = "partial"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO purchases
+		 (id, document_no, business_event_id, supplier_id, financial_date, receipt_date,
+		  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
+		  landed_cost_total, total, paid_total, due_total, invoice_status, receipt_status,
+		  payment_status, notes, created_at, updated_at)
+		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, 0, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
+		purchaseID, docNo, req.SupplierID, req.FinancialDate, period.ID,
+		totals.subtotal, totals.discount, totals.total, req.PaidTotal, totals.due,
+		paymentStatus, nullString(req.Notes), now, now,
+	); err != nil {
+		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
+	}
+
+	for i, it := range req.Items {
+		name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, it.ProductID)
+		if err != nil {
+			return "", "", err
+		}
+		lineTotal := it.Quantity*it.UnitPrice - it.LineDiscount
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO purchase_items
+			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
+			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
+			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
+			  returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?)`,
+			ids.New("pi"), purchaseID, i+1, it.ProductID, unitID, name, sku, unitName,
+			it.Quantity, it.Quantity, it.UnitPrice, it.LineDiscount, lineTotal, now,
+		); err != nil {
+			return "", "", fmt.Errorf("cannot insert purchase item: %w", err)
+		}
+	}
+	return purchaseID, docNo, nil
+}
+
+func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey string) (Result, error) {
+	var (
+		docNo      string
+		supplierID string
+		date       string
+		periodID   string
+		subtotal   int64
+		discount   int64
+		total      int64
+		paid       int64
+		due        int64
+		status     string
+	)
+	err := tx.QueryRowContext(ctx,
+		`SELECT document_no, supplier_id, financial_date, fiscal_period_id, subtotal, discount_total,
+		        total, paid_total, due_total, invoice_status
+		   FROM purchases WHERE id = ?`, purchaseID).
+		Scan(&docNo, &supplierID, &date, &periodID, &subtotal, &discount, &total, &paid, &due, &status)
+	if err == sql.ErrNoRows {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور خرید یافت نشد", purchaseID)
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("cannot load purchase: %w", err)
+	}
+	if status != "draft" {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"این خرید قبلاً قطعی شده است", status)
+	}
+
+	period, err := fiscal.RequireOpen(ctx, tx, date)
+	if err != nil {
+		return Result{}, err
+	}
+	if period.ID != periodID {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"دوره مالی سند با تاریخ مالی هم‌خوانی ندارد", periodID)
+	}
+
+	ev, err := events.Record(ctx, tx, events.BusinessEvent{
+		EventType:        events.EventTypePurchasePosted,
+		SourceDocumentID: purchaseID,
+		SourceDocType:    "purchase",
+		OccurredAt:       time.Now().UTC(),
+		FinancialDate:    date,
+		FiscalPeriodID:   period.ID,
+		IdempotencyKey:   idempotencyKey,
+		ContentHash:      events.HashContent(purchaseID, fmt.Sprint(total)),
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if ev.Replayed {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"این خرید قبلاً ثبت شده است", purchaseID)
+	}
+
+	items, err := s.loadItems(ctx, tx, purchaseID)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(items) == 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور خرید بدون قلم قابل قطعی‌سازی نیست")
+	}
+
+	stockLines := make([]inventory.Line, 0, len(items))
+	var costAdjustment int64
+	for _, it := range items {
+		settlement, err := s.cost.Receive(ctx, tx, costing.Receipt{
+			EventID:            ev.EventID,
+			ProductID:          it.product,
+			FinancialDate:      date,
+			Quantity:           it.quantity,
+			UnitCost:           it.unitCost,
+			SourceDocumentID:   purchaseID,
+			SourceDocumentType: "purchase",
+			PurchaseItemID:     it.id,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		costAdjustment += settlement.Adjustment
+
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE purchase_items SET received_quantity = quantity WHERE id = ?`, it.id); err != nil {
+			return Result{}, fmt.Errorf("cannot update received quantity: %w", err)
+		}
+		stockLines = append(stockLines, inventory.Line{
+			ProductID:     it.product,
+			LocationID:    mainLocation,
+			QuantityDelta: it.quantity,
+		})
+	}
+
+	if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
+		EventID:            ev.EventID,
+		DocumentType:       "purchase_receipt",
+		FinancialDate:      date,
+		SourceDocumentID:   purchaseID,
+		SourceDocumentType: "purchase",
+	}, stockLines); err != nil {
+		return Result{}, err
+	}
+
+	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+		EventID:            ev.EventID,
+		EventType:          "purchase.posted",
+		FinancialDate:      date,
+		PeriodID:           period.ID,
+		Description:        "خرید " + docNo,
+		Amounts:            accounting.Amounts{Subtotal: subtotal, Discount: discount, Total: total, Amount: total},
+		SourceDocumentID:   purchaseID,
+		SourceDocumentType: "purchase",
+	}); err != nil {
+		return Result{}, err
+	}
+	if paid > 0 {
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          "purchase.cash_paid",
+			FinancialDate:      date,
+			PeriodID:           period.ID,
+			Description:        "پرداخت هم‌زمان با خرید " + docNo,
+			Amounts:            accounting.Amounts{Amount: paid},
+			SourceDocumentID:   purchaseID,
+			SourceDocumentType: "purchase",
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+	if costAdjustment != 0 {
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          "inventory.revalued",
+			FinancialDate:      date,
+			PeriodID:           period.ID,
+			Description:        "تعدیل بهای تمام‌شده کسری موجودی " + docNo,
+			Amounts:            accounting.Amounts{Amount: costAdjustment},
+			SourceDocumentID:   purchaseID,
+			SourceDocumentType: "purchase",
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	if due > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO payables
+			 (id, contact_id, source_document_id, source_document_type, business_event_id,
+			  original_amount, allocated_amount, balance, status, created_at)
+			 VALUES (?, ?, ?, 'purchase', ?, ?, ?, ?, ?, ?)`,
+			ids.New("pay"), supplierID, purchaseID, ev.EventID,
+			total, paid, due, payableStatus(due, paid), now,
+		); err != nil {
+			return Result{}, fmt.Errorf("cannot insert payable: %w", err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE purchases
+		    SET business_event_id = ?, invoice_status = 'posted', receipt_status = 'received',
+		        receipt_date = ?, posted_at = ?, updated_at = ?
+		  WHERE id = ?`,
+		ev.EventID, date, now, now, purchaseID,
+	); err != nil {
+		return Result{}, fmt.Errorf("cannot post purchase: %w", err)
+	}
+
+	return Result{
+		PurchaseID: purchaseID, DocumentNo: docNo, EventID: ev.EventID,
+		Subtotal: subtotal, Discount: discount, Total: total,
+		Paid: paid, Due: due, CostAdjustment: costAdjustment,
+	}, nil
+}
+
+func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) ([]purchaseItemRow, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, product_id, quantity, unit_price, line_discount, line_total
+		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load purchase items: %w", err)
+	}
+	defer rows.Close()
+	var out []purchaseItemRow
+	for rows.Next() {
+		var it purchaseItemRow
+		var unitPrice, lineDiscount, lineTotal int64
+		if err := rows.Scan(&it.id, &it.product, &it.quantity, &unitPrice, &lineDiscount, &lineTotal); err != nil {
+			return nil, fmt.Errorf("cannot scan purchase item: %w", err)
+		}
+		// بهای واحد پس از تخفیف سطر — همان مبنای لایه ارزش‌گذاری
+		it.unitCost = unitPrice
+		if lineDiscount > 0 {
+			it.unitCost = lineTotal / it.quantity
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) productSnapshot(ctx context.Context, tx *sql.Tx, productID string) (name, sku, unitID, unitName string, err error) {
