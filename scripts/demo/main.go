@@ -14,6 +14,7 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/sales"
 )
@@ -41,18 +42,17 @@ func main() {
 		fail("ایجاد دوره مالی", err)
 	}
 
-	productID := ids.New("prd")
-	if _, err := db.Exec(
-		`INSERT INTO products (id, sku, name, base_unit_id, cost_method, min_stock, is_active, is_service, created_at, updated_at)
-		 VALUES (?, 'SKU-DEMO-1', 'شکر بسته ۹۰۰ گرمی', 'unit-piece', 'moving_average', 5, 1, 0, ?, ?)`,
-		productID, now, now); err != nil {
+	p, err := products.New(db).Create(ctx, products.CreateRequest{
+		SKU:       "SKU-DEMO-1",
+		Name:      "شکر بسته ۹۰۰ گرمی",
+		MinStock:  5,
+		Barcodes:  []products.BarcodeInput{{Barcode: "6260102345674", Type: "ean13"}},
+		SalePrice: 100000,
+	})
+	if err != nil {
 		fail("ایجاد کالا", err)
 	}
-	if _, err := db.Exec(
-		`INSERT INTO product_units (id, product_id, unit_id, is_base, factor_numerator, factor_denominator, is_active, created_at)
-		 VALUES (?, ?, 'unit-piece', 1, 1, 1, 1, ?)`, ids.New("pu"), productID, now); err != nil {
-		fail("ایجاد واحد کالا", err)
-	}
+	productID := p.ID
 
 	supplierID := ids.New("sup")
 	if _, err := db.Exec(

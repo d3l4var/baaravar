@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
 
@@ -38,6 +39,8 @@ func main() {
 		handleHealthCheck()
 	case "report":
 		handleReport()
+	case "lookup":
+		handleLookup()
 	case "backup":
 		fmt.Println("[baravar] پشتیبان‌گیری — هنوز پیاده‌سازی نشده")
 	case "restore":
@@ -184,6 +187,33 @@ func handleHealthCheck() {
 
 	fmt.Println("================================")
 	fmt.Println("بررسی سلامت تکمیل شد")
+}
+
+// handleLookup کالای متناظر با بارکد را چاپ می‌کند (آزمون دود بارکدخوان).
+func handleLookup() {
+	if len(os.Args) < 3 {
+		fmt.Println("استفاده: baravar lookup <barcode>")
+		return
+	}
+	db, err := sqlite.NewConnector(dbPath).Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	m, err := products.New(db).LookupByBarcode(context.Background(), os.Args[2])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("کالا: %s (%s)\n", m.Name, m.SKU)
+	fmt.Printf("واحد: %s — ضریب: %d/%d\n", m.UnitName, m.FactorNumerator, m.FactorDenominator)
+	if m.HasPrice {
+		fmt.Printf("قیمت فروش جاری: %s\n", rial(m.SalePrice))
+	} else {
+		fmt.Println("قیمت فروش ثبت نشده است")
+	}
 }
 
 // handleReport گزارش‌های مالی و انبار را روی خروجی استاندارد چاپ می‌کند.
