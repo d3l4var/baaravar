@@ -132,6 +132,27 @@ func Sum(amounts ...Money) (Money, error) {
 	return total, nil
 }
 
+// MulInt64 ضرب دو عدد صحیح با کنترل سرریز (برای مبالغ سطر فاکتور).
+func MulInt64(a, b int64) (int64, error) {
+	if a == 0 || b == 0 {
+		return 0, nil
+	}
+	v := a * b
+	if v/b != a {
+		return 0, fmt.Errorf("money overflow: %d * %d", a, b)
+	}
+	return v, nil
+}
+
+// AddInt64 جمع دو عدد صحیح با کنترل سرریز.
+func AddInt64(a, b int64) (int64, error) {
+	v := a + b
+	if (b > 0 && v < a) || (b < 0 && v > a) {
+		return 0, fmt.Errorf("money overflow: %d + %d", a, b)
+	}
+	return v, nil
+}
+
 // MulDiv محاسبه دقیق a×b÷c با big.Int — بدون سرریز و بدون خطای گردکردن میانی.
 // در محاسبات بهای تمام‌شده (ارزش × مقدار ÷ موجودی) استفاده می‌شود.
 func MulDiv(a, b, c int64) int64 {

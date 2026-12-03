@@ -1,0 +1,109 @@
+package sqlite_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+)
+
+// migrationsDir پوشه migrations مخزن را از دایرکتوری تست پیدا می‌کند.
+func migrationsDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("cannot resolve working directory: %v", err)
+	}
+	for i := 0; i < 6; i++ {
+		candidate := filepath.Join(dir, "migrations")
+		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
+			return candidate
+		}
+		dir = filepath.Dir(dir)
+	}
+	t.Fatalf("migrations directory not found")
+	return ""
+}
+
+func openTestDB(t *testing.T) (*sqlite.Connector, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "migrator-test.db")
+	c := sqlite.NewConnector(path)
+	return c, path
+}
+
+// اجرای دوباره Migrationها باید بی‌اثر باشد و تعداد اجراشده تغییر نکند.
+func TestUpIsIdempotent(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	m := sqlite.NewMigrator(db, migrationsDir(t))
+	if err := m.Up(); err != nil {
+		t.Fatalf("first up failed: %v", err)
+	}
+	var first int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&first); err != nil {
+		t.Fatalf("cannot count migrations: %v", err)
+	}
+	if first == 0 {
+		t.Fatal("expected migrations to be recorded")
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("second up failed: %v", err)
+	}
+	var second int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&second); err != nil {
+		t.Fatalf("cannot count migrations: %v", err)
+	}
+	if second != first {
+		t.Fatalf("migrations must not re-apply: %d -> %d", first, second)
+	}
+
+	statuses, err := m.Status()
+	if err != nil {
+		t.Fatalf("cannot read status: %v", err)
+	}
+	for _, s := range statuses {
+		if !s.Applied {
+			t.Fatalf("migration %d must be applied", s.Version)
+		}
+		if s.AppliedAt == 0 {
+			t.Fatalf("migration %d must have a real applied_at timestamp", s.Version)
+		}
+	}
+}
+
+// تغییر محتوای Migration اجراشده باید تشخیص داده شود (checksum drift).
+func TestChecksumDriftDetected(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "0001_init.sql")
+	if err := os.WriteFile(file, []byte("CREATE TABLE t1 (id TEXT PRIMARY KEY) STRICT;"), 0o644); err != nil {
+		t.Fatalf("cannot write migration: %v", err)
+	}
+
+	m := sqlite.NewMigrator(db, dir)
+	if err := m.Up(); err != nil {
+		t.Fatalf("up failed: %v", err)
+	}
+
+	// تغییر فایل پس از اجرا
+	if err := os.WriteFile(file, []byte("CREATE TABLE t1 (id TEXT PRIMARY KEY) STRICT;\n-- changed"), 0o644); err != nil {
+		t.Fatalf("cannot rewrite migration: %v", err)
+	}
+	if err := m.Up(); err == nil {
+		t.Fatal("expected checksum mismatch error after modifying an applied migration")
+	}
+}

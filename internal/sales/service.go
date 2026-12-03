@@ -136,12 +136,25 @@ func (r SaleRequest) validate() (saleTotals, error) {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
 		}
-		if it.Quantity*it.UnitPrice-it.LineDiscount < 0 {
+		lineAmount, err := money.MulInt64(it.Quantity, it.UnitPrice)
+		if err != nil {
+			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"مبلغ سطر از محدوده مجاز بیشتر است", fmt.Sprintf("قلم %d", i+1))
+		}
+		if lineAmount-it.LineDiscount < 0 {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"تخفیف سطر از مبلغ سطر بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
-		t.subtotal += it.Quantity * it.UnitPrice
-		t.discount += it.LineDiscount
+		t.subtotal, err = money.AddInt64(t.subtotal, lineAmount)
+		if err != nil {
+			return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مبلغ فاکتور از محدوده مجاز بیشتر است")
+		}
+		t.discount, err = money.AddInt64(t.discount, it.LineDiscount)
+		if err != nil {
+			return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
+		}
 	}
 	t.total = t.subtotal - t.discount
 	if r.PaidTotal < 0 || r.PaidTotal > t.total {

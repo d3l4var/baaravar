@@ -62,3 +62,27 @@ func TestMulDivIsExactAndOverflowSafe(t *testing.T) {
 		t.Fatalf("division by zero must yield 0, got %d", got)
 	}
 }
+
+func TestMulInt64Overflow(t *testing.T) {
+	if v, err := money.MulInt64(3, 100000); err != nil || v != 300000 {
+		t.Fatalf("expected 300000, got %d (%v)", v, err)
+	}
+	if _, err := money.MulInt64(4_000_000_000, 4_000_000_000); err == nil {
+		t.Fatal("expected overflow error")
+	}
+	if v, err := money.MulInt64(0, 1<<62); err != nil || v != 0 {
+		t.Fatalf("expected 0, got %d (%v)", v, err)
+	}
+}
+
+func TestAddInt64Overflow(t *testing.T) {
+	if v, err := money.AddInt64(1000, 2000); err != nil || v != 3000 {
+		t.Fatalf("expected 3000, got %d (%v)", v, err)
+	}
+	if _, err := money.AddInt64(math.MaxInt64, 1); err == nil {
+		t.Fatal("expected overflow error on add")
+	}
+	if _, err := money.AddInt64(math.MinInt64, -1); err == nil {
+		t.Fatal("expected underflow error on add")
+	}
+}

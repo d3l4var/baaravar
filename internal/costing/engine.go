@@ -288,7 +288,7 @@ func (e *Engine) addLayer(ctx context.Context, tx *sql.Tx, r Receipt, qty, value
 
 func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (Result, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, quantity_remaining, unit_cost FROM cost_layers
+		`SELECT id, quantity_remaining, unit_cost, remaining_value FROM cost_layers
 		  WHERE product_id = ? AND quantity_remaining > 0
 		  ORDER BY layer_date, sequence_no`, req.ProductID)
 	if err != nil {
@@ -298,11 +298,12 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		id        string
 		remaining int64
 		unitCost  int64
+		value     int64
 	}
 	var layers []layer
 	for rows.Next() {
 		var l layer
-		if err := rows.Scan(&l.id, &l.remaining, &l.unitCost); err != nil {
+		if err := rows.Scan(&l.id, &l.remaining, &l.unitCost, &l.value); err != nil {
 			rows.Close()
 			return Result{}, fmt.Errorf("cannot scan cost layer: %w", err)
 		}
@@ -327,7 +328,13 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		if take > l.remaining {
 			take = l.remaining
 		}
-		allocCost := take * l.unitCost
+		// تخصیص ارزش باید متناسب با ارزش باقی‌مانده لایه باشد؛ ضرب بهای واحد
+		// گردشده در مقدار، در مصرف کامل لایه چند ریال باقی می‌گذاشت و ارزش
+		// انبار را از دفتر کل جدا می‌کرد.
+		allocCost := l.value
+		if take < l.remaining {
+			allocCost = money.MulDiv(l.value, take, l.remaining)
+		}
 		// ابتدا تخصیص ثبت می‌شود (Trigger باقی‌مانده لایه را کنترل می‌کند)، سپس لایه کاهش می‌یابد.
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO cost_allocations

@@ -95,6 +95,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
 
+	// مسیر ناشناخته زیر /api باید 404 جیسون بدهد، نه صفحه HTML رابط کاربری.
+	// ثبت باید متد‌محور باشد؛ الگوی بدون متد با «GET /» تعارض دارد و ServeMux
+	// در زمان ثبت panic می‌کند.
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		mux.HandleFunc(method+" /api/", func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusNotFound, "not_found", "مسیر API یافت نشد")
+		})
+	}
+
 	// رابط کاربری ساخته‌شده (React) در صورت وجود
 	if s.webDir != "" {
 		if st, err := os.Stat(s.webDir); err == nil && st.IsDir() {
