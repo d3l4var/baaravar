@@ -351,6 +351,198 @@ func (s *Service) allocatePayable(ctx context.Context, tx *sql.Tx, txID, eventID
 	return nil
 }
 
+// TransferRequest درخواست انتقال بین دو حساب نقدی (صندوق، بانک، کارت‌خوان)
+type TransferRequest struct {
+	FromAccountID string
+	ToAccountID   string
+	Amount        int64
+	FinancialDate string
+	Description   string
+}
+
+// POSSettlementRequest درخواست تسویه کارت‌خوان به بانک
+type POSSettlementRequest struct {
+	POSAccountID  string
+	BankAccountID string
+	Amount        int64 // مبلغ واریزشده به بانک
+	Fee           int64 // کارمزد بانکی
+	FinancialDate string
+	Description   string
+}
+
+// Transfer مبلغی را بین دو حساب نقدی جابه‌جا می‌کند (بدون اثر درآمد/هزینه).
+func (s *Service) Transfer(ctx context.Context, req TransferRequest) (Result, error) {
+	if req.FromAccountID == req.ToAccountID {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"حساب مبدأ و مقصد باید متفاوت باشند")
+	}
+	return s.move(ctx, moveRequest{
+		fromID:        req.FromAccountID,
+		toID:          req.ToAccountID,
+		moveAmount:    req.Amount,
+		creditAmount:  req.Amount,
+		eventAmount:   req.Amount,
+		eventType:     "cash.transfer",
+		overrideCodes: map[string]string{"1101": "to", "1102": "from"},
+		financialDate: req.FinancialDate,
+		description:   req.Description,
+	})
+}
+
+// SettlePOS واریز کارت‌خوان به بانک را با کسر کارمزد ثبت می‌کند.
+// کارمزد هزینه مالی است و «وجوه در راه کارت‌خوان» به‌طور کامل تسویه می‌شود.
+func (s *Service) SettlePOS(ctx context.Context, req POSSettlementRequest) (Result, error) {
+	if req.Amount <= 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ واریز باید مثبت باشد")
+	}
+	if req.Fee < 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "کارمزد نمی‌تواند منفی باشد")
+	}
+	return s.move(ctx, moveRequest{
+		fromID:        req.POSAccountID,
+		toID:          req.BankAccountID,
+		fromType:      "pos",
+		toType:        "bank",
+		moveAmount:    req.Amount + req.Fee,
+		creditAmount:  req.Amount,
+		eventAmount:   req.Amount,
+		fee:           req.Fee,
+		eventType:     "pos.settlement",
+		overrideCodes: map[string]string{"1103": "from", "1104": "to"},
+		financialDate: req.FinancialDate,
+		description:   req.Description,
+	})
+}
+
+type moveRequest struct {
+	fromID        string
+	toID          string
+	fromType      string
+	toType        string
+	moveAmount    int64 // کاهش از حساب مبدأ (شامل کارمزد)
+	creditAmount  int64 // افزایش در حساب مقصد
+	eventAmount   int64
+	fee           int64
+	eventType     string
+	overrideCodes map[string]string // کد قاعده → "from" | "to"
+	financialDate string
+	description   string
+}
+
+func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
+	if req.moveAmount <= 0 || req.creditAmount <= 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ انتقال باید مثبت باشد")
+	}
+	if req.financialDate == "" {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	from, err := loadCashAccount(ctx, tx, req.fromID)
+	if err != nil {
+		return Result{}, err
+	}
+	to, err := loadCashAccount(ctx, tx, req.toID)
+	if err != nil {
+		return Result{}, err
+	}
+	if from.IsActive == 0 || to.IsActive == 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "یکی از حساب‌ها غیرفعال است")
+	}
+	if req.fromType != "" && from.AccountType != req.fromType {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"نوع حساب مبدأ با این عملیات هم‌خوانی ندارد", from.AccountType)
+	}
+	if req.toType != "" && to.AccountType != req.toType {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"نوع حساب مقصد با این عملیات هم‌خوانی ندارد", to.AccountType)
+	}
+
+	period, err := fiscal.RequireOpen(ctx, tx, req.financialDate)
+	if err != nil {
+		return Result{}, err
+	}
+
+	override := make(map[string]string, len(req.overrideCodes))
+	for code, side := range req.overrideCodes {
+		if side == "from" {
+			override[code] = from.AccountCode
+		} else {
+			override[code] = to.AccountCode
+		}
+	}
+
+	moveID := ids.New("ct")
+	ev, err := events.Record(ctx, tx, events.BusinessEvent{
+		EventType:        events.EventTypeCashReceived,
+		SourceDocumentID: moveID,
+		SourceDocType:    "cash_transaction",
+		OccurredAt:       time.Now().UTC(),
+		FinancialDate:    req.financialDate,
+		FiscalPeriodID:   period.ID,
+		IdempotencyKey:   req.eventType + ":" + moveID,
+		ContentHash:      events.HashContent(moveID, fmt.Sprint(req.moveAmount), fmt.Sprint(req.creditAmount)),
+	})
+	if err != nil {
+		return Result{}, err
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	insertTx := func(accountID, txType string, amount int64) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO cash_transactions
+			 (id, business_event_id, cash_account_id, transaction_type, amount, transaction_date,
+			  fiscal_period_id, description, status, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?)`,
+			ids.New("ct"), ev.EventID, accountID, txType, amount, req.financialDate,
+			period.ID, nullString(req.description), now); err != nil {
+			return fmt.Errorf("cannot insert cash transaction: %w", err)
+		}
+		return nil
+	}
+	if err := insertTx(from.ID, "transfer_out", req.moveAmount); err != nil {
+		return Result{}, err
+	}
+	if err := insertTx(to.ID, "transfer_in", req.creditAmount); err != nil {
+		return Result{}, err
+	}
+
+	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+		EventID:            ev.EventID,
+		EventType:          req.eventType,
+		FinancialDate:      req.financialDate,
+		PeriodID:           period.ID,
+		Description:        req.description,
+		Amounts:            accounting.Amounts{Amount: req.eventAmount, Cost: req.fee, Subtotal: req.moveAmount},
+		Override:           override,
+		SourceDocumentID:   moveID,
+		SourceDocumentType: "cash_transaction",
+	}); err != nil {
+		return Result{}, err
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE cash_accounts SET current_balance = current_balance - ?, updated_at = ? WHERE id = ?`,
+		req.moveAmount, now, from.ID); err != nil {
+		return Result{}, fmt.Errorf("cannot update source cash account: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE cash_accounts SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?`,
+		req.creditAmount, now, to.ID); err != nil {
+		return Result{}, fmt.Errorf("cannot update destination cash account: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Result{}, fmt.Errorf("cannot commit transfer: %w", err)
+	}
+	return Result{TransactionID: moveID, EventID: ev.EventID, Allocated: req.creditAmount}, nil
+}
+
 // RebuildBalances مانده نمایشی صندوق‌ها را از تراکنش‌های ثبت‌شده بازسازی می‌کند
 // و تعداد حساب‌های مغایرت‌دار پیش از بازسازی را برمی‌گرداند.
 func (s *Service) RebuildBalances(ctx context.Context, tx *sql.Tx) (int, error) {

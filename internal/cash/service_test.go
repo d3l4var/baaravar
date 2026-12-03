@@ -224,3 +224,96 @@ func TestPosAccountPostsToInTransitAccount(t *testing.T) {
 		t.Fatalf("cash must stay untouched for POS receipt, got %d", got)
 	}
 }
+
+// CASH-007: تسویه کارت‌خوان با کسر کارمزد — «وجوه در راه» صفر می‌شود.
+func TestPOSSettlementWithFee(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	_, receivableID := creditSale(t, db, customerID, 1000000)
+
+	svc := cash.New(db)
+	if _, err := svc.Receive(ctx, cash.Request{
+		CashAccountID: "pos-main", ContactID: customerID, Amount: 1000000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 1000000}},
+	}); err != nil {
+		t.Fatalf("cannot receive via pos: %v", err)
+	}
+	if got := balanceOf(t, db, "1103"); got != 1000000 {
+		t.Fatalf("expected in-transit 1000000, got %d", got)
+	}
+
+	res, err := svc.SettlePOS(ctx, cash.POSSettlementRequest{
+		POSAccountID: "pos-main", BankAccountID: "bank-main",
+		Amount: 995000, Fee: 5000,
+		FinancialDate: testsupport.FinancialDate,
+		Description:   "تسویه کارت‌خوان",
+	})
+	if err != nil {
+		t.Fatalf("cannot settle pos: %v", err)
+	}
+	if res.TransactionID == "" {
+		t.Fatal("settlement must create a transaction")
+	}
+
+	if got := balanceOf(t, db, "1103"); got != 0 {
+		t.Fatalf("in-transit must be zero after settlement, got %d", got)
+	}
+	if got := balanceOf(t, db, "1104"); got != 995000 {
+		t.Fatalf("expected bank 995000, got %d", got)
+	}
+	if got := balanceOf(t, db, "5201"); got != 5000 {
+		t.Fatalf("expected bank fee expense 5000, got %d", got)
+	}
+
+	var posBal, bankBal int64
+	if err := db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'pos-main'`).Scan(&posBal); err != nil {
+		t.Fatalf("cannot read pos balance: %v", err)
+	}
+	if err := db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'bank-main'`).Scan(&bankBal); err != nil {
+		t.Fatalf("cannot read bank balance: %v", err)
+	}
+	if posBal != 0 || bankBal != 995000 {
+		t.Fatalf("expected pos 0 / bank 995000, got %d/%d", posBal, bankBal)
+	}
+}
+
+// CASH-008: انتقال بین صندوق و بانک
+func TestTransferBetweenCashAccounts(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	_, receivableID := creditSale(t, db, customerID, 400000)
+
+	svc := cash.New(db)
+	if _, err := svc.Receive(ctx, cash.Request{
+		CashAccountID: "cash-main", ContactID: customerID, Amount: 400000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 400000}},
+	}); err != nil {
+		t.Fatalf("cannot receive: %v", err)
+	}
+
+	if _, err := svc.Transfer(ctx, cash.TransferRequest{
+		FromAccountID: "cash-main", ToAccountID: "bank-main",
+		Amount: 300000, FinancialDate: testsupport.FinancialDate,
+	}); err != nil {
+		t.Fatalf("cannot transfer: %v", err)
+	}
+
+	if got := balanceOf(t, db, "1101"); got != 100000 {
+		t.Fatalf("expected cash 100000, got %d", got)
+	}
+	if got := balanceOf(t, db, "1104"); got != 300000 {
+		t.Fatalf("expected bank 300000, got %d", got)
+	}
+
+	// انتقال به همان حساب باید رد شود
+	if _, err := svc.Transfer(ctx, cash.TransferRequest{
+		FromAccountID: "cash-main", ToAccountID: "cash-main",
+		Amount: 1000, FinancialDate: testsupport.FinancialDate,
+	}); err == nil {
+		t.Fatal("expected error for same-account transfer")
+	}
+}
