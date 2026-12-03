@@ -51,6 +51,17 @@ type Settlement struct {
 	Adjustment      int64 // تعدیل بهای تمام‌شده (مثبت = افزایش بهای فروش‌رفته)
 }
 
+// RestoreRequest ورود کالای برگشتی با بهای بازیافتی
+type RestoreRequest struct {
+	EventID            string
+	ProductID          string
+	FinancialDate      string
+	Quantity           int64
+	Value              int64
+	SourceDocumentID   string
+	SourceDocumentType string
+}
+
 // IssueRequest درخواست محاسبه بهای خروج کالا
 type IssueRequest struct {
 	EventID            string
@@ -480,6 +491,47 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt) (S
 		left -= take
 	}
 	return out, nil
+}
+
+// Restore ورود کالای برگشتی را ثبت می‌کند (بدون تسویه کسری).
+// بهای بازیافتی از فروش اصلی می‌آید و نباید با نرخ خرید جدید جایگزین شود.
+func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) error {
+	if r.Quantity <= 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار کالای برگشتی باید مثبت باشد")
+	}
+	if r.Value < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای بازیافتی نمی‌تواند منفی باشد")
+	}
+	method, err := e.methodOf(ctx, tx, r.ProductID)
+	if err != nil {
+		return err
+	}
+	switch method {
+	case MethodMovingAverage:
+		return e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, r.Value)
+	case MethodFIFO:
+		var seq int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM cost_layers WHERE product_id = ?`,
+			r.ProductID).Scan(&seq); err != nil {
+			return fmt.Errorf("cannot compute layer sequence: %w", err)
+		}
+		unitCost := r.Value / r.Quantity
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO cost_layers
+			 (id, product_id, business_event_id, source_document_id, quantity_in, quantity_remaining,
+			  unit_cost, total_cost, remaining_value, layer_date, sequence_no, is_active, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+			ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, r.Quantity, r.Quantity,
+			unitCost, r.Value, r.Value, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
+		); err != nil {
+			return fmt.Errorf("cannot insert return cost layer: %w", err)
+		}
+		return nil
+	default:
+		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"روش بهای تمام‌شده نامعتبر است", method)
+	}
 }
 
 func (e *Engine) lastKnownUnitCost(ctx context.Context, tx *sql.Tx, productID string) int64 {

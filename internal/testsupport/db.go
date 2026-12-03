@@ -82,6 +82,50 @@ func CreateProduct(t *testing.T, db *sql.DB, sku, name, costMethod string) strin
 	); err != nil {
 		t.Fatalf("cannot seed product %s: %v", sku, err)
 	}
+	// هر کالا دقیقاً یک واحد پایه معتبر دارد (ERD §12).
+	if _, err := db.Exec(
+		`INSERT INTO product_units (id, product_id, unit_id, is_base, factor_numerator, factor_denominator, is_active, created_at)
+		 VALUES (?, ?, 'unit-piece', 1, 1, 1, 1, ?)`,
+		ids.New("pu"), id, now,
+	); err != nil {
+		t.Fatalf("cannot seed product unit for %s: %v", sku, err)
+	}
+	return id
+}
+
+// CreateCustomer شخص مشتری تست می‌سازد.
+func CreateCustomer(t *testing.T, db *sql.DB, name string) string {
+	t.Helper()
+	id := ids.New("cnt")
+	now := time.Now().UTC().UnixMilli()
+	if _, err := db.Exec(
+		`INSERT INTO contacts (id, name, contact_type, is_active, created_at, updated_at)
+		 VALUES (?, ?, 'individual', 1, ?, ?)`, id, name, now, now); err != nil {
+		t.Fatalf("cannot seed customer: %v", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO contact_roles (id, contact_id, role_type, is_primary, assigned_at)
+		 VALUES (?, ?, 'customer', 1, ?)`, ids.New("cr"), id, now); err != nil {
+		t.Fatalf("cannot seed customer role: %v", err)
+	}
+	return id
+}
+
+// CreateSupplier شخص تأمین‌کننده تست می‌سازد.
+func CreateSupplier(t *testing.T, db *sql.DB, name string) string {
+	t.Helper()
+	id := ids.New("sup")
+	now := time.Now().UTC().UnixMilli()
+	if _, err := db.Exec(
+		`INSERT INTO contacts (id, name, contact_type, is_active, created_at, updated_at)
+		 VALUES (?, ?, 'organization', 1, ?, ?)`, id, name, now, now); err != nil {
+		t.Fatalf("cannot seed supplier: %v", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO contact_roles (id, contact_id, role_type, is_primary, assigned_at)
+		 VALUES (?, ?, 'supplier', 1, ?)`, ids.New("cr"), id, now); err != nil {
+		t.Fatalf("cannot seed supplier role: %v", err)
+	}
 	return id
 }
 
