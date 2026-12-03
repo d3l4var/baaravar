@@ -1,0 +1,226 @@
+package cash_test
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"github.com/d3l4var/baaravar/internal/accounting"
+	"github.com/d3l4var/baaravar/internal/cash"
+	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/sales"
+	"github.com/d3l4var/baaravar/internal/testsupport"
+)
+
+func balanceOf(t *testing.T, db *sql.DB, code string) int64 {
+	t.Helper()
+	bal, err := accounting.New(db).Balance(context.Background(), code, testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("cannot read account %s: %v", code, err)
+	}
+	return bal
+}
+
+func creditSale(t *testing.T, db *sql.DB, customerID string, amount int64) (saleID, receivableID string) {
+	t.Helper()
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-CASH", "کالای نقدی", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 1000}},
+	}); err != nil {
+		t.Fatalf("cannot seed stock: %v", err)
+	}
+	qty := amount / 1000
+	res, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID:    customerID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: qty, UnitPrice: 1000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot post credit sale: %v", err)
+	}
+	if err := db.QueryRow(`SELECT id FROM receivables WHERE source_document_id = ?`, res.SaleID).Scan(&receivableID); err != nil {
+		t.Fatalf("cannot read receivable: %v", err)
+	}
+	return res.SaleID, receivableID
+}
+
+// CASH-001: دریافت و تخصیص کامل به مطالبه
+func TestReceiveSettlesReceivable(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	_, receivableID := creditSale(t, db, customerID, 300000)
+
+	res, err := cash.New(db).Receive(context.Background(), cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     customerID,
+		Amount:        300000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 300000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot receive: %v", err)
+	}
+	if res.Allocated != 300000 || res.Unallocated != 0 {
+		t.Fatalf("unexpected allocation result: %+v", res)
+	}
+
+	var balance int64
+	var status string
+	if err := db.QueryRow(`SELECT balance, status FROM receivables WHERE id = ?`, receivableID).
+		Scan(&balance, &status); err != nil {
+		t.Fatalf("cannot read receivable: %v", err)
+	}
+	if balance != 0 || status != "settled" {
+		t.Fatalf("expected settled receivable, got %d/%s", balance, status)
+	}
+	if got := balanceOf(t, db, "1101"); got != 300000 {
+		t.Fatalf("expected cash 300000, got %d", got)
+	}
+	// دریافتنی: ۳۰۰٬۰۰۰ بدهکار (فروش) − ۳۰۰٬۰۰۰ بستانکار (دریافت) = ۰
+	if got := balanceOf(t, db, "1201"); got != 0 {
+		t.Fatalf("expected net receivable 0, got %d", got)
+	}
+}
+
+// CASH-002: دریافت بدون فاکتور → پیش‌دریافت مشتری (نه درآمد)
+func TestReceiveWithoutAllocationIsPrepayment(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+
+	res, err := cash.New(db).Receive(context.Background(), cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     customerID,
+		Amount:        150000,
+		FinancialDate: testsupport.FinancialDate,
+		Description:   "پیش‌دریافت",
+	})
+	if err != nil {
+		t.Fatalf("cannot receive prepayment: %v", err)
+	}
+	if res.Unallocated != 150000 || res.PrepaymentID == "" {
+		t.Fatalf("expected prepayment of 150000, got %+v", res)
+	}
+	if got := balanceOf(t, db, "2300"); got != -150000 {
+		t.Fatalf("expected prepayment liability 150000 (credit), got %d", got)
+	}
+	if got := balanceOf(t, db, "4001"); got != 0 {
+		t.Fatalf("prepayment must not create revenue, got %d", got)
+	}
+}
+
+// CASH-003: تخصیص بیش از مبلغ تراکنش باید رد شود
+func TestAllocationExceedingAmountRejected(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	_, receivableID := creditSale(t, db, customerID, 300000)
+
+	_, err := cash.New(db).Receive(context.Background(), cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     customerID,
+		Amount:        100000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 150000}},
+	})
+	if err == nil {
+		t.Fatal("expected allocation-exceeds error")
+	}
+	if !domainerrors.Is(err, domainerrors.CodeAllocationExceeds) {
+		t.Fatalf("expected allocation_exceeds, got %v", err)
+	}
+}
+
+// CASH-004: پرداخت بدهی تأمین‌کننده
+func TestPaySettlesPayable(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-CASH2", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 5, UnitPrice: 90000}},
+	}); err != nil {
+		t.Fatalf("cannot purchase: %v", err)
+	}
+	var payableID string
+	if err := db.QueryRow(`SELECT id FROM payables`).Scan(&payableID); err != nil {
+		t.Fatalf("cannot read payable: %v", err)
+	}
+
+	res, err := cash.New(db).Pay(ctx, cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     supplierID,
+		Amount:        450000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{PayableID: payableID, Amount: 450000}},
+	})
+	if err != nil {
+		t.Fatalf("cannot pay: %v", err)
+	}
+	if res.Allocated != 450000 {
+		t.Fatalf("expected 450000 allocated, got %d", res.Allocated)
+	}
+	// پرداختنی: ۴۵۰٬۰۰۰ بستانکار (خرید) − ۴۵۰٬۰۰۰ بدهکار (پرداخت) = ۰
+	if got := balanceOf(t, db, "2101"); got != 0 {
+		t.Fatalf("expected net payable 0, got %d", got)
+	}
+	if got := balanceOf(t, db, "1101"); got != -450000 {
+		t.Fatalf("expected cash -450000, got %d", got)
+	}
+}
+
+// CASH-005: تخصیص به مطالبه تسویه‌شده باید رد شود
+func TestAllocationToSettledReceivableRejected(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	_, receivableID := creditSale(t, db, customerID, 300000)
+
+	svc := cash.New(db)
+	if _, err := svc.Receive(context.Background(), cash.Request{
+		CashAccountID: "cash-main", ContactID: customerID, Amount: 300000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 300000}},
+	}); err != nil {
+		t.Fatalf("cannot receive: %v", err)
+	}
+
+	_, err := svc.Receive(context.Background(), cash.Request{
+		CashAccountID: "cash-main", ContactID: customerID, Amount: 1000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 1000}},
+	})
+	if err == nil {
+		t.Fatal("expected conflict for settled receivable")
+	}
+	if !domainerrors.Is(err, domainerrors.CodeConflict) {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+}
+
+// CASH-006: کارت‌خوان به حساب «وجوه در راه» ثبت می‌شود
+func TestPosAccountPostsToInTransitAccount(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	_, receivableID := creditSale(t, db, customerID, 200000)
+
+	if _, err := cash.New(db).Receive(context.Background(), cash.Request{
+		CashAccountID: "pos-main", ContactID: customerID, Amount: 200000,
+		FinancialDate: testsupport.FinancialDate,
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 200000}},
+	}); err != nil {
+		t.Fatalf("cannot receive via pos: %v", err)
+	}
+	if got := balanceOf(t, db, "1103"); got != 200000 {
+		t.Fatalf("expected in-transit POS balance 200000, got %d", got)
+	}
+	if got := balanceOf(t, db, "1101"); got != 0 {
+		t.Fatalf("cash must stay untouched for POS receipt, got %d", got)
+	}
+}

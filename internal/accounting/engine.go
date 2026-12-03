@@ -41,6 +41,9 @@ type PostRequest struct {
 	SourceDocumentID   string
 	SourceDocumentType string
 	Dimensions         map[string]string // dimension_type → dimension_ref_id
+	// Override نگاشت کد حساب قاعده به کد حساب واقعی است؛ برای حساب‌های
+	// چندگانه (صندوق/کارت‌خوان/بانک) که یک قاعده ثابت دارند استفاده می‌شود.
+	Override map[string]string
 }
 
 // Engine موتور ثبت حسابداری
@@ -239,23 +242,27 @@ func (e *Engine) buildLines(ctx context.Context, tx *sql.Tx, rule postingRule, r
 		if base == 0 {
 			continue // خطوط صفر ثبت نمی‌شوند (مثلاً مالیات صفر)
 		}
+		code := rl.AccountCode
+		if override, ok := req.Override[rl.AccountCode]; ok && override != "" {
+			code = override
+		}
 		var accountID string
 		var isActive int
 		err = tx.QueryRowContext(ctx,
-			`SELECT id, is_active FROM accounts WHERE code = ?`, rl.AccountCode).Scan(&accountID, &isActive)
+			`SELECT id, is_active FROM accounts WHERE code = ?`, code).Scan(&accountID, &isActive)
 		if err == sql.ErrNoRows {
 			return nil, domainerrors.NewWithDetail(domainerrors.CodeAccountNotFound,
-				"حساب کدینگ یافت نشد", rl.AccountCode)
+				"حساب کدینگ یافت نشد", code)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("cannot load account: %w", err)
 		}
 		if isActive == 0 {
 			return nil, domainerrors.NewWithDetail(domainerrors.CodeAccountNotFound,
-				"حساب غیرفعال است", rl.AccountCode)
+				"حساب غیرفعال است", code)
 		}
 
-		l := builtLine{order: rl.Order, accountID: accountID, accountCode: rl.AccountCode}
+		l := builtLine{order: rl.Order, accountID: accountID, accountCode: code}
 		if rl.EntryType == "debit" {
 			l.debit = base
 		} else {
