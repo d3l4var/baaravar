@@ -1,0 +1,54 @@
+# جست‌وجوی مرورگر
+.DS_Store
+Thumbs.db
+
+# فایل‌های اجرایی
+bin/
+build/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# فایل‌های موقت
+*.tmp
+*.log
+logs/
+
+# داده محلی توسعه
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# پشتیبان‌ها
+backups/
+*.bak
+
+# پوشه‌های وابستگی
+node_modules/
+frontend/dist/
+vendor/
+
+# فایل‌های محیط
+.env
+.env.local
+*.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# پوشه تست
+coverage/
+coverage.out
+*.cover
+
+# خروجی Wails
+build/bin/
+
+# فایل go.sum (تا زمان نصب وابستگی‌ها)
+go.sum
