@@ -7,8 +7,11 @@ interface CartLine extends SaleItemInput {
 }
 
 function today(): string {
-  // تاریخ مالی میلادی (ذخیره‌سازی) — نمایش شمسی در نسخه بعدی
-  return new Date().toISOString().slice(0, 10)
+  // تاریخ مالی میلادی بر اساس وقت محلی (نه UTC)؛ نزدیک نیمه‌شب، toISOString
+  // می‌توانست یک روز عقب‌تر باشد و سند در دوره/روز اشتباه ثبت شود.
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
 export default function Sales() {
@@ -77,6 +80,7 @@ export default function Sales() {
     setBusy(true)
     setError(null)
     setMessage(null)
+    let draftId: string | null = null
     try {
       const draft = await api.createSaleDraft({
         financialDate: today(),
@@ -88,6 +92,7 @@ export default function Sales() {
         })),
         paidTotal: paid > 0 ? Math.min(paid, total) : total,
       })
+      draftId = draft.saleId
       const result = await api.postSale(draft.saleId)
       setLastSale(result)
       setCart([])
@@ -95,6 +100,14 @@ export default function Sales() {
       setMessage(`فاکتور ${result.documentNo} ثبت شد — ${rial(result.total)}`)
     } catch (err) {
       setError((err as Error).message)
+      // پیش‌نویس نیمه‌کاره نباید در دیتابیس بماند
+      if (draftId) {
+        try {
+          await api.deleteSaleDraft(draftId)
+        } catch {
+          /* پاک‌سازی بهترین‌تلاش است */
+        }
+      }
     } finally {
       setBusy(false)
     }

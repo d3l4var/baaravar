@@ -1,15 +1,19 @@
 import { useState } from 'react'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
+import Purchases from './pages/Purchases'
 import Products from './pages/Products'
+import Contacts from './pages/Contacts'
 import Reports from './pages/Reports'
 
-type Tab = 'dashboard' | 'sales' | 'products' | 'reports'
+type Tab = 'dashboard' | 'sales' | 'purchases' | 'products' | 'contacts' | 'reports'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'داشبورد' },
   { id: 'sales', label: 'فروش' },
+  { id: 'purchases', label: 'خرید' },
   { id: 'products', label: 'کالاها و انبار' },
+  { id: 'contacts', label: 'طرف حساب‌ها' },
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
@@ -39,7 +43,9 @@ export default function App() {
       <main className="content">
         {tab === 'dashboard' && <Dashboard />}
         {tab === 'sales' && <Sales />}
+        {tab === 'purchases' && <Purchases />}
         {tab === 'products' && <Products />}
+        {tab === 'contacts' && <Contacts />}
         {tab === 'reports' && <Reports />}
       </main>
     </div>

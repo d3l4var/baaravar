@@ -1,0 +1,247 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  api,
+  rial,
+  type Contact,
+  type ProductMatch,
+  type PurchaseResult,
+  type SaleItemInput,
+} from '../api'
+
+interface CartLine extends SaleItemInput {
+  name: string
+  unitName: string
+}
+
+function today(): string {
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+export default function Purchases() {
+  const [suppliers, setSuppliers] = useState<Contact[]>([])
+  const [supplierId, setSupplierId] = useState('')
+  const [barcode, setBarcode] = useState('')
+  const [cart, setCart] = useState<CartLine[]>([])
+  const [paid, setPaid] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [last, setLast] = useState<PurchaseResult | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    api
+      .contacts('supplier')
+      .then((list) => {
+        setSuppliers(list)
+        if (list.length > 0) setSupplierId(list[0].id)
+      })
+      .catch((e: Error) => setError(e.message))
+  }, [])
+
+  const total = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+
+  async function scan(e: React.FormEvent) {
+    e.preventDefault()
+    const code = barcode.trim()
+    if (!code) return
+    try {
+      const m: ProductMatch = await api.lookup(code)
+      setCart((prev) => {
+        const idx = prev.findIndex((l) => l.productId === m.productId)
+        if (idx >= 0) {
+          const next = [...prev]
+          next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 }
+          return next
+        }
+        return [
+          ...prev,
+          {
+            productId: m.productId,
+            name: m.name,
+            unitName: m.unitName,
+            quantity: 1,
+            // قیمت خرید از قیمت فروش کالا استنباط نمی‌شود؛ کاربر آن را ویرایش می‌کند
+            unitPrice: 0,
+            lineDiscount: 0,
+          },
+        ]
+      })
+      setError(null)
+      setBarcode('')
+      inputRef.current?.focus()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  function setPrice(productId: string, unitPrice: number) {
+    setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, unitPrice } : l)))
+  }
+
+  function setQty(productId: string, quantity: number) {
+    setCart((prev) =>
+      prev
+        .map((l) => (l.productId === productId ? { ...l, quantity } : l))
+        .filter((l) => l.quantity > 0),
+    )
+  }
+
+  async function finish() {
+    if (cart.length === 0 || !supplierId) return
+    if (cart.some((l) => l.unitPrice <= 0)) {
+      setError('قیمت خرید همه اقلام باید بزرگ‌تر از صفر باشد')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    let draftId: string | null = null
+    try {
+      const draft = await api.createPurchaseDraft({
+        supplierId,
+        financialDate: today(),
+        items: cart.map(({ productId, quantity, unitPrice, lineDiscount }) => ({
+          productId,
+          quantity,
+          unitPrice,
+          lineDiscount,
+        })),
+        paidTotal: paid > 0 ? Math.min(paid, total) : 0,
+      })
+      draftId = draft.purchaseId
+      const result = await api.postPurchase(draft.purchaseId)
+      setLast(result)
+      setCart([])
+      setPaid(0)
+      setMessage(`فاکتور خرید ${result.documentNo} ثبت شد — ${rial(result.total)}`)
+    } catch (err) {
+      setError((err as Error).message)
+      if (draftId) {
+        try {
+          await api.deletePurchaseDraft(draftId)
+        } catch {
+          /* پاک‌سازی بهترین‌تلاش */
+        }
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack">
+      <section className="panel">
+        <h2>ثبت فاکتور خرید</h2>
+        <div className="row">
+          <label>
+            تأمین‌کننده:{' '}
+            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              {suppliers.length === 0 && <option value="">— تأمین‌کننده‌ای ثبت نشده —</option>}
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <form onSubmit={scan} className="row" style={{ marginTop: 10 }}>
+          <input
+            ref={inputRef}
+            className="grow"
+            placeholder="بارکد کالا را اسکن کنید"
+            value={barcode}
+            onChange={(e) => setBarcode(e.target.value)}
+          />
+          <button type="submit">افزودن</button>
+        </form>
+        {error && <div className="alert error">{error}</div>}
+        {message && <div className="alert ok">{message}</div>}
+      </section>
+
+      <section className="panel">
+        <h2>اقلام خرید</h2>
+        {cart.length === 0 ? (
+          <p className="muted">فاکتور خالی است.</p>
+        ) : (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>کالا</th>
+                  <th>مقدار</th>
+                  <th>قیمت خرید</th>
+                  <th>جمع</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cart.map((l) => (
+                  <tr key={l.productId}>
+                    <td>{l.name}</td>
+                    <td>
+                      <input
+                        type="number"
+                        min={1}
+                        className="qty"
+                        value={l.quantity}
+                        onChange={(e) => setQty(l.productId, Number(e.target.value))}
+                      />
+                      <span className="muted"> {l.unitName}</span>
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1000}
+                        className="qty"
+                        value={l.unitPrice}
+                        onChange={(e) => setPrice(l.productId, Number(e.target.value))}
+                      />
+                    </td>
+                    <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="totals">
+              <div>
+                مبلغ کل: <strong>{rial(total)}</strong>
+              </div>
+              <label>
+                پرداختی نقدی:{' '}
+                <input
+                  type="number"
+                  min={0}
+                  max={total}
+                  className="qty"
+                  value={paid}
+                  onChange={(e) => setPaid(Number(e.target.value))}
+                />
+              </label>
+              <div className="muted">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
+              <button className="primary" disabled={busy} onClick={finish}>
+                {busy ? 'در حال ثبت…' : 'ثبت خرید'}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      {last && (
+        <section className="panel">
+          <h2>آخرین خرید</h2>
+          <p>
+            شماره {last.documentNo} — مبلغ {rial(last.total)}
+            {last.costAdjustment !== 0 && (
+              <span className="warn"> — تعدیل بهای تمام‌شده: {rial(last.costAdjustment)}</span>
+            )}
+          </p>
+        </section>
+      )}
+    </div>
+  )
+}

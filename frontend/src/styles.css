@@ -178,6 +178,15 @@ th {
   flex: 1;
 }
 
+select {
+  font: inherit;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+}
+
 input {
   font: inherit;
   padding: 9px 12px;

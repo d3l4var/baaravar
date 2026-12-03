@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,7 +19,15 @@ import (
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
 
-func newServer(t *testing.T) (*httptest.Server, string, string) {
+type fixture struct {
+	srv        *httptest.Server
+	db         *sql.DB
+	productID  string
+	customerID string
+	supplierID string
+}
+
+func newFixture(t *testing.T) fixture {
 	t.Helper()
 	db := testsupport.OpenDB(t)
 	productID := testsupport.CreateProduct(t, db, "SKU-API", "کالای API", costing.MethodMovingAverage)
@@ -36,7 +45,13 @@ func newServer(t *testing.T) (*httptest.Server, string, string) {
 
 	srv := httptest.NewServer(api.New(db).Handler())
 	t.Cleanup(srv.Close)
-	return srv, productID, customerID
+	return fixture{srv: srv, db: db, productID: productID, customerID: customerID, supplierID: supplierID}
+}
+
+func newServer(t *testing.T) (*httptest.Server, string, string) {
+	t.Helper()
+	f := newFixture(t)
+	return f.srv, f.productID, f.customerID
 }
 
 func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[string]any) {
@@ -189,5 +204,161 @@ func TestTrialBalanceEndpoint(t *testing.T) {
 	}
 	if body["balanced"] != true {
 		t.Fatalf("expected balanced trial balance, got %v", body)
+	}
+}
+
+// API-006: چرخه کامل از طریق HTTP — خرید، فروش، برگشت
+func TestFullCycleViaAPI(t *testing.T) {
+	f := newFixture(t)
+
+	// خرید: پیش‌نویس + قطعی
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 10, "unitPrice": 80000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("purchase draft: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	purchaseID, _ := body["purchaseId"].(string)
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchase post: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+
+	// فروش: پیش‌نویس + قطعی
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     300000,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 3, "unitPrice": 100000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	saleID, _ := body["saleId"].(string)
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale post: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+
+	var saleItemID string
+	if err := f.db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, saleID).Scan(&saleItemID); err != nil {
+		t.Fatalf("cannot read sale item: %v", err)
+	}
+
+	// برگشت یک قلم
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/returns", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"saleItemId": saleItemID, "quantity": 1, "qualityStatus": "sellable",
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("return: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	if body["returnTotal"].(float64) != 100000 {
+		t.Fatalf("expected return total 100000, got %v", body["returnTotal"])
+	}
+
+	// موجودی: ۱۰ (موجودی اولیه fixture) + ۱۰ (خرید API) − ۳ (فروش) + ۱ (برگشت) = ۱۸
+	resp, body = doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/stock", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stock: expected 200, got %d", resp.StatusCode)
+	}
+	_ = body
+
+	var qty int64
+	if err := f.db.QueryRow(`SELECT quantity_balance FROM stock_balances WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 18 {
+		t.Fatalf("expected stock 18, got %d", qty)
+	}
+
+	// سود و زیان: درآمد ۳۰۰٬۰۰۰ − برگشت ۱۰۰٬۰۰۰، بهای ۲۴۰٬۰۰۰ − ۸۰٬۰۰۰
+	resp, body = doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/pnl", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pnl: expected 200, got %d", resp.StatusCode)
+	}
+	if body["revenue"].(float64) != 300000 || body["salesReturns"].(float64) != 100000 {
+		t.Fatalf("unexpected pnl: %v", body)
+	}
+	if body["grossProfit"].(float64) != 40000 {
+		t.Fatalf("expected gross profit 40000, got %v", body["grossProfit"])
+	}
+}
+
+// API-007: تلاش برای خروج از پوشه رابط کاربری نباید فایل بیرونی برگرداند.
+func TestStaticPathTraversalBlocked(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>safe</html>"), 0o644); err != nil {
+		t.Fatalf("cannot write index: %v", err)
+	}
+	srv := httptest.NewServer(api.New(db).WithWebDir(dir).Handler())
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatalf("cannot create request: %v", err)
+	}
+	// مسیر خام با تلاش خروج از پوشه
+	req.URL.Path = "/../../etc/passwd"
+	req.URL.RawPath = "/..%2f..%2fetc%2fpasswd"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(body), "root:") {
+		t.Fatalf("path traversal leaked a system file: %q", string(body))
+	}
+}
+
+// API-008: فهرست طرف حساب‌ها و مانده مالی
+func TestContactsEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	resp, _ := doJSON(t, http.MethodGet, f.srv.URL+"/api/contacts?role=supplier", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("contacts: expected 200, got %d", resp.StatusCode)
+	}
+
+	// فروش نسیه → مطالبه برای مشتری
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"customerId":    f.customerID,
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 2, "unitPrice": 100000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	saleID, _ := body["saleId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale post: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, body = doJSON(t, http.MethodGet, f.srv.URL+"/api/contacts/"+f.customerID+"/balance", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("balance: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+	if body["receivable"].(float64) != 200000 {
+		t.Fatalf("expected receivable 200000, got %v", body["receivable"])
+	}
+	if body["net"].(float64) != 200000 {
+		t.Fatalf("expected net 200000, got %v", body["net"])
+	}
+
+	// طرف حساب ناموجود → 404
+	resp, _ = doJSON(t, http.MethodGet, f.srv.URL+"/api/contacts/nope/balance", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown contact, got %d", resp.StatusCode)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/products"
@@ -90,6 +91,44 @@ func main() {
 		Items:         []purchasing.Item{{ProductID: productID, Quantity: 20, UnitPrice: 90000}},
 	}); err != nil {
 		fail("خرید دوم", err)
+	}
+
+	// مشتری نمونه + فروش نسیه + دریافت بخشی از طلب (برای نمایش طرف حساب‌ها)
+	customerID := ids.New("cnt")
+	if _, err := db.Exec(
+		`INSERT INTO contacts (id, name, contact_type, is_active, created_at, updated_at)
+		 VALUES (?, 'مشتری نمونه', 'individual', 1, ?, ?)`, customerID, now, now); err != nil {
+		fail("ایجاد مشتری", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO contact_roles (id, contact_id, role_type, is_primary, assigned_at)
+		 VALUES (?, ?, 'customer', 1, ?)`, ids.New("cr"), customerID, now); err != nil {
+		fail("نقش مشتری", err)
+	}
+
+	creditSale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID:    customerID,
+		FinancialDate: financialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 100000}},
+	})
+	if err != nil {
+		fail("فروش نسیه", err)
+	}
+
+	var receivableID string
+	if err := db.QueryRow(`SELECT id FROM receivables WHERE source_document_id = ?`, creditSale.SaleID).
+		Scan(&receivableID); err != nil {
+		fail("خواندن مطالبه", err)
+	}
+	if _, err := cash.New(db).Receive(ctx, cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     customerID,
+		Amount:        50000,
+		FinancialDate: financialDate,
+		Description:   "دریافت بخشی از طلب",
+		Allocations:   []cash.Allocation{{ReceivableID: receivableID, Amount: 50000}},
+	}); err != nil {
+		fail("دریافت از مشتری", err)
 	}
 
 	qty, value, err := costing.New(db).StockValue(ctx, productID)

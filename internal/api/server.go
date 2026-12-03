@@ -16,10 +16,12 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/closing"
+	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
@@ -37,6 +39,7 @@ type Server struct {
 	cash   *cash.Service
 	report *reporting.Service
 	closer *closing.Service
+	cont   *contacts.Service
 }
 
 // New ایجاد سرور
@@ -49,6 +52,7 @@ func New(db *sql.DB) *Server {
 		cash:   cash.New(db),
 		report: reporting.New(db),
 		closer: closing.New(db),
+		cont:   contacts.New(db),
 	}
 }
 
@@ -74,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sales/{id}/post", s.handlePostSale)
 	mux.HandleFunc("POST /api/sales/{id}/items", s.handleAddSaleItem)
 	mux.HandleFunc("DELETE /api/sales/{id}/items/{itemId}", s.handleRemoveSaleItem)
+	mux.HandleFunc("POST /api/sales/{id}/returns", s.handleSaleReturn)
 	mux.HandleFunc("DELETE /api/sales/{id}", s.handleDeleteSaleDraft)
 
 	mux.HandleFunc("POST /api/purchases/drafts", s.handleCreatePurchaseDraft)
@@ -82,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
+
+	mux.HandleFunc("GET /api/contacts", s.handleContacts)
+	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
 
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
@@ -344,6 +352,42 @@ func (s *Server) handleRemoveSaleItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNoContent, nil)
 }
 
+type returnItemPayload struct {
+	SaleItemID    string `json:"saleItemId"`
+	Quantity      int64  `json:"quantity"`
+	QualityStatus string `json:"qualityStatus"`
+}
+
+type saleReturnPayload struct {
+	FinancialDate string              `json:"financialDate"`
+	Items         []returnItemPayload `json:"items"`
+	Notes         string              `json:"notes"`
+}
+
+func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
+	var payload saleReturnPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	items := make([]sales.ReturnItem, 0, len(payload.Items))
+	for _, it := range payload.Items {
+		items = append(items, sales.ReturnItem{
+			SaleItemID: it.SaleItemID, Quantity: it.Quantity, QualityStatus: it.QualityStatus,
+		})
+	}
+	res, err := s.sales.Return(r.Context(), sales.ReturnRequest{
+		SaleID:        r.PathValue("id"),
+		FinancialDate: payload.FinancialDate,
+		Items:         items,
+		Notes:         payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
 func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
 	if err := s.sales.DeleteDraft(r.Context(), r.PathValue("id")); err != nil {
 		writeDomainError(w, err)
@@ -461,6 +505,26 @@ func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, res)
 }
 
+// --- طرف حساب‌ها ---
+
+func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.cont.List(r.Context(), r.URL.Query().Get("role"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleContactBalance(w http.ResponseWriter, r *http.Request) {
+	bal, err := s.cont.GetBalance(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, bal)
+}
+
 // --- دوره مالی ---
 
 func (s *Server) handlePeriods(w http.ResponseWriter, r *http.Request) {
@@ -548,12 +612,16 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 func spaHandler(dir string) http.Handler {
 	fs := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		clean := path.Clean(r.URL.Path)
+		clean := path.Clean("/" + r.URL.Path)
 		if clean != "/" {
 			candidate := filepath.Join(dir, filepath.FromSlash(clean))
-			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
-				fs.ServeHTTP(w, r)
-				return
+			// محافظت صریح در برابر خروج از پوشه رابط کاربری
+			if rel, err := filepath.Rel(dir, candidate); err == nil &&
+				!strings.HasPrefix(rel, "..") && rel != "." {
+				if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+					fs.ServeHTTP(w, r)
+					return
+				}
 			}
 		}
 		http.ServeFile(w, r, filepath.Join(dir, "index.html"))

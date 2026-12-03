@@ -59,6 +59,28 @@ export interface SaleResult {
   provisional: boolean
 }
 
+export interface Contact {
+  id: string
+  name: string
+  type: string
+  roles: string[]
+}
+
+export interface ContactBalance {
+  contactId: string
+  receivable: number
+  payable: number
+  net: number
+  hasFinancial: boolean
+}
+
+export interface PurchaseResult {
+  purchaseId: string
+  documentNo: string
+  total: number
+  costAdjustment: number
+}
+
 export interface SaleItemInput {
   productId: string
   quantity: number
@@ -75,9 +97,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T
   }
   const text = await res.text()
-  const body = text ? JSON.parse(text) : undefined
+  let body: unknown
+  if (text) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      // پاسخ غیر‌جیسون (مثلاً خطای پروکسی یا HTML) نباید باعث خطای تجزیه شود
+      if (!res.ok) throw new Error(`خطای سرور (${res.status})`)
+      throw new Error('پاسخ سرور قابل خواندن نیست')
+    }
+  }
   if (!res.ok) {
-    const message = body?.message ?? `خطای سرور (${res.status})`
+    const message = (body as { message?: string } | undefined)?.message ?? `خطای سرور (${res.status})`
     throw new Error(message)
   }
   return body as T
@@ -107,6 +138,25 @@ export const api = {
     request<SaleResult>(`/api/sales/${saleId}/post`, { method: 'POST' }),
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
+  contacts: (role?: string) =>
+    request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
+  contactBalance: (id: string) =>
+    request<ContactBalance>(`/api/contacts/${id}/balance`),
+  createPurchaseDraft: (payload: {
+    supplierId: string
+    financialDate: string
+    items: SaleItemInput[]
+    paidTotal: number
+    notes?: string
+  }) =>
+    request<{ purchaseId: string; documentNo: string }>('/api/purchases/drafts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  postPurchase: (purchaseId: string) =>
+    request<PurchaseResult>(`/api/purchases/${purchaseId}/post`, { method: 'POST' }),
+  deletePurchaseDraft: (purchaseId: string) =>
+    request<void>(`/api/purchases/${purchaseId}`, { method: 'DELETE' }),
 }
 
 export function rial(value: number): string {
