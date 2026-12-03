@@ -50,5 +50,9 @@ coverage.out
 # خروجی Wails
 build/bin/
 
-# فایل go.sum (تا زمان نصب وابستگی‌ها)
-go.sum
+# go.sum باید در مخزن باشد تا ساخت قابل بازتولید باشد
+# (اگر حذف شود، هر clone تازه به شبکه و go mod tidy نیاز پیدا می‌کند)
+
+# رابط کاربری
+frontend/node_modules/
+frontend/dist/

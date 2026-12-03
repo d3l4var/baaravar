@@ -12,6 +12,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -26,6 +29,7 @@ import (
 
 // Server سرور API محلی
 type Server struct {
+	webDir string
 	db     *sql.DB
 	sales  *sales.Service
 	purch  *purchasing.Service
@@ -46,6 +50,13 @@ func New(db *sql.DB) *Server {
 		report: reporting.New(db),
 		closer: closing.New(db),
 	}
+}
+
+// WithWebDir پوشه فایل‌های ساخته‌شده رابط کاربری را تنظیم می‌کند.
+// اگر پوشه وجود نداشته باشد، فقط API سرو می‌شود.
+func (s *Server) WithWebDir(dir string) *Server {
+	s.webDir = dir
+	return s
 }
 
 // Handler مسیرها را با میان‌افزار برمی‌گرداند.
@@ -76,17 +87,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
 
-	return withRecover(withJSON(withLogging(mux)))
+	// رابط کاربری ساخته‌شده (React) در صورت وجود
+	if s.webDir != "" {
+		if st, err := os.Stat(s.webDir); err == nil && st.IsDir() {
+			mux.Handle("GET /", spaHandler(s.webDir))
+		}
+	}
+
+	return withRecover(withLogging(mux))
 }
 
 // --- میان‌افزارها ---
-
-func withJSON(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		next.ServeHTTP(w, r)
-	})
-}
 
 func withLogging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +122,9 @@ func withRecover(next http.Handler) http.Handler {
 // --- کمکی‌ها ---
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
+	// Content-Type فقط برای پاسخ‌های API تنظیم می‌شود؛ فایل‌های ثابت رابط
+	// کاربری باید با نوع خودشان (text/html، javascript، css) سرو شوند.
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if payload == nil {
 		return
@@ -529,6 +543,23 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 }
 
 // parseInt برای پارامترهای عددی اختیاری
+// spaHandler فایل‌های ثابت را سرو می‌کند و برای مسیرهای ناشناخته
+// index.html را برمی‌گرداند (رفتار SPA).
+func spaHandler(dir string) http.Handler {
+	fs := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean := path.Clean(r.URL.Path)
+		if clean != "/" {
+			candidate := filepath.Join(dir, filepath.FromSlash(clean))
+			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+				fs.ServeHTTP(w, r)
+				return
+			}
+		}
+		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+	})
+}
+
 func parseInt(s string, def int64) int64 {
 	if s == "" {
 		return def

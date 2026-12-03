@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/api"
@@ -126,6 +130,53 @@ func TestAPIErrorMapping(t *testing.T) {
 	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/sales/does-not-exist/post", nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown sale, got %d (%v)", resp.StatusCode, body)
+	}
+}
+
+// API-005: سرو فایل‌های رابط کاربری با بازگشت SPA
+func TestStaticFrontendServing(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>baaravar</html>"), 0o644); err != nil {
+		t.Fatalf("cannot write index: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatalf("cannot create assets: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("console.log(1)"), 0o644); err != nil {
+		t.Fatalf("cannot write asset: %v", err)
+	}
+
+	srv := httptest.NewServer(api.New(db).WithWebDir(dir).Handler())
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ path, want string }{
+		{"/", "baaravar"},
+		{"/assets/app.js", "console.log"},
+		{"/sales", "baaravar"}, // بازگشت SPA
+	} {
+		resp, err := http.Get(srv.URL + tc.path)
+		if err != nil {
+			t.Fatalf("request %s failed: %v", tc.path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", tc.path, resp.StatusCode)
+		}
+		if !strings.Contains(string(body), tc.want) {
+			t.Fatalf("%s: expected body to contain %q, got %q", tc.path, tc.want, string(body))
+		}
+	}
+
+	// API همچنان در دسترس است
+	resp, err := http.Get(srv.URL + "/api/health")
+	if err != nil {
+		t.Fatalf("health request failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected API 200, got %d", resp.StatusCode)
 	}
 }
 

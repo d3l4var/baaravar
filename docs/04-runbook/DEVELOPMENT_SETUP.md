@@ -105,9 +105,15 @@ go mod download
 
 ```bash
 cd frontend
-npm install
+npm install --registry=https://registry.npmmirror.com   # از ایران registry.npmjs.org کند/مسدود است
+npm run build                                            # tsc --noEmit + vite build → dist/
 cd ..
 ```
+
+> خروجی ساخت در `frontend/dist` قرار می‌گیرد و سرور Go آن را سرو می‌کند:
+> `baravar serve --port 8080 --web frontend/dist`
+> در حالت توسعه، `npm run dev` روی پورت ۵۱۷۳ اجرا می‌شود و `/api` را به
+> `127.0.0.1:8080` پروکسی می‌کند.
 
 ---
 

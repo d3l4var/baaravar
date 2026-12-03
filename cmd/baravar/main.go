@@ -321,6 +321,7 @@ func handleLookup() {
 // handleServe سرور API محلی را اجرا می‌کند.
 func handleServe() {
 	port := flagValue("--port", "8080")
+	host := flagValue("--host", "127.0.0.1")
 	connector := sqlite.NewConnector(dbPath)
 	db, err := connector.Connect()
 	if err != nil {
@@ -332,8 +333,9 @@ func handleServe() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Printf("بارآور — سرور API محلی روی http://127.0.0.1:%s\n", port)
-	if err := api.New(db).ListenAndServe(ctx, "127.0.0.1:"+port); err != nil {
+	webDir := flagValue("--web", "frontend/dist")
+	fmt.Printf("بارآور — سرور API محلی روی http://%s:%s (رابط کاربری: %s)\n", host, port, webDir)
+	if err := api.New(db).WithWebDir(webDir).ListenAndServe(ctx, host+":"+port); err != nil {
 		fmt.Fprintf(os.Stderr, "خطای سرور: %v\n", err)
 		os.Exit(1)
 	}

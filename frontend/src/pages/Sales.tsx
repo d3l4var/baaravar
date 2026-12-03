@@ -1,0 +1,200 @@
+import { useRef, useState } from 'react'
+import { api, rial, type ProductMatch, type SaleItemInput, type SaleResult } from '../api'
+
+interface CartLine extends SaleItemInput {
+  name: string
+  unitName: string
+}
+
+function today(): string {
+  // تاریخ مالی میلادی (ذخیره‌سازی) — نمایش شمسی در نسخه بعدی
+  return new Date().toISOString().slice(0, 10)
+}
+
+export default function Sales() {
+  const [barcode, setBarcode] = useState('')
+  const [cart, setCart] = useState<CartLine[]>([])
+  const [paid, setPaid] = useState(0)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [lastSale, setLastSale] = useState<SaleResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const total = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+
+  async function scan(e: React.FormEvent) {
+    e.preventDefault()
+    const code = barcode.trim()
+    if (!code) return
+    try {
+      const m: ProductMatch = await api.lookup(code)
+      if (!m.hasPrice) {
+        setError(`برای «${m.name}» قیمت فروش ثبت نشده است`)
+        return
+      }
+      setCart((prev) => {
+        const existing = prev.findIndex((l) => l.productId === m.productId)
+        if (existing >= 0) {
+          const next = [...prev]
+          next[existing] = { ...next[existing], quantity: next[existing].quantity + 1 }
+          return next
+        }
+        return [
+          ...prev,
+          {
+            productId: m.productId,
+            name: m.name,
+            unitName: m.unitName,
+            quantity: 1,
+            unitPrice: m.salePrice,
+            lineDiscount: 0,
+          },
+        ]
+      })
+      setError(null)
+      setBarcode('')
+      inputRef.current?.focus()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  function setQty(productId: string, quantity: number) {
+    setCart((prev) =>
+      prev
+        .map((l) => (l.productId === productId ? { ...l, quantity } : l))
+        .filter((l) => l.quantity > 0),
+    )
+  }
+
+  function remove(productId: string) {
+    setCart((prev) => prev.filter((l) => l.productId !== productId))
+  }
+
+  async function finish() {
+    if (cart.length === 0) return
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const draft = await api.createSaleDraft({
+        financialDate: today(),
+        items: cart.map(({ productId, quantity, unitPrice, lineDiscount }) => ({
+          productId,
+          quantity,
+          unitPrice,
+          lineDiscount,
+        })),
+        paidTotal: paid > 0 ? Math.min(paid, total) : total,
+      })
+      const result = await api.postSale(draft.saleId)
+      setLastSale(result)
+      setCart([])
+      setPaid(0)
+      setMessage(`فاکتور ${result.documentNo} ثبت شد — ${rial(result.total)}`)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack">
+      <section className="panel">
+        <h2>فروش سریع (بارکدخوان)</h2>
+        <form onSubmit={scan} className="row">
+          <input
+            ref={inputRef}
+            autoFocus
+            className="grow"
+            placeholder="بارکد را اسکن کنید یا وارد کنید و Enter بزنید"
+            value={barcode}
+            onChange={(e) => setBarcode(e.target.value)}
+          />
+          <button type="submit">افزودن</button>
+        </form>
+        {error && <div className="alert error">{error}</div>}
+        {message && <div className="alert ok">{message}</div>}
+      </section>
+
+      <section className="panel">
+        <h2>اقلام فاکتور</h2>
+        {cart.length === 0 ? (
+          <p className="muted">فاکتور خالی است.</p>
+        ) : (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>کالا</th>
+                  <th>مقدار</th>
+                  <th>قیمت واحد</th>
+                  <th>جمع</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {cart.map((l) => (
+                  <tr key={l.productId}>
+                    <td>{l.name}</td>
+                    <td>
+                      <input
+                        type="number"
+                        min={1}
+                        className="qty"
+                        value={l.quantity}
+                        onChange={(e) => setQty(l.productId, Number(e.target.value))}
+                      />
+                      <span className="muted"> {l.unitName}</span>
+                    </td>
+                    <td>{rial(l.unitPrice)}</td>
+                    <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>
+                    <td>
+                      <button className="ghost" onClick={() => remove(l.productId)}>
+                        حذف
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="totals">
+              <div>
+                مبلغ کل: <strong>{rial(total)}</strong>
+              </div>
+              <label>
+                دریافتی:{' '}
+                <input
+                  type="number"
+                  min={0}
+                  max={total}
+                  className="qty"
+                  value={paid}
+                  onChange={(e) => setPaid(Number(e.target.value))}
+                />
+              </label>
+              <div className="muted">مانده (نسیه): {rial(Math.max(total - paid, 0))}</div>
+              <button className="primary" disabled={busy} onClick={finish}>
+                {busy ? 'در حال ثبت…' : 'ثبت فاکتور'}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      {lastSale && (
+        <section className="panel">
+          <h2>آخرین فاکتور</h2>
+          <p>
+            شماره {lastSale.documentNo} — مبلغ {rial(lastSale.total)} — بهای تمام‌شده{' '}
+            {rial(lastSale.cost)}
+            {lastSale.provisional && <span className="warn"> (ارزش‌گذاری موقت)</span>}
+          </p>
+        </section>
+      )}
+    </div>
+  )
+}
