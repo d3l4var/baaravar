@@ -143,5 +143,3 @@ CREATE INDEX idx_purchases_status ON purchases(invoice_status, receipt_status);
 CREATE INDEX idx_purchase_items_purchase ON purchase_items(purchase_id);
 CREATE INDEX idx_purchase_items_product ON purchase_items(product_id);
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (6, 'sales_purchases_documents', strftime('%s', 'now') * 1000, '0006_checksum_placeholder');

@@ -78,5 +78,3 @@ CREATE INDEX idx_business_events_status ON business_events(status);
 CREATE INDEX idx_operation_attempts_key ON operation_attempt_logs(idempotency_key);
 CREATE INDEX idx_operation_attempts_time ON operation_attempt_logs(attempt_at);
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (2, 'business_events_idempotency', strftime('%s', 'now') * 1000, '0002_checksum_placeholder');

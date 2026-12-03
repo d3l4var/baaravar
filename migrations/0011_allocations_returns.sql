@@ -186,5 +186,3 @@ BEGIN
     END;
 END;
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (11, 'allocations_returns', strftime('%s', 'now') * 1000, '0011_checksum_placeholder');

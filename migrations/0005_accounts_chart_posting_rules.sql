@@ -185,5 +185,3 @@ VALUES
 ('aet-10', 'cost.method_changed', 'تغییر روش بهای تمام‌شده', 1, 1, strftime('%s','now')*1000),
 ('aet-11', 'fiscal_period.closed', 'بستن دوره مالی', 1, 1, strftime('%s','now')*1000);
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (5, 'accounts_chart_posting_rules', strftime('%s', 'now') * 1000, '0005_checksum_placeholder');

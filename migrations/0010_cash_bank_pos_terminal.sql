@@ -107,5 +107,3 @@ VALUES ('ca-cash-main', 'صندوق فروش', 'cash', 'acc-1101', '1101', 1, 0,
 INSERT INTO cash_accounts (id, name, account_type, linked_account_id, account_code, is_active, current_balance, created_at, updated_at)
 VALUES ('ca-pos-main', 'کارت‌خوان', 'pos', 'acc-1103', '1103', 1, 0, strftime('%s','now')*1000, strftime('%s','now')*1000);
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (10, 'cash_bank_pos_terminal', strftime('%s', 'now') * 1000, '0010_checksum_placeholder');

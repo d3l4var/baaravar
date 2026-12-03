@@ -164,5 +164,3 @@ INSERT INTO document_sequences (id, document_type, fiscal_period_id, prefix, nex
 SELECT 'seq-journal-' || id, 'journal', id, 'J', 1, 6, strftime('%s','now')*1000
 FROM fiscal_periods WHERE is_current = 1;
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (12, 'numbering_audit_subledgers_reports', strftime('%s', 'now') * 1000, '0012_checksum_placeholder');

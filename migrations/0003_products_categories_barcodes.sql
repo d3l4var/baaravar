@@ -123,5 +123,3 @@ VALUES ('cat-drinks', 'نوشیدنی‌ها', 'DRINKS', 'cat-root', 1, 1, strft
 INSERT INTO categories (id, name, code, parent_id, level, is_active, created_at)
 VALUES ('cat-cleaning', 'شوینده‌ها', 'CLEAN', 'cat-root', 1, 1, strftime('%s', 'now') * 1000);
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (3, 'products_categories_barcodes_prices', strftime('%s', 'now') * 1000, '0003_checksum_placeholder');

@@ -7,6 +7,7 @@ package money
 import (
 	"fmt"
 	"math"
+	"math/big"
 )
 
 // Money مبلغ ریالی به‌صورت عدد صحیح ۶۴ بیتی
@@ -57,17 +58,18 @@ func (m Money) Mul(factor int64) (Money, error) {
 	if m == 0 || factor == 0 {
 		return Zero, nil
 	}
-	// بررسی سرریز
-	if m > 0 && factor > 0 && m > math.MaxInt64/factor {
+	// بررسی سرریز (مقایسه در دامنه int64 انجام می‌شود)
+	v := int64(m)
+	if v > 0 && factor > 0 && v > math.MaxInt64/factor {
 		return 0, fmt.Errorf("money overflow: %d * %d", m, factor)
 	}
-	if m < 0 && factor < 0 && m < math.MaxInt64/factor {
+	if v < 0 && factor < 0 && v < math.MaxInt64/factor {
 		return 0, fmt.Errorf("money overflow: %d * %d", m, factor)
 	}
-	if m > 0 && factor < 0 && m > math.MinInt64/factor {
+	if v > 0 && factor < 0 && v > math.MinInt64/factor {
 		return 0, fmt.Errorf("money underflow: %d * %d", m, factor)
 	}
-	if m < 0 && factor > 0 && m < math.MinInt64/factor {
+	if v < 0 && factor > 0 && v < math.MinInt64/factor {
 		return 0, fmt.Errorf("money underflow: %d * %d", m, factor)
 	}
 	return m * Money(factor), nil
@@ -128,4 +130,15 @@ func Sum(amounts ...Money) (Money, error) {
 		}
 	}
 	return total, nil
+}
+
+// MulDiv محاسبه دقیق a×b÷c با big.Int — بدون سرریز و بدون خطای گردکردن میانی.
+// در محاسبات بهای تمام‌شده (ارزش × مقدار ÷ موجودی) استفاده می‌شود.
+func MulDiv(a, b, c int64) int64 {
+	if c == 0 {
+		return 0
+	}
+	r := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
+	r.Quo(r, big.NewInt(c))
+	return r.Int64()
 }

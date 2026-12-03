@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	version   = "0.0.1-dev"
-	dbPath    = "data/baravar.db"
+	version       = "0.0.1-dev"
+	dbPath        = "data/baravar.db"
 	migrationsDir = "migrations"
 )
 

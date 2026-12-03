@@ -97,5 +97,3 @@ BEGIN
     SELECT RAISE(ABORT, 'stock_movements rows are immutable — cannot delete');
 END;
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (7, 'inventory_stock_movements', strftime('%s', 'now') * 1000, '0007_checksum_placeholder');

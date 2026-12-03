@@ -141,5 +141,3 @@ BEGIN
     END;
 END;
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (8, 'costing_valuation_layers', strftime('%s', 'now') * 1000, '0008_checksum_placeholder');

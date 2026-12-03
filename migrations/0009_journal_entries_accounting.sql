@@ -131,5 +131,3 @@ BEGIN
     SELECT RAISE(ABORT, 'cannot delete lines of posted journal entry');
 END;
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (9, 'journal_entries_accounting', strftime('%s', 'now') * 1000, '0009_checksum_placeholder');

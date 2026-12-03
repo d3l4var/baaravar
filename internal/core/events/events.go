@@ -52,34 +52,34 @@ const (
 
 // BusinessEvent هویت مرکزی یک عملیات تجاری
 type BusinessEvent struct {
-	ID               string     // UUID یکتا
-	EventType        EventType  // نوع رویداد
-	SourceDocumentID string     // شناسه سند منبع
-	SourceDocType    string     // نوع سند منبع (sale, purchase, stock_doc, ...)
-	OccurredAt       time.Time  // زمان وقوع (UTC)
-	FinancialDate    string     // تاریخ مالی (ISO-8601 میلادی)
-	FiscalPeriodID   string     // دوره مالی مرتبط
-	IdempotencyKey   string     // کلید یکتایی برای جلوگیری از اثر تکراری
-	ContentHash      string     // Hash محتوای درخواست (REV-010)
+	ID               string      // UUID یکتا
+	EventType        EventType   // نوع رویداد
+	SourceDocumentID string      // شناسه سند منبع
+	SourceDocType    string      // نوع سند منبع (sale, purchase, stock_doc, ...)
+	OccurredAt       time.Time   // زمان وقوع (UTC)
+	FinancialDate    string      // تاریخ مالی (ISO-8601 میلادی)
+	FiscalPeriodID   string      // دوره مالی مرتبط
+	IdempotencyKey   string      // کلید یکتایی برای جلوگیری از اثر تکراری
+	ContentHash      string      // Hash محتوای درخواست (REV-010)
 	Status           EventStatus // وضعیت پردازش
 }
 
 // IdempotencyRecord رکورد یکتایی عملیات
 type IdempotencyRecord struct {
-	Key          string // کلید یکتایی (معمولاً ترکیب نوع + شناسه سند)
-	ContentHash  string // Hash محتوای درخواست
-	EventID      string // شناسه رویداد ایجادشده (در صورت موفقیت)
-	Result       string // نتیجه سریالی‌شده (در صورت موفقیت)
-	ProcessedAt  time.Time // زمان پردازش
+	Key         string    // کلید یکتایی (معمولاً ترکیب نوع + شناسه سند)
+	ContentHash string    // Hash محتوای درخواست
+	EventID     string    // شناسه رویداد ایجادشده (در صورت موفقیت)
+	Result      string    // نتیجه سریالی‌شده (در صورت موفقیت)
+	ProcessedAt time.Time // زمان پردازش
 }
 
 // MatchResult نتیجه بررسی Idempotency
 type MatchResult int
 
 const (
-	MatchNotFound      MatchResult = iota // کلید قبلاً استفاده نشده
-	MatchExact                            // کلید قبلاً استفاده شده با محتوای یکسان
-	MatchConflict                         // کلید قبلاً استفاده شده با محتوای متفاوت
+	MatchNotFound MatchResult = iota // کلید قبلاً استفاده نشده
+	MatchExact                       // کلید قبلاً استفاده شده با محتوای یکسان
+	MatchConflict                    // کلید قبلاً استفاده شده با محتوای متفاوت
 )
 
 // IsValid بررسی اعتبار نوع رویداد

@@ -28,12 +28,12 @@ const (
 	CodeConversionInvalid    Code = "conversion_invalid"
 
 	// خطاهای فروش/خرید
-	CodeDocumentNotFound   Code = "document_not_found"
-	CodeReturnExceedsOrig  Code = "return_exceeds_original"
-	CodeBarcodeDuplicate   Code = "barcode_duplicate"
-	CodeProductNotFound    Code = "product_not_found"
-	CodeSupplierNotFound   Code = "supplier_not_found"
-	CodeCustomerNotFound   Code = "customer_not_found"
+	CodeDocumentNotFound  Code = "document_not_found"
+	CodeReturnExceedsOrig Code = "return_exceeds_original"
+	CodeBarcodeDuplicate  Code = "barcode_duplicate"
+	CodeProductNotFound   Code = "product_not_found"
+	CodeSupplierNotFound  Code = "supplier_not_found"
+	CodeCustomerNotFound  Code = "customer_not_found"
 
 	// خطاهای صندوق/بانک
 	CodeCashAccountNotFound Code = "cash_account_not_found"

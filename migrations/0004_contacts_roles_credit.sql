@@ -86,5 +86,3 @@ CREATE INDEX idx_product_suppliers_product ON product_suppliers(product_id);
 CREATE INDEX idx_product_suppliers_contact ON product_suppliers(contact_id);
 CREATE INDEX idx_product_suppliers_primary ON product_suppliers(is_primary_supplier);
 
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (4, 'contacts_roles_credit_limits', strftime('%s', 'now') * 1000, '0004_checksum_placeholder');

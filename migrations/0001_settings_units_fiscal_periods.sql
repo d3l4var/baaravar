@@ -127,5 +127,3 @@ INSERT INTO settings (id, category, key, value, value_type, description, is_syst
 VALUES ('set-backup-max', 'backup', 'max_versions', '7', 'int', 'حداکثر نسخه‌های پشتیبان', 1, strftime('%s', 'now') * 1000, strftime('%s', 'now') * 1000);
 
 -- ثبت Migration
-INSERT INTO schema_migrations (version, name, applied_at, checksum)
-VALUES (1, 'settings_units_fiscal_periods', strftime('%s', 'now') * 1000, '0001_checksum_placeholder');

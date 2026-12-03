@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -36,12 +37,17 @@ func (c *Connector) Connect() (*sql.DB, error) {
 		}
 	}
 
-	db, err := sql.Open("sqlite", c.dbPath)
+	db, err := sql.Open("sqlite", dsnFor(c.dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("cannot open database: %w", err)
 	}
 
-	// تنظیم PRAGMA های حیاتی
+	// SQLite تک‌نویسنده است؛ یک اتصال مشترک از بن‌بست و قفل‌شدن جلوگیری می‌کند.
+	// PRAGMA های حیاتی در DSN تنظیم می‌شوند تا روی هر اتصال جدید هم اعمال شوند.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	// تنظیم PRAGMA های حیاتی (تأیید پس از اتصال)
 	pragmas := []string{
 		"PRAGMA journal_mode = WAL",
 		"PRAGMA foreign_keys = ON",
@@ -77,6 +83,16 @@ func (c *Connector) Connect() (*sql.DB, error) {
 	return db, nil
 }
 
+// dsnFor رشته اتصال SQLite را با PRAGMA های لازم می‌سازد.
+// _txlock=immediate طبق ARCHITECTURE §8.2 برای جلوگیری از بن‌بست نوشتن است.
+// نکته: PRAGMA encoding در DSN قابل تنظیم نیست (مقدار UTF-8 شامل «-» است و
+// پارسر درایور آن را به‌صورت عبارت SQL تفسیر می‌کند)؛ پیش‌فرض SQLite همان UTF-8 است.
+func dsnFor(path string) string {
+	return fmt.Sprintf(
+		"file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate",
+		path)
+}
+
 // Close بستن اتصال
 func (c *Connector) Close(db *sql.DB) error {
 	return db.Close()
@@ -98,10 +114,10 @@ func NewMigrator(db *sql.DB, migrationsDir string) *Migrator {
 
 // MigrationStatus وضعیت یک Migration
 type MigrationStatus struct {
-	Version    int
-	Name       string
-	Applied    bool
-	AppliedAt  int64
+	Version   int
+	Name      string
+	Applied   bool
+	AppliedAt int64
 }
 
 // Up اجرای تمام Migrationهای معوق
@@ -132,6 +148,17 @@ func (m *Migrator) Up() error {
 	applied, err := m.getAppliedMigrations()
 	if err != nil {
 		return err
+	}
+
+	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند
+	for _, file := range files {
+		if info, ok := applied[file.Version]; ok {
+			if want := simpleChecksum(file.Content); info.Checksum != want {
+				return fmt.Errorf(
+					"migration %04d (%s) changed after it was applied: checksum mismatch (stored %s, actual %s)",
+					file.Version, file.Name, info.Checksum, want)
+			}
+		}
 	}
 
 	// اجرای Migrationهای معوق
@@ -275,6 +302,10 @@ func (m *Migrator) getAppliedMigrations() (map[int]appliedMigrationInfo, error) 
 }
 
 // executeMigration اجرای یک Migration در تراکنش اتمیک
+//
+// نکته: ثبت در schema_migrations فقط توسط همین اجراکننده انجام می‌شود.
+// فایل‌های SQL نباید خودشان رکورد Migration را درج کنند؛ در غیر این صورت
+// دو منبع حقیقت برای دفتر Migrationها ایجاد می‌شود و checksum واقعی از دست می‌رود.
 func (m *Migrator) executeMigration(file migrationFile) error {
 	tx, err := m.db.Begin()
 	if err != nil {
@@ -309,7 +340,7 @@ func simpleChecksum(content string) string {
 	return fmt.Sprintf("%x", hash)
 }
 
-// currentTimestamp زمان فعلی به میلی‌ثانیه
+// currentTimestamp زمان فعلی به میلی‌ثانیه (UTC)
 func currentTimestamp() int64 {
-	return 0 // در پیاده‌سازی واقعی: time.Now().UnixMilli()
+	return time.Now().UTC().UnixMilli()
 }
