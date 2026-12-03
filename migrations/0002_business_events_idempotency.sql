@@ -1,14 +1,12 @@
 -- ============================================================
 -- Migration 0002: رویدادهای تجاری، Idempotency و لاگ تلاش‌ها
 -- ============================================================
--- این Migration هسته رویدادهای کسب‌وکار را ایجاد می‌کند.
--- هر عملیات تجاری یک هویت مرکزی دارد (ADR-007).
--- وابستگی: 0001 (settings, fiscal_periods)
+-- FIX BUG-001: BOOLEAN → INTEGER
+-- FIX BUG-005: حذف UNIQUE(source_document_id, source_document_type) —
+--   یک سند می‌تواند چند رویداد داشته باشد (مثلاً sale.posted + sale.reversed)
+--   کنترل یکتایی از طریق idempotency_key انجام می‌شود
 -- ============================================================
 
--- --- جدول business_events ---
--- هسته رویدادهای کسب‌وکار
--- هر عملیات تجاری (فروش، خرید، برگشت، اصلاح انبار) یک رکورد ایجاد می‌کند.
 CREATE TABLE business_events (
     id TEXT PRIMARY KEY,
     event_type TEXT NOT NULL
@@ -32,52 +30,46 @@ CREATE TABLE business_events (
             'cash_transaction', 'cost_revaluation',
             'fiscal_period'
         )),
-    occurred_at INTEGER NOT NULL,        -- UTC milliseconds
-    financial_date TEXT NOT NULL,        -- ISO-8601
+    occurred_at INTEGER NOT NULL,
+    financial_date TEXT NOT NULL,
     fiscal_period_id TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,
-    content_hash TEXT NOT NULL,          -- SHA256 of request content (REV-010)
+    content_hash TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'posted'
         CHECK (status IN ('posted', 'reversed')),
     reversed_by_event_id TEXT,
-    metadata TEXT,                       -- JSON برای اطلاعات اضافی
+    metadata TEXT,
     created_at INTEGER NOT NULL,
     FOREIGN KEY (fiscal_period_id)
         REFERENCES fiscal_periods(id),
-    UNIQUE (idempotency_key),            -- جلوگیری از اثر تکراری
-    UNIQUE (source_document_id, source_document_type) -- هر سند فقط یک رویداد
+    UNIQUE (idempotency_key)
+    -- BUG-005 FIX: UNIQUE (source_document_id, source_document_type) حذف شد
+    -- یک سند می‌تواند هم posted و هم reversed رویداد داشته باشد
 ) STRICT;
 
--- --- جدول operation_idempotency ---
--- رکورد یکتایی عملیات برای جلوگیری از اثر تکراری
 CREATE TABLE operation_idempotency (
     id TEXT PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
     content_hash TEXT NOT NULL,
-    event_id TEXT,                       -- شناسه رویداد ایجادشده (در صورت موفقیت)
-    result TEXT,                         -- نتیجه سریالی‌شده (JSON)
+    event_id TEXT,
+    result TEXT,
     processed_at INTEGER NOT NULL,
     FOREIGN KEY (event_id)
         REFERENCES business_events(id)
 ) STRICT;
 
--- --- جدول operation_attempt_logs ---
--- لاگ تلاش‌های ناموفق (نه رویداد ناقص)
--- قاعده حیاتی: وضعیت processing نباید در دیتابیس ذخیره شود.
--- اگر عملیات شکست بخورد، تراکنش Rollback می‌شود (REV-010).
 CREATE TABLE operation_attempt_logs (
     id TEXT PRIMARY KEY,
     idempotency_key TEXT NOT NULL,
     operation_type TEXT NOT NULL,
     attempt_at INTEGER NOT NULL,
-    success BOOLEAN NOT NULL,
+    success INTEGER NOT NULL,
     error_code TEXT,
     error_message TEXT,
     content_hash TEXT NOT NULL,
     duration_ms INTEGER
 ) STRICT;
 
--- --- ایندکس‌ها ---
 CREATE INDEX idx_business_events_type ON business_events(event_type);
 CREATE INDEX idx_business_events_source ON business_events(source_document_id, source_document_type);
 CREATE INDEX idx_business_events_period ON business_events(fiscal_period_id);
@@ -86,6 +78,5 @@ CREATE INDEX idx_business_events_status ON business_events(status);
 CREATE INDEX idx_operation_attempts_key ON operation_attempt_logs(idempotency_key);
 CREATE INDEX idx_operation_attempts_time ON operation_attempt_logs(attempt_at);
 
--- ثبت Migration
 INSERT INTO schema_migrations (version, name, applied_at, checksum)
 VALUES (2, 'business_events_idempotency', strftime('%s', 'now') * 1000, '0002_checksum_placeholder');
