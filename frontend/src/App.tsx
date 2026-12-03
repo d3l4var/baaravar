@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
+import Invoices from './pages/Invoices'
 import Purchases from './pages/Purchases'
 import Products from './pages/Products'
 import Contacts from './pages/Contacts'
@@ -12,6 +13,7 @@ import { todayJalali } from './jalali'
 type Tab =
   | 'dashboard'
   | 'sales'
+  | 'invoices'
   | 'purchases'
   | 'products'
   | 'contacts'
@@ -22,6 +24,7 @@ type Tab =
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'داشبورد' },
   { id: 'sales', label: 'فروش' },
+  { id: 'invoices', label: 'فاکتورها' },
   { id: 'purchases', label: 'خرید' },
   { id: 'products', label: 'کالاها و انبار' },
   { id: 'contacts', label: 'طرف حساب‌ها' },
@@ -59,6 +62,7 @@ export default function App() {
       <main className="content">
         {tab === 'dashboard' && <Dashboard />}
         {tab === 'sales' && <Sales />}
+        {tab === 'invoices' && <Invoices />}
         {tab === 'purchases' && <Purchases />}
         {tab === 'products' && <Products />}
         {tab === 'contacts' && <Contacts />}

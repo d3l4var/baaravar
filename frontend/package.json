@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:jalali": "node scripts/check-jalali.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
 	mux.HandleFunc("GET /api/reports/low-stock", s.handleLowStock)
 
+	mux.HandleFunc("GET /api/sales", s.handleListSales)
 	mux.HandleFunc("POST /api/sales/drafts", s.handleCreateSaleDraft)
 	mux.HandleFunc("POST /api/sales/{id}/post", s.handlePostSale)
 	mux.HandleFunc("POST /api/sales/{id}/items", s.handleAddSaleItem)
@@ -528,6 +529,29 @@ func (s *Server) handleRemoveSaleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (s *Server) handleListSales(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, to := q.Get("from"), q.Get("to")
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+	limit := 100
+	if v := q.Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	items, err := s.sales.List(r.Context(), from, to, q.Get("q"), q.Get("drafts") == "1", limit)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 type returnItemPayload struct {

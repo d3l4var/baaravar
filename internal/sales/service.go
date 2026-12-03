@@ -169,6 +169,59 @@ func (r SaleRequest) validate() (saleTotals, error) {
 	return t, nil
 }
 
+// ListItem یک سند فروش در فهرست
+type ListItem struct {
+	SaleID        string `json:"saleId"`
+	DocumentNo    string `json:"documentNo"`
+	FinancialDate string `json:"financialDate"`
+	CustomerName  string `json:"customerName,omitempty"`
+	Total         int64  `json:"total"`
+	Paid          int64  `json:"paid"`
+	Due           int64  `json:"due"`
+	Status        string `json:"status"`
+}
+
+// List اسناد فروش را با فیلتر بازه تاریخ و جست‌وجوی متن برمی‌گرداند.
+// به‌صورت پیش‌فرض فقط اسناد قطعی؛ با includeDrafts پیش‌نویس‌ها هم می‌آیند.
+func (s *Service) List(ctx context.Context, from, to, search string, includeDrafts bool, limit int) ([]ListItem, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `SELECT s.id, s.document_no, s.financial_date, COALESCE(c.name, ''),
+	                 s.total, s.paid_total, s.due_total, s.document_status
+	            FROM sales s
+	            LEFT JOIN contacts c ON c.id = s.customer_id
+	           WHERE s.financial_date >= ? AND s.financial_date <= ?`
+	args := []any{from, to}
+	if !includeDrafts {
+		query += ` AND s.document_status = 'posted'`
+	}
+	if search != "" {
+		query += ` AND (s.document_no LIKE ? OR COALESCE(c.name, '') LIKE ?)`
+		like := "%" + search + "%"
+		args = append(args, like, like)
+	}
+	query += ` ORDER BY s.financial_date DESC, s.document_no DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list sales: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ListItem{}
+	for rows.Next() {
+		var it ListItem
+		if err := rows.Scan(&it.SaleID, &it.DocumentNo, &it.FinancialDate, &it.CustomerName,
+			&it.Total, &it.Paid, &it.Due, &it.Status); err != nil {
+			return nil, fmt.Errorf("cannot scan sale: %w", err)
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // Post فروش را در یک تراکنش ثبت و قطعی می‌کند (پیش‌نویس + قطعی‌سازی).
 func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
 	totals, err := req.validate()

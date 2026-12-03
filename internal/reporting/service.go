@@ -32,8 +32,22 @@ type PnL struct {
 	HasProvisional  bool   `json:"hasProvisional"`
 }
 
+// normalizeRange بازه خالی را به کل زمان تبدیل می‌کند.
+// پیش‌تر این پیش‌فرض فقط در لایه API بود و فراخوان مستقیم سرویس با بازه خالی
+// بی‌صدا صفر برمی‌گرداند — گزارش نادرست بدون هیچ خطایی.
+func normalizeRange(from, to string) (string, string) {
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+	return from, to
+}
+
 // ProfitAndLoss صورت سود و زیان بازه را از دفتر کل می‌سازد.
 func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, error) {
+	from, to = normalizeRange(from, to)
 	balances, err := s.accountNet(ctx, from, to, []string{"4001", "4101", "4102", "5001"})
 	if err != nil {
 		return PnL{}, err
@@ -70,6 +84,9 @@ type AccountBalance struct {
 
 // TrialBalance تراز آزمایشی تا تاریخ مشخص را برمی‌گرداند.
 func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalance, error) {
+	if asOf == "" {
+		asOf = "9999-12-31"
+	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT jl.account_code, a.name,
 		        COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
@@ -233,6 +250,7 @@ type SalesDaily struct {
 
 // DailySales خلاصه فروش هر روز در بازه را برمی‌گرداند.
 func (s *Service) DailySales(ctx context.Context, from, to string) ([]SalesDaily, error) {
+	from, to = normalizeRange(from, to)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT financial_date, COUNT(*), COALESCE(SUM(total), 0)
 		   FROM sales

@@ -83,6 +83,17 @@ export interface Unit {
   unitType: string
 }
 
+export interface SaleListItem {
+  saleId: string
+  documentNo: string
+  financialDate: string
+  customerName?: string
+  total: number
+  paid: number
+  due: number
+  status: string
+}
+
 export interface Setting {
   category: string
   key: string
@@ -233,6 +244,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  salesList: (params: { from?: string; to?: string; q?: string; drafts?: boolean } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    if (params.q) query.set('q', params.q)
+    if (params.drafts) query.set('drafts', '1')
+    const suffix = query.toString()
+    return request<SaleListItem[]>(`/api/sales${suffix ? `?${suffix}` : ''}`)
+  },
   contacts: (role?: string) =>
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>

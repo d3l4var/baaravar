@@ -533,3 +533,68 @@ func TestProductPriceUpdate(t *testing.T) {
 		t.Fatalf("negative price: expected 400, got %d", resp.StatusCode)
 	}
 }
+
+// API-012: فهرست اسناد فروش با جست‌وجو و فیلتر پیش‌نویس
+func TestListSalesEndpoint(t *testing.T) {
+	f := newFixture(t)
+
+	// یک فروش قطعی
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     100000,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 1, "unitPrice": 100000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
+	}
+	saleID, _ := body["saleId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
+	}
+
+	// یک پیش‌نویس
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     50000,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 1, "unitPrice": 50000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft: %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, list := doJSONArray(t, f.srv.URL+"/api/sales")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sales list: expected 200, got %d", resp.StatusCode)
+	}
+	if len(list) != 1 {
+		t.Fatalf("expected only posted sales by default, got %d", len(list))
+	}
+	if list[0]["status"] != "posted" || list[0]["total"].(float64) != 100000 {
+		t.Fatalf("unexpected sale row: %v", list[0])
+	}
+	if list[0]["financialDate"] != testsupport.FinancialDate {
+		t.Fatalf("unexpected financial date: %v", list[0]["financialDate"])
+	}
+
+	resp, list = doJSONArray(t, f.srv.URL+"/api/sales?drafts=1")
+	if resp.StatusCode != http.StatusOK || len(list) != 2 {
+		t.Fatalf("expected 2 rows with drafts, got %d", len(list))
+	}
+
+	// جست‌وجو بر اساس شماره سند
+	docNo, _ := list[0]["documentNo"].(string)
+	resp, list = doJSONArray(t, f.srv.URL+"/api/sales?drafts=1&q="+docNo)
+	if resp.StatusCode != http.StatusOK || len(list) != 1 {
+		t.Fatalf("search by document number failed: %d rows", len(list))
+	}
+
+	// بازه بیرون از تاریخ سند
+	resp, list = doJSONArray(t, f.srv.URL+"/api/sales?from=2030-01-01&to=2030-12-31")
+	if resp.StatusCode != http.StatusOK || len(list) != 0 {
+		t.Fatalf("expected no rows outside range, got %d", len(list))
+	}
+}
