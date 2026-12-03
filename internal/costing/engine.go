@@ -35,11 +35,15 @@ type Result struct {
 
 // Receipt ورود کالا (خرید یا اصلاح افزایشی)
 type Receipt struct {
-	EventID            string
-	ProductID          string
-	FinancialDate      string
-	Quantity           int64
-	UnitCost           int64
+	EventID       string
+	ProductID     string
+	FinancialDate string
+	Quantity      int64
+	UnitCost      int64
+	// TotalValue ارزش کل قلم (پس از تخفیف سطر). اگر صفر باشد از
+	// Quantity × UnitCost محاسبه می‌شود. استفاده از ارزش کل، خطای گردکردن
+	// بهای واحد را حذف می‌کند و مانده حساب موجودی را با ارزش انبار برابر نگه می‌دارد.
+	TotalValue         int64
 	SourceDocumentID   string
 	SourceDocumentType string
 	PurchaseItemID     string // اختیاری؛ برای اتصال تسویه کسری به قلم خرید
@@ -48,6 +52,7 @@ type Receipt struct {
 // Settlement نتیجه تسویه کسری‌های قبلی هنگام ورود جدید
 type Settlement struct {
 	SettledQuantity int64
+	SettledValue    int64 // ارزش واقعی بخش تسویه‌شده (مبنای محاسبه ارزش باقی‌مانده)
 	Adjustment      int64 // تعدیل بهای تمام‌شده (مثبت = افزایش بهای فروش‌رفته)
 }
 
@@ -88,23 +93,31 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 		return Settlement{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مقدار ورود کالا باید مثبت باشد")
 	}
-	if r.UnitCost < 0 {
+	if r.UnitCost < 0 || r.TotalValue < 0 {
 		return Settlement{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"بهای واحد نمی‌تواند منفی باشد")
+			"بهای واحد و ارزش کل نمی‌توانند منفی باشند")
+	}
+	totalValue := r.TotalValue
+	if totalValue == 0 {
+		totalValue = r.Quantity * r.UnitCost
 	}
 	method, err := e.methodOf(ctx, tx, r.ProductID)
 	if err != nil {
 		return Settlement{}, err
 	}
 
-	settlement, err := e.settleShortfalls(ctx, tx, r)
+	settlement, err := e.settleShortfalls(ctx, tx, r, totalValue)
 	if err != nil {
 		return Settlement{}, err
 	}
 
 	remaining := r.Quantity - settlement.SettledQuantity
+	remainingValue := totalValue - settlement.SettledValue
 	if remaining <= 0 {
 		return settlement, nil
+	}
+	if remainingValue < 0 {
+		remainingValue = 0
 	}
 
 	switch method {
@@ -112,11 +125,11 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 		// مقدار کل ورود به موجودی اضافه می‌شود (کسری قبلی را پوشش می‌دهد)،
 		// اما ارزش فقط برای مقداری که در انبار می‌ماند افزایش می‌یابد؛
 		// بهای بخش تسویه‌شده به تعدیل بهای فروش‌رفته رفته است.
-		if err := e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, remaining*r.UnitCost); err != nil {
+		if err := e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, remainingValue); err != nil {
 			return Settlement{}, err
 		}
 	case MethodFIFO:
-		if err := e.addLayer(ctx, tx, r, remaining); err != nil {
+		if err := e.addLayer(ctx, tx, r, remaining, remainingValue); err != nil {
 			return Settlement{}, err
 		}
 	default:
@@ -249,21 +262,24 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 
 // --- FIFO ---
 
-func (e *Engine) addLayer(ctx context.Context, tx *sql.Tx, r Receipt, qty int64) error {
+func (e *Engine) addLayer(ctx context.Context, tx *sql.Tx, r Receipt, qty, value int64) error {
 	var seq int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM cost_layers WHERE product_id = ?`,
 		r.ProductID).Scan(&seq); err != nil {
 		return fmt.Errorf("cannot compute layer sequence: %w", err)
 	}
-	total := qty * r.UnitCost
+	unitCost := int64(0)
+	if qty > 0 {
+		unitCost = value / qty
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO cost_layers
 		 (id, product_id, business_event_id, source_document_id, quantity_in, quantity_remaining,
 		  unit_cost, total_cost, remaining_value, layer_date, sequence_no, is_active, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
 		ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, qty, qty,
-		r.UnitCost, total, total, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
+		unitCost, value, value, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
 	); err != nil {
 		return fmt.Errorf("cannot insert cost layer: %w", err)
 	}
@@ -400,7 +416,7 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 }
 
 // settleShortfalls کسری‌های معلق را با ورود جدید تسویه می‌کند.
-func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement, error) {
+func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, totalValue int64) (Settlement, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, shortfall_quantity, settled_quantity, COALESCE(provisional_unit_cost, 0)
 		   FROM negative_stock_shortfalls
@@ -445,7 +461,8 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt) (S
 		if take > remaining {
 			take = remaining
 		}
-		actualTotal := take * r.UnitCost
+		// تخصیص متناسب ارزش کل قلم به مقدار تسویه‌شده (بدون خطای گردکردن)
+		actualTotal := money.MulDiv(totalValue, take, r.Quantity)
 		provisionalPortion := take * s.provUnit
 		adjustment := actualTotal - provisionalPortion
 
@@ -487,6 +504,7 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt) (S
 		}
 
 		out.SettledQuantity += take
+		out.SettledValue += actualTotal
 		out.Adjustment += adjustment
 		left -= take
 	}

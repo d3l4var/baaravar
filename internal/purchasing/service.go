@@ -72,10 +72,11 @@ type purchaseTotals struct {
 }
 
 type purchaseItemRow struct {
-	id       string
-	product  string
-	quantity int64
-	unitCost int64
+	id         string
+	product    string
+	quantity   int64
+	unitCost   int64
+	totalValue int64
 }
 
 func (r PurchaseRequest) validate() (purchaseTotals, error) {
@@ -330,6 +331,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 			FinancialDate:      date,
 			Quantity:           it.quantity,
 			UnitCost:           it.unitCost,
+			TotalValue:         it.totalValue,
 			SourceDocumentID:   purchaseID,
 			SourceDocumentType: "purchase",
 			PurchaseItemID:     it.id,
@@ -447,7 +449,9 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 		if err := rows.Scan(&it.id, &it.product, &it.quantity, &unitPrice, &lineDiscount, &lineTotal); err != nil {
 			return nil, fmt.Errorf("cannot scan purchase item: %w", err)
 		}
-		// بهای واحد پس از تخفیف سطر — همان مبنای لایه ارزش‌گذاری
+		// ارزش کل قلم (پس از تخفیف سطر) مبنای لایه ارزش‌گذاری است؛ بهای واحد
+		// فقط برای تسویه کسری و گزارش استفاده می‌شود.
+		it.totalValue = lineTotal
 		it.unitCost = unitPrice
 		if lineDiscount > 0 {
 			it.unitCost = lineTotal / it.quantity
