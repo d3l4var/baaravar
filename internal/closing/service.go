@@ -157,6 +157,18 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Debit: -netProfit})
 	}
 
+	// هر چرخه بستن (بستن، بازگشایی، بستن دوباره) سند اختتامیه مستقل دارد؛
+	// کلید ایدمپوتنسی باید شماره چرخه را در خود داشته باشد تا بستن دوباره
+	// با تعارض محتوا رد نشود.
+	var cycle int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM journal_entries
+		  WHERE fiscal_period_id = ? AND source_event_type = 'fiscal_period.closed'`, p.ID).
+		Scan(&cycle); err != nil {
+		return CloseResult{}, fmt.Errorf("cannot count closing entries: %w", err)
+	}
+	cycle++
+
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypeFiscalPeriodClosed,
 		SourceDocumentID: p.ID,
@@ -164,8 +176,8 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    p.EndDate,
 		FiscalPeriodID:   p.ID,
-		IdempotencyKey:   "fiscal_period.closed:" + p.ID,
-		ContentHash:      events.HashContent(p.ID, fmt.Sprint(netProfit)),
+		IdempotencyKey:   fmt.Sprintf("fiscal_period.closed:%s:%d", p.ID, cycle),
+		ContentHash:      events.HashContent(p.ID, fmt.Sprint(netProfit), fmt.Sprint(cycle)),
 	})
 	if err != nil {
 		return CloseResult{}, err

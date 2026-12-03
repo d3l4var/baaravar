@@ -503,8 +503,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 
 		var saleStatus string
+		var saleDue int64
 		if err := tx.QueryRowContext(ctx,
-			`SELECT document_status FROM sales WHERE id = ?`, req.SaleID).Scan(&saleStatus); err != nil {
+			`SELECT document_status, due_total FROM sales WHERE id = ?`, req.SaleID).
+			Scan(&saleStatus, &saleDue); err != nil {
 			if err == sql.ErrNoRows {
 				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور فروش یافت نشد", req.SaleID)
 			}
@@ -629,17 +631,54 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot update return total: %w", err)
 		}
 
-		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-			EventID:            ev.EventID,
-			EventType:          "sale.returned",
-			FinancialDate:      req.FinancialDate,
-			PeriodID:           period.ID,
-			Description:        "برگشت از فروش " + docNo,
-			Amounts:            accounting.Amounts{Amount: returnTotal},
-			SourceDocumentID:   returnID,
-			SourceDocumentType: "sale",
-		}); err != nil {
-			return err
+		// برگشت فروش نقدی صندوق را کاهش می‌دهد؛ برگشت فروش نسیه باید دریافتنی
+		// مشتری را کاهش دهد و مازاد آن به بستانکاری مشتری منتقل شود.
+		if saleDue > 0 {
+			applied, err := s.applyReturnToReceivable(ctx, tx, req.SaleID, returnTotal)
+			if err != nil {
+				return err
+			}
+			if applied > 0 {
+				if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+					EventID:            ev.EventID,
+					EventType:          "sale.returned_credit",
+					FinancialDate:      req.FinancialDate,
+					PeriodID:           period.ID,
+					Description:        "برگشت از فروش نسیه " + docNo,
+					Amounts:            accounting.Amounts{Amount: applied},
+					SourceDocumentID:   returnID,
+					SourceDocumentType: "sale",
+				}); err != nil {
+					return err
+				}
+			}
+			if remainder := returnTotal - applied; remainder > 0 {
+				if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+					EventID:            ev.EventID,
+					EventType:          "customer.credit_balance",
+					FinancialDate:      req.FinancialDate,
+					PeriodID:           period.ID,
+					Description:        "بستانکاری مشتری از برگشت " + docNo,
+					Amounts:            accounting.Amounts{Amount: remainder},
+					SourceDocumentID:   returnID,
+					SourceDocumentType: "sale",
+				}); err != nil {
+					return err
+				}
+			}
+		} else {
+			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+				EventID:            ev.EventID,
+				EventType:          "sale.returned",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "برگشت از فروش " + docNo,
+				Amounts:            accounting.Amounts{Amount: returnTotal},
+				SourceDocumentID:   returnID,
+				SourceDocumentType: "sale",
+			}); err != nil {
+				return err
+			}
 		}
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
@@ -661,6 +700,41 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		return ReturnResult{}, err
 	}
 	return result, nil
+}
+
+// applyReturnToReceivable مانده مطالبه فاکتور را به اندازه مبلغ برگشت کاهش می‌دهد
+// و مقدار واقعاً اعمال‌شده را برمی‌گرداند (مازاد به بستانکاری مشتری می‌رود).
+func (s *Service) applyReturnToReceivable(ctx context.Context, tx *sql.Tx, saleID string, amount int64) (int64, error) {
+	var recvID string
+	var balance int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT id, balance FROM receivables WHERE source_document_id = ? ORDER BY created_at LIMIT 1`, saleID).
+		Scan(&recvID, &balance)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("cannot load receivable: %w", err)
+	}
+	applied := amount
+	if applied > balance {
+		applied = balance
+	}
+	if applied <= 0 {
+		return 0, nil
+	}
+	newBalance := balance - applied
+	status := "partial"
+	if newBalance == 0 {
+		status = "settled"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE receivables
+		    SET allocated_amount = allocated_amount + ?, balance = ?, status = ?
+		  WHERE id = ?`, applied, newBalance, status, recvID); err != nil {
+		return 0, fmt.Errorf("cannot update receivable for return: %w", err)
+	}
+	return applied, nil
 }
 
 func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, saleID string) ([]saleItemRow, error) {

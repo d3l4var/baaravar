@@ -165,6 +165,36 @@ func handleHealthCheck() {
 		fmt.Println("  ⚠ جدول schema_migrations وجود ندارد — Migration اجرا نشده")
 	}
 
+	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند
+	var pendingShortfalls, pendingValuations int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+		Scan(&pendingShortfalls); err == nil {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pending_valuations WHERE status = 'pending'`).
+			Scan(&pendingValuations); err == nil {
+			if pendingShortfalls == 0 && pendingValuations == 0 {
+				fmt.Println("  ✓ ارزش‌گذاری معلق: ندارد")
+			} else {
+				fmt.Printf("  ⚠ کسری معلق: %d — ارزش‌گذاری معلق: %d\n", pendingShortfalls, pendingValuations)
+			}
+		}
+	}
+
+	// Projection مانده صندوق‌ها باید با تراکنش‌های ثبت‌شده بخواند
+	var cashMismatch int
+	if err := db.QueryRow(`
+		SELECT COUNT(*) FROM cash_accounts ca
+		 WHERE ca.current_balance <> COALESCE((
+		       SELECT SUM(CASE WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement')
+		                       THEN t.amount ELSE -t.amount END)
+		         FROM cash_transactions t
+		        WHERE t.cash_account_id = ca.id AND t.status = 'posted'), 0)`).Scan(&cashMismatch); err == nil {
+		if cashMismatch == 0 {
+			fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
+		} else {
+			fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
+		}
+	}
+
 	// بررسی سلامت Triggerها
 	if migCount > 0 {
 		var triggerCount int

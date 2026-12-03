@@ -351,6 +351,28 @@ func (s *Service) allocatePayable(ctx context.Context, tx *sql.Tx, txID, eventID
 	return nil
 }
 
+// RebuildBalances مانده نمایشی صندوق‌ها را از تراکنش‌های ثبت‌شده بازسازی می‌کند
+// و تعداد حساب‌های مغایرت‌دار پیش از بازسازی را برمی‌گرداند.
+func (s *Service) RebuildBalances(ctx context.Context, tx *sql.Tx) (int, error) {
+	const computed = `COALESCE((SELECT SUM(CASE
+	        WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement') THEN t.amount
+	        ELSE -t.amount END)
+	      FROM cash_transactions t
+	     WHERE t.cash_account_id = cash_accounts.id AND t.status = 'posted'), 0)`
+
+	var mismatches int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM cash_accounts WHERE current_balance <> `+computed).Scan(&mismatches); err != nil {
+		return 0, fmt.Errorf("cannot verify cash balances: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE cash_accounts SET current_balance = `+computed+`, updated_at = ?`,
+		time.Now().UTC().UnixMilli()); err != nil {
+		return 0, fmt.Errorf("cannot rebuild cash balances: %w", err)
+	}
+	return mismatches, nil
+}
+
 func loadCashAccount(ctx context.Context, tx *sql.Tx, id string) (cashAccount, error) {
 	var a cashAccount
 	err := tx.QueryRowContext(ctx,

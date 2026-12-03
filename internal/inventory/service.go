@@ -162,6 +162,17 @@ func (s *Service) Balance(ctx context.Context, q interface {
 // RebuildBalances Projection مانده‌ها را از گردش‌ها بازسازی می‌کند
 // و تعداد ردیف‌های مغایرت را برمی‌گرداند (۰ = سالم).
 func (s *Service) RebuildBalances(ctx context.Context, tx *sql.Tx) (int, error) {
+	// ردیف مانده‌ای که به هر دلیل ساخته نشده باشد نیز بازسازی می‌شود.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO stock_balances (product_id, stock_location_id, quantity_balance, updated_at)
+		 SELECT DISTINCT m.product_id, m.stock_location_id, 0, ?
+		   FROM stock_movements m
+		  WHERE NOT EXISTS (
+		        SELECT 1 FROM stock_balances b
+		         WHERE b.product_id = m.product_id AND b.stock_location_id = m.stock_location_id)`,
+		time.Now().UTC().UnixMilli()); err != nil {
+		return 0, fmt.Errorf("cannot create missing stock balances: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE stock_balances SET quantity_balance = (
 			SELECT COALESCE(SUM(m.quantity_delta), 0) FROM stock_movements m
