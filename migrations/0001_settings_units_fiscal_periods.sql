@@ -4,11 +4,9 @@
 -- این Migration جداول پایه سیستم را ایجاد می‌کند.
 -- ترتیب: تنظیمات → واحدها → دوره مالی
 -- وابستگی: هیچ
+--
+-- FIX BUG-001: BOOLEAN → INTEGER (STRICT tables در SQLite از BOOLEAN پشتیبانی نمی‌کند)
 -- ============================================================
-
--- --- PRAGMA های پایه ---
--- توجه: این PRAGMAها در زمان اتصال تنظیم می‌شوند، نه در Migration.
--- اینجا فقط مستندسازی شده‌اند.
 
 -- --- جدول schema_migrations ---
 -- پیگیری Migrationهای اجراشده
@@ -30,7 +28,7 @@ CREATE TABLE settings (
     value_type TEXT NOT NULL DEFAULT 'text'
         CHECK (value_type IN ('text', 'int', 'bool', 'json')),
     description TEXT,
-    is_system BOOLEAN NOT NULL DEFAULT 0,
+    is_system INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     UNIQUE (category, key)
@@ -46,8 +44,7 @@ CREATE TABLE units (
         CHECK (unit_type IN ('count', 'weight', 'volume', 'length', 'area')),
     scale INTEGER NOT NULL DEFAULT 1
         CHECK (scale >= 1),
-    -- مقیاس: 1 = صحیح، 1000 = سه رقم اعشار
-    is_active BOOLEAN NOT NULL DEFAULT 1,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     UNIQUE (symbol)
 ) STRICT;
@@ -57,11 +54,11 @@ CREATE TABLE units (
 CREATE TABLE fiscal_periods (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    start_date TEXT NOT NULL,        -- ISO-8601 میلادی
-    end_date TEXT NOT NULL,          -- ISO-8601 میلادی
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open'
         CHECK (status IN ('open', 'closing', 'closed', 'reopened')),
-    is_current BOOLEAN NOT NULL DEFAULT 0,
+    is_current INTEGER NOT NULL DEFAULT 0,
     closed_at INTEGER,
     closed_by TEXT,
     close_reason TEXT,
@@ -70,14 +67,14 @@ CREATE TABLE fiscal_periods (
 ) STRICT;
 
 -- --- جدول stock_locations ---
--- محل‌های نگهداری کالا (حتی اگر نسخه اول فقط یک انبار داشته باشد)
+-- محل‌های نگهداری کالا
 CREATE TABLE stock_locations (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     code TEXT NOT NULL,
     location_type TEXT NOT NULL DEFAULT 'sales'
         CHECK (location_type IN ('sales', 'quarantine', 'waste', 'transit')),
-    is_active BOOLEAN NOT NULL DEFAULT 1,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     UNIQUE (code)
 ) STRICT;
@@ -90,8 +87,6 @@ CREATE INDEX idx_fiscal_periods_status ON fiscal_periods(status);
 CREATE INDEX idx_stock_locations_type ON stock_locations(location_type);
 
 -- --- داده‌های اولیه ---
-
--- واحد پیش‌فرض: عدد
 INSERT INTO units (id, name, symbol, unit_type, scale, is_active, created_at)
 VALUES ('unit-piece', 'عدد', 'عدد', 'count', 1, 1, strftime('%s', 'now') * 1000);
 
@@ -104,7 +99,6 @@ VALUES ('unit-gram', 'گرم', 'g', 'weight', 1, 1, strftime('%s', 'now') * 1000
 INSERT INTO units (id, name, symbol, unit_type, scale, is_active, created_at)
 VALUES ('unit-liter', 'لیتر', 'L', 'volume', 1000, 1, strftime('%s', 'now') * 1000);
 
--- انبار پیش‌فرض: انبار اصلی فروش
 INSERT INTO stock_locations (id, name, code, location_type, is_active, created_at)
 VALUES ('loc-main', 'انبار اصلی', 'MAIN', 'sales', 1, strftime('%s', 'now') * 1000);
 
@@ -114,7 +108,6 @@ VALUES ('loc-quarantine', 'قرنطینه', 'QUAR', 'quarantine', 1, strftime('%
 INSERT INTO stock_locations (id, name, code, location_type, is_active, created_at)
 VALUES ('loc-waste', 'ضایعات', 'WASTE', 'waste', 1, strftime('%s', 'now') * 1000);
 
--- تنظیمات پیش‌فرض
 INSERT INTO settings (id, category, key, value, value_type, description, is_system, created_at, updated_at)
 VALUES ('set-currency', 'general', 'currency', 'RIAL', 'text', 'واحد پول پایه', 1, strftime('%s', 'now') * 1000, strftime('%s', 'now') * 1000);
 
