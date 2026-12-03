@@ -197,11 +197,15 @@ func (s *Service) accountNet(ctx context.Context, from, to string, codes []strin
 	for _, c := range codes {
 		out[c] = 0
 	}
+	// اسناد اختتامیه از صورت سود و زیان حذف می‌شوند؛ وگرنه پس از بستن دوره،
+	// حساب‌های درآمد و هزینه صفر شده و گزارش نتیجه واقعی دوره را نشان نمی‌دهد.
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT jl.account_code, COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
 		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE je.status = 'posted' AND je.financial_date >= ? AND je.financial_date <= ?
+		  WHERE je.status = 'posted'
+		    AND je.source_event_type <> 'fiscal_period.closed'
+		    AND je.financial_date >= ? AND je.financial_date <= ?
 		  GROUP BY jl.account_code`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("cannot aggregate accounts: %w", err)

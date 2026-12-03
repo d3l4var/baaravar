@@ -29,6 +29,19 @@ type Amounts struct {
 	Total    int64 // مبلغ نهایی سند (Subtotal - Discount + Tax)
 }
 
+// PostLinesRequest درخواست ثبت سند با خطوط صریح
+type PostLinesRequest struct {
+	EventID            string
+	EventType          string
+	FinancialDate      string
+	PeriodID           string
+	DocumentNo         string
+	Description        string
+	Lines              []LineSpec
+	SourceDocumentID   string
+	SourceDocumentType string
+}
+
 // PostRequest درخواست ثبت سند دفتر کل
 type PostRequest struct {
 	EventID            string
@@ -119,16 +132,53 @@ func (e *Engine) Post(ctx context.Context, tx *sql.Tx, req PostRequest) (string,
 		}
 	}
 
+	return e.insertEntry(ctx, tx, entryMeta{
+		EventID:            req.EventID,
+		EventType:          req.EventType,
+		FinancialDate:      req.FinancialDate,
+		PeriodID:           period.ID,
+		DocumentNo:         docNo,
+		Description:        req.Description,
+		RuleVersion:        rule.Version,
+		SourceDocumentID:   req.SourceDocumentID,
+		SourceDocumentType: req.SourceDocumentType,
+	}, lines)
+}
+
+// entryMeta فراداده مشترک سند دفتر کل
+type entryMeta struct {
+	EventID            string
+	EventType          string
+	FinancialDate      string
+	PeriodID           string
+	DocumentNo         string
+	Description        string
+	RuleVersion        int64
+	SourceDocumentID   string
+	SourceDocumentType string
+}
+
+// insertEntry سند و خطوط آن را درج و قطعی می‌کند (پس از کنترل توازن توسط فراخوان).
+func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, lines []builtLine) (string, error) {
+	var debitTotal, creditTotal int64
+	for _, l := range lines {
+		debitTotal += l.debit
+		creditTotal += l.credit
+	}
+	if debitTotal != creditTotal {
+		return "", domainerrors.ErrUnbalancedJournal(debitTotal, creditTotal)
+	}
+
 	entryID := ids.New("je")
 	now := time.Now().UTC().UnixMilli()
-	desc := nullString(req.Description)
+	desc := nullString(meta.Description)
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO journal_entries
 		 (id, business_event_id, document_no, fiscal_period_id, financial_date, description,
 		  total_debit, total_credit, status, source_event_type, posting_rule_version, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
-		entryID, req.EventID, docNo, period.ID, req.FinancialDate, desc,
-		debitTotal, creditTotal, req.EventType, rule.Version, now,
+		entryID, meta.EventID, meta.DocumentNo, meta.PeriodID, meta.FinancialDate, desc,
+		debitTotal, creditTotal, meta.EventType, meta.RuleVersion, now,
 	); err != nil {
 		return "", fmt.Errorf("cannot insert journal entry: %w", err)
 	}
@@ -141,7 +191,7 @@ func (e *Engine) Post(ctx context.Context, tx *sql.Tx, req PostRequest) (string,
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ids.New("jl"), entryID, l.order, l.accountID, l.accountCode, l.debit, l.credit,
 			desc, nullString(l.dimensionType), nullString(l.dimensionRefID),
-			nullString(req.SourceDocumentID), nullString(req.SourceDocumentType), now,
+			nullString(meta.SourceDocumentID), nullString(meta.SourceDocumentType), now,
 		); err != nil {
 			return "", fmt.Errorf("cannot insert journal line: %w", err)
 		}
@@ -154,8 +204,88 @@ func (e *Engine) Post(ctx context.Context, tx *sql.Tx, req PostRequest) (string,
 	); err != nil {
 		return "", fmt.Errorf("cannot post journal entry: %w", err)
 	}
-
 	return entryID, nil
+}
+
+// LineSpec یک خط صریح سند (برای اسناد محاسباتی مانند سند اختتامیه)
+type LineSpec struct {
+	AccountCode    string
+	Debit          int64
+	Credit         int64
+	DimensionType  string
+	DimensionRefID string
+}
+
+// PostLines سندی با خطوط صریح ثبت می‌کند. برای اسناد اختتامیه و اصلاحی
+// استفاده می‌شود که از ماتریس ثبت قاعده‌محور پیروی نمی‌کنند.
+func (e *Engine) PostLines(ctx context.Context, tx *sql.Tx, req PostLinesRequest) (string, error) {
+	if req.EventID == "" {
+		return "", domainerrors.New(domainerrors.CodeValidationFailed, "شناسه رویداد الزامی است")
+	}
+	if req.FinancialDate == "" {
+		return "", domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
+	}
+	period, err := e.resolvePeriod(ctx, tx, PostRequest{
+		PeriodID: req.PeriodID, FinancialDate: req.FinancialDate,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	var lines []builtLine
+	for i, spec := range req.Lines {
+		if spec.Debit < 0 || spec.Credit < 0 {
+			return "", domainerrors.New(domainerrors.CodeValidationFailed,
+				"مبلغ خط سند نمی‌تواند منفی باشد")
+		}
+		if (spec.Debit > 0) == (spec.Credit > 0) {
+			return "", domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"هر خط سند باید دقیقاً یکی از بدهکار یا بستانکار باشد", spec.AccountCode)
+		}
+		var accountID string
+		var isActive int
+		err := tx.QueryRowContext(ctx,
+			`SELECT id, is_active FROM accounts WHERE code = ?`, spec.AccountCode).Scan(&accountID, &isActive)
+		if err == sql.ErrNoRows {
+			return "", domainerrors.NewWithDetail(domainerrors.CodeAccountNotFound,
+				"حساب کدینگ یافت نشد", spec.AccountCode)
+		}
+		if err != nil {
+			return "", fmt.Errorf("cannot load account: %w", err)
+		}
+		if isActive == 0 {
+			return "", domainerrors.NewWithDetail(domainerrors.CodeAccountNotFound,
+				"حساب غیرفعال است", spec.AccountCode)
+		}
+		lines = append(lines, builtLine{
+			order: i + 1, accountID: accountID, accountCode: spec.AccountCode,
+			debit: spec.Debit, credit: spec.Credit,
+			dimensionType: spec.DimensionType, dimensionRefID: spec.DimensionRefID,
+		})
+	}
+
+	docNo := req.DocumentNo
+	if docNo == "" {
+		year := req.FinancialDate
+		if len(year) >= 4 {
+			year = year[:4]
+		}
+		docNo, err = audit.NextDocumentNo(ctx, tx, "journal", period.ID, "J-"+year, 6)
+		if err != nil {
+			return "", err
+		}
+	}
+	return e.insertEntry(ctx, tx, entryMeta{
+		EventID:            req.EventID,
+		EventType:          req.EventType,
+		FinancialDate:      req.FinancialDate,
+		PeriodID:           period.ID,
+		DocumentNo:         docNo,
+		Description:        req.Description,
+		RuleVersion:        0,
+		SourceDocumentID:   req.SourceDocumentID,
+		SourceDocumentType: req.SourceDocumentType,
+	}, lines)
 }
 
 func (e *Engine) resolvePeriod(ctx context.Context, tx *sql.Tx, req PostRequest) (fiscal.Period, error) {

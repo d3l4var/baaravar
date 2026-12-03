@@ -1,0 +1,257 @@
+// Package closing — بستن و بازگشایی دوره مالی و سند اختتامیه
+//
+// این بسته در لایه کاربرد قرار دارد تا وابستگی دوطرفه بین accounting و fiscal
+// ایجاد نشود: fiscal فقط انواع دوره را نگه می‌دارد و accounting موتور ثبت است.
+//
+// قاعده: بستن دوره تا تعیین تکلیف ارزش‌گذاری‌های معلق و اسناد نامتوازن مجاز نیست
+// (ACCOUNTING_RULES §10.2). بازگشایی فقط با ثبت دلیل و ردپای ممیزی انجام می‌شود.
+package closing
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/d3l4var/baaravar/internal/accounting"
+	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/fiscal"
+)
+
+// حساب مقصد سند اختتامیه
+const retainedEarningsCode = "3002"
+
+// Service سرویس دوره مالی
+type Service struct {
+	db  *sql.DB
+	acc *accounting.Engine
+}
+
+// New ایجاد سرویس
+func New(db *sql.DB) *Service { return &Service{db: db, acc: accounting.New(db)} }
+
+// CloseResult نتیجه بستن دوره
+type CloseResult struct {
+	PeriodID       string
+	EntryID        string
+	NetProfit      int64 // مثبت = سود، منفی = زیان
+	ClosedAccounts int
+}
+
+// Close دوره را می‌بندد: کنترل‌های پیش‌نیاز، سند اختتامیه و تغییر وضعیت.
+func (s *Service) Close(ctx context.Context, periodID, reason, user string) (CloseResult, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return CloseResult{}, fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var p fiscal.Period
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, name, start_date, end_date, status FROM fiscal_periods WHERE id = ?`, periodID).
+		Scan(&p.ID, &p.Name, &p.StartDate, &p.EndDate, &p.Status)
+	if err == sql.ErrNoRows {
+		return CloseResult{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound,
+			"دوره مالی یافت نشد", periodID)
+	}
+	if err != nil {
+		return CloseResult{}, fmt.Errorf("cannot load period: %w", err)
+	}
+	if !p.IsOpen() {
+		return CloseResult{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"این دوره قبلاً بسته شده است", p.Status)
+	}
+
+	// کنترل ۱: ارزش‌گذاری‌های معلق
+	var pendingShortfalls, pendingValuations int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+		Scan(&pendingShortfalls); err != nil {
+		return CloseResult{}, fmt.Errorf("cannot count pending shortfalls: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pending_valuations WHERE status = 'pending'`).
+		Scan(&pendingValuations); err != nil {
+		return CloseResult{}, fmt.Errorf("cannot count pending valuations: %w", err)
+	}
+	if pendingShortfalls > 0 || pendingValuations > 0 {
+		return CloseResult{}, domainerrors.NewWithDetail(domainerrors.CodeValuationPending,
+			"بستن دوره تا تعیین تکلیف ارزش‌گذاری‌های معلق مجاز نیست",
+			fmt.Sprintf("کسری معلق: %d، ارزش‌گذاری معلق: %d", pendingShortfalls, pendingValuations))
+	}
+
+	// کنترل ۲: سند نامتوازن
+	var unbalanced int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM journal_entries je
+		  WHERE je.status = 'posted'
+		    AND (SELECT COALESCE(SUM(debit), 0) FROM journal_lines WHERE journal_entry_id = je.id)
+		      <> (SELECT COALESCE(SUM(credit), 0) FROM journal_lines WHERE journal_entry_id = je.id)`).
+		Scan(&unbalanced); err != nil {
+		return CloseResult{}, fmt.Errorf("cannot check journal balance: %w", err)
+	}
+	if unbalanced > 0 {
+		return CloseResult{}, domainerrors.NewWithDetail(domainerrors.CodeUnbalancedJournal,
+			"سند نامتوازن در دفتر کل وجود دارد", fmt.Sprintf("تعداد: %d", unbalanced))
+	}
+
+	// محاسبه مانده حساب‌های سود و زیان در بازه دوره
+	rows, err := tx.QueryContext(ctx,
+		`SELECT jl.account_code, COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		   JOIN accounts a ON a.code = jl.account_code
+		  WHERE je.status = 'posted'
+		    AND je.financial_date >= ? AND je.financial_date <= ?
+		    AND a.account_type IN ('revenue', 'contra_revenue', 'cost', 'expense')
+		    AND jl.account_code <> ?
+		  GROUP BY jl.account_code
+		 HAVING COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0) <> 0
+		  ORDER BY jl.account_code`, p.StartDate, p.EndDate, retainedEarningsCode)
+	if err != nil {
+		return CloseResult{}, fmt.Errorf("cannot compute period result: %w", err)
+	}
+	type accountNet struct {
+		code string
+		net  int64
+	}
+	var nets []accountNet
+	for rows.Next() {
+		var a accountNet
+		if err := rows.Scan(&a.code, &a.net); err != nil {
+			rows.Close()
+			return CloseResult{}, fmt.Errorf("cannot scan account net: %w", err)
+		}
+		nets = append(nets, a)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return CloseResult{}, err
+	}
+	rows.Close()
+
+	if len(nets) == 0 {
+		return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"هیچ مانده سود و زیانی برای بستن وجود ندارد")
+	}
+
+	// ساخت خطوط اختتامیه: هر حساب با مانده مخالف بسته می‌شود
+	var lines []accounting.LineSpec
+	var debitTotal, creditTotal int64
+	for _, a := range nets {
+		if a.net > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Credit: a.net})
+			creditTotal += a.net
+		} else {
+			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Debit: -a.net})
+			debitTotal += -a.net
+		}
+	}
+	// خالص نتیجه به حساب سود و زیان انباشته
+	netProfit := debitTotal - creditTotal
+	if netProfit > 0 {
+		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Credit: netProfit})
+	} else if netProfit < 0 {
+		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Debit: -netProfit})
+	}
+
+	ev, err := events.Record(ctx, tx, events.BusinessEvent{
+		EventType:        events.EventTypeFiscalPeriodClosed,
+		SourceDocumentID: p.ID,
+		SourceDocType:    "fiscal_period",
+		OccurredAt:       time.Now().UTC(),
+		FinancialDate:    p.EndDate,
+		FiscalPeriodID:   p.ID,
+		IdempotencyKey:   "fiscal_period.closed:" + p.ID,
+		ContentHash:      events.HashContent(p.ID, fmt.Sprint(netProfit)),
+	})
+	if err != nil {
+		return CloseResult{}, err
+	}
+
+	entryID, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
+		EventID:            ev.EventID,
+		EventType:          "fiscal_period.closed",
+		FinancialDate:      p.EndDate,
+		PeriodID:           p.ID,
+		Description:        "سند اختتامیه دوره " + p.Name,
+		Lines:              lines,
+		SourceDocumentID:   p.ID,
+		SourceDocumentType: "fiscal_period",
+	})
+	if err != nil {
+		return CloseResult{}, err
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE fiscal_periods
+		    SET status = 'closed', closed_at = ?, closed_by = ?, close_reason = ?, is_current = 0
+		  WHERE id = ?`, now, nullString(user), nullString(reason), p.ID); err != nil {
+		return CloseResult{}, fmt.Errorf("cannot close period: %w", err)
+	}
+	if err := insertAudit(ctx, tx, "post", "fiscal_period", p.ID, reason, user, now); err != nil {
+		return CloseResult{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return CloseResult{}, fmt.Errorf("cannot commit period close: %w", err)
+	}
+	return CloseResult{PeriodID: p.ID, EntryID: entryID, NetProfit: netProfit, ClosedAccounts: len(nets)}, nil
+}
+
+// Reopen دوره بسته را با ثبت دلیل و ردپا باز می‌کند.
+func (s *Service) Reopen(ctx context.Context, periodID, reason, user string) error {
+	if reason == "" {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "دلیل بازگشایی الزامی است")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT status FROM fiscal_periods WHERE id = ?`, periodID).Scan(&status)
+	if err == sql.ErrNoRows {
+		return domainerrors.NewWithDetail(domainerrors.CodeNotFound, "دوره مالی یافت نشد", periodID)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot load period: %w", err)
+	}
+	if status != "closed" {
+		return domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"فقط دوره بسته قابل بازگشایی است", status)
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE fiscal_periods SET status = 'reopened', closed_at = NULL, closed_by = NULL, is_current = 1
+		  WHERE id = ?`, periodID); err != nil {
+		return fmt.Errorf("cannot reopen period: %w", err)
+	}
+	if err := insertAudit(ctx, tx, "reopen", "fiscal_period", periodID, reason, user, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertAudit(ctx context.Context, tx *sql.Tx, action, entityType, entityID, reason, user string, now int64) error {
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO audit_logs (id, timestamp, user_name, action, entity_type, entity_id, reason, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		ids.New("aud"), now, nullString(user), action, entityType, entityID, nullString(reason), now,
+	); err != nil {
+		return fmt.Errorf("cannot insert audit log: %w", err)
+	}
+	return nil
+}
+
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}

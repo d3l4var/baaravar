@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
@@ -41,6 +42,8 @@ func main() {
 		handleReport()
 	case "lookup":
 		handleLookup()
+	case "period":
+		handlePeriod()
 	case "backup":
 		fmt.Println("[baravar] پشتیبان‌گیری — هنوز پیاده‌سازی نشده")
 	case "restore":
@@ -187,6 +190,72 @@ func handleHealthCheck() {
 
 	fmt.Println("================================")
 	fmt.Println("بررسی سلامت تکمیل شد")
+}
+
+// handlePeriod مدیریت دوره مالی: فهرست، بستن و بازگشایی.
+func handlePeriod() {
+	if len(os.Args) < 3 {
+		fmt.Println("استفاده: baravar period <list|close|reopen> [--id ID] [--reason متن] [--user نام]")
+		return
+	}
+	db, err := sqlite.NewConnector(dbPath).Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	switch os.Args[2] {
+	case "list":
+		rows, err := db.Query(`SELECT id, name, start_date, end_date, status FROM fiscal_periods ORDER BY start_date`)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		defer rows.Close()
+		fmt.Println("دوره‌های مالی")
+		fmt.Println("----------------------------------------")
+		for rows.Next() {
+			var id, name, start, end, status string
+			if err := rows.Scan(&id, &name, &start, &end, &status); err != nil {
+				fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("  %-14s %-24s %s تا %s  [%s]\n", id, name, start, end, status)
+		}
+
+	case "close":
+		id := flagValue("--id", "")
+		if id == "" {
+			fmt.Fprintln(os.Stderr, "خطا: --id دوره الزامی است")
+			os.Exit(1)
+		}
+		res, err := closing.New(db).Close(ctx, id, flagValue("--reason", ""), flagValue("--user", ""))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا در بستن دوره: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("دوره %s بسته شد.\n", res.PeriodID)
+		fmt.Printf("  سند اختتامیه: %s\n", res.EntryID)
+		fmt.Printf("  نتیجه دوره: %s\n", rial(res.NetProfit))
+
+	case "reopen":
+		id := flagValue("--id", "")
+		if id == "" {
+			fmt.Fprintln(os.Stderr, "خطا: --id دوره الزامی است")
+			os.Exit(1)
+		}
+		if err := closing.New(db).Reopen(ctx, id, flagValue("--reason", ""), flagValue("--user", "")); err != nil {
+			fmt.Fprintf(os.Stderr, "خطا در بازگشایی: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("دوره %s بازگشایی شد.\n", id)
+
+	default:
+		fmt.Fprintf(os.Stderr, "زیردستور ناشناخته: %s\n", os.Args[2])
+		os.Exit(1)
+	}
 }
 
 // handleLookup کالای متناظر با بارکد را چاپ می‌کند (آزمون دود بارکدخوان).

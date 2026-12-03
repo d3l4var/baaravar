@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -167,5 +168,45 @@ func TestStockOnHandAndLowStock(t *testing.T) {
 	}
 	if len(low) != 1 {
 		t.Fatalf("expected 1 low-stock product, got %d", len(low))
+	}
+}
+
+// RPT-004: پس از بستن دوره، صورت سود و زیان نتیجه واقعی دوره را نشان می‌دهد
+// (سند اختتامیه نباید گزارش را صفر کند).
+func TestProfitAndLossAfterPeriodClose(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-R4", "کالا", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
+	}); err != nil {
+		t.Fatalf("cannot purchase: %v", err)
+	}
+	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 5, UnitPrice: 100000}},
+		PaidTotal:     500000,
+	}); err != nil {
+		t.Fatalf("cannot sell: %v", err)
+	}
+
+	res, err := closing.New(db).Close(ctx, testsupport.PeriodID, "پایان دوره", "مدیر")
+	if err != nil {
+		t.Fatalf("cannot close period: %v", err)
+	}
+	if res.NetProfit != 100000 {
+		t.Fatalf("expected net profit 100000, got %d", res.NetProfit)
+	}
+
+	p, err := reporting.New(db).ProfitAndLoss(ctx, testsupport.OpenDate, testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("cannot build P&L: %v", err)
+	}
+	if p.Revenue != 500000 || p.COGS != 400000 || p.GrossProfit != 100000 {
+		t.Fatalf("P&L must ignore closing entries: %+v", p)
 	}
 }
