@@ -133,6 +133,245 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 	return t, nil
 }
 
+// ReturnItem قلم برگشت خرید
+type ReturnItem struct {
+	PurchaseItemID string
+	Quantity       int64
+}
+
+// ReturnRequest درخواست برگشت به تأمین‌کننده
+type ReturnRequest struct {
+	PurchaseID    string
+	FinancialDate string
+	Items         []ReturnItem
+	Notes         string
+}
+
+// ReturnResult نتیجه برگشت خرید
+type ReturnResult struct {
+	ReturnID     string `json:"returnId"`
+	DocumentNo   string `json:"documentNo"`
+	ReturnTotal  int64  `json:"returnTotal"`
+	RemovedValue int64  `json:"removedValue"`
+}
+
+// Return برگشت کالا به تأمین‌کننده را ثبت می‌کند.
+//
+// ارزش خروج انبار از موتور بهای تمام‌شده گرفته می‌شود و همان مبلغ در دفتر
+// (بدهکار ۲۱۰۱ / بستانکار ۱۳۰۱) ثبت می‌شود تا تغییرناپذیری «ارزش انبار ==
+// مانده ۱۳۰۱» حفظ شود. اگر فاکتور خرید نسیه باشد، بدهی تأمین‌کننده کاهش
+// می‌یابد؛ در خرید نقدی، مانده بدهکار تأمین‌کننده (طلب ما) ایجاد می‌شود.
+func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, error) {
+	if len(req.Items) == 0 {
+		return ReturnResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"برگشت بدون قلم مجاز نیست")
+	}
+	if req.FinancialDate == "" {
+		return ReturnResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تاریخ مالی الزامی است")
+	}
+
+	returnID := ids.New("pret")
+	var result ReturnResult
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
+		if err != nil {
+			return err
+		}
+
+		var status string
+		var supplierID string
+		var dueTotal int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT invoice_status, supplier_id, due_total FROM purchases WHERE id = ?`, req.PurchaseID).
+			Scan(&status, &supplierID, &dueTotal); err != nil {
+			if err == sql.ErrNoRows {
+				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+					"فاکتور خرید یافت نشد", req.PurchaseID)
+			}
+			return fmt.Errorf("cannot load purchase: %w", err)
+		}
+		if status != "posted" {
+			return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"برگشت فقط برای فاکتور قطعی مجاز است", status)
+		}
+
+		// نوع سند در جدول شماره‌گذاری فقط 'return' است؛ پیشوند PR- آن را از
+		// برگشت فروش (SR-) جدا می‌کند.
+		docNo, err := audit.NextDocumentNo(ctx, tx, "return", period.ID,
+			"PR-"+yearOf(req.FinancialDate), 6)
+		if err != nil {
+			return err
+		}
+		ev, err := events.Record(ctx, tx, events.BusinessEvent{
+			EventType:        events.EventTypePurchaseReturned,
+			SourceDocumentID: returnID,
+			SourceDocType:    "purchase",
+			OccurredAt:       time.Now().UTC(),
+			FinancialDate:    req.FinancialDate,
+			FiscalPeriodID:   period.ID,
+			IdempotencyKey:   "purchase.returned:" + returnID,
+			ContentHash:      events.HashContent(returnID, req.PurchaseID, fmt.Sprint(len(req.Items))),
+		})
+		if err != nil {
+			return err
+		}
+
+		now := time.Now().UTC().UnixMilli()
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO purchase_returns
+			 (id, business_event_id, original_purchase_id, document_no, financial_date,
+			  fiscal_period_id, return_total, document_status, notes, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 0, 'posted', ?, ?)`,
+			returnID, ev.EventID, req.PurchaseID, docNo, req.FinancialDate, period.ID,
+			nullString(req.Notes), now); err != nil {
+			return fmt.Errorf("cannot insert purchase return: %w", err)
+		}
+
+		var returnTotal, removedTotal int64
+		stockLines := make([]inventory.Line, 0, len(req.Items))
+		for _, ri := range req.Items {
+			var productID string
+			var quantity, returned, lineTotal int64
+			if err := tx.QueryRowContext(ctx,
+				`SELECT product_id, quantity, returned_quantity, line_total
+				   FROM purchase_items WHERE id = ? AND purchase_id = ?`,
+				ri.PurchaseItemID, req.PurchaseID).
+				Scan(&productID, &quantity, &returned, &lineTotal); err != nil {
+				if err == sql.ErrNoRows {
+					return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+						"قلم فاکتور خرید یافت نشد", ri.PurchaseItemID)
+				}
+				return fmt.Errorf("cannot load purchase item: %w", err)
+			}
+			if ri.Quantity <= 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار برگشت باید مثبت باشد")
+			}
+			if returned+ri.Quantity > quantity {
+				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, returned+ri.Quantity)
+			}
+
+			issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
+				EventID:            ev.EventID,
+				ProductID:          productID,
+				FinancialDate:      req.FinancialDate,
+				Quantity:           ri.Quantity,
+				SourceDocumentID:   returnID,
+				SourceDocumentType: "purchase",
+			})
+			if err != nil {
+				return err
+			}
+
+			returnAmount := money.MulDiv(lineTotal, ri.Quantity, quantity)
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO purchase_return_items
+				 (id, purchase_return_id, original_purchase_item_id, product_id,
+				  return_quantity, return_amount, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
+				ri.Quantity, returnAmount, now); err != nil {
+				return fmt.Errorf("cannot insert purchase return item: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE purchase_items SET returned_quantity = returned_quantity + ? WHERE id = ?`,
+				ri.Quantity, ri.PurchaseItemID); err != nil {
+				return fmt.Errorf("cannot update returned quantity: %w", err)
+			}
+
+			stockLines = append(stockLines, inventory.Line{
+				ProductID:     productID,
+				LocationID:    "loc-main",
+				QuantityDelta: -ri.Quantity,
+			})
+			returnTotal += returnAmount
+			removedTotal += issue.Amount
+		}
+
+		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
+			EventID:            ev.EventID,
+			DocumentType:       "purchase_return",
+			FinancialDate:      req.FinancialDate,
+			SourceDocumentID:   returnID,
+			SourceDocumentType: "purchase",
+			Reason:             "برگشت به تأمین‌کننده",
+		}, stockLines); err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE purchase_returns SET return_total = ? WHERE id = ?`, returnTotal, returnID); err != nil {
+			return fmt.Errorf("cannot update return total: %w", err)
+		}
+
+		// بدهی تأمین‌کننده به اندازه ارزش برگشتی کاهش می‌یابد
+		if dueTotal > 0 {
+			applied, err := s.applyReturnToPayable(ctx, tx, req.PurchaseID, removedTotal)
+			if err != nil {
+				return err
+			}
+			_ = applied
+		}
+
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          "purchase.returned",
+			FinancialDate:      req.FinancialDate,
+			PeriodID:           period.ID,
+			Description:        "برگشت به تأمین‌کننده " + docNo,
+			Amounts:            accounting.Amounts{Amount: removedTotal},
+			SourceDocumentID:   returnID,
+			SourceDocumentType: "purchase",
+		}); err != nil {
+			return err
+		}
+
+		result = ReturnResult{
+			ReturnID: returnID, DocumentNo: docNo,
+			ReturnTotal: returnTotal, RemovedValue: removedTotal,
+		}
+		return nil
+	})
+	if err != nil {
+		return ReturnResult{}, err
+	}
+	return result, nil
+}
+
+// applyReturnToPayable بدهی فاکتور خرید را به اندازه مبلغ برگشت کاهش می‌دهد.
+func (s *Service) applyReturnToPayable(ctx context.Context, tx *sql.Tx, purchaseID string, amount int64) (int64, error) {
+	if amount <= 0 {
+		return 0, nil
+	}
+	var payableID string
+	var balance int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT id, balance FROM payables WHERE source_document_id = ? AND status IN ('open','partial')`,
+		purchaseID).Scan(&payableID, &balance)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("cannot load payable: %w", err)
+	}
+	applied := amount
+	if applied > balance {
+		applied = balance
+	}
+	newBalance := balance - applied
+	status := "partial"
+	if newBalance == 0 {
+		status = "settled"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE payables SET balance = ?, allocated_amount = allocated_amount + ?, status = ?
+		  WHERE id = ?`, newBalance, applied, status, payableID); err != nil {
+		return 0, fmt.Errorf("cannot update payable: %w", err)
+	}
+	return applied, nil
+}
+
 // ListItem یک سند خرید در فهرست
 type ListItem struct {
 	PurchaseID    string `json:"purchaseId"`

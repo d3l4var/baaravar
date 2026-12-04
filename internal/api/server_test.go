@@ -988,3 +988,65 @@ func TestBackupEndpoints(t *testing.T) {
 		t.Fatalf("expected 1 backup after create, got %d", len(list))
 	}
 }
+
+// API-020: برگشت به تأمین‌کننده از مسیر API
+func TestPurchaseReturnEndpoint(t *testing.T) {
+	f := newFixture(t)
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 5, "unitPrice": 60000,
+		}},
+		"paidTotal": 0,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("purchase draft: %d (%v)", resp.StatusCode, body)
+	}
+	purchaseID, _ := body["purchaseId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
+	}
+
+	var itemID string
+	if err := f.db.QueryRow(`SELECT id FROM purchase_items WHERE purchase_id = ?`, purchaseID).Scan(&itemID); err != nil {
+		t.Fatalf("cannot read item: %v", err)
+	}
+
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"purchaseItemId": itemID, "quantity": 2,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("purchase return: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	if body["returnTotal"].(float64) != 120000 {
+		t.Fatalf("expected return total 120000, got %v", body["returnTotal"])
+	}
+	if body["documentNo"] == "" {
+		t.Fatalf("return must have a document number: %v", body)
+	}
+
+	// موجودی پس از برگشت: ۱۰ (اولیه) + ۵ − ۲ = ۱۳
+	var qty int64
+	if err := f.db.QueryRow(`SELECT quantity_balance FROM stock_balances WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 13 {
+		t.Fatalf("expected stock 13, got %d", qty)
+	}
+
+	// برگشت بیش از باقی‌مانده → 409/400
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"purchaseItemId": itemID, "quantity": 9,
+		}},
+	})
+	if resp.StatusCode == http.StatusCreated {
+		t.Fatal("over-return must not be accepted")
+	}
+}

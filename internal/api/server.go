@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/purchases/{id}", s.handlePurchaseDetail)
 	mux.HandleFunc("POST /api/purchases/drafts", s.handleCreatePurchaseDraft)
 	mux.HandleFunc("POST /api/purchases/{id}/post", s.handlePostPurchase)
+	mux.HandleFunc("POST /api/purchases/{id}/returns", s.handlePurchaseReturn)
 	mux.HandleFunc("DELETE /api/purchases/{id}", s.handleDeletePurchaseDraft)
 
 	mux.HandleFunc("GET /api/cash/accounts", s.handleCashAccounts)
@@ -603,6 +604,41 @@ func (s *Server) handleListPurchases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+type purchaseReturnItemPayload struct {
+	PurchaseItemID string `json:"purchaseItemId"`
+	Quantity       int64  `json:"quantity"`
+}
+
+type purchaseReturnPayload struct {
+	FinancialDate string                      `json:"financialDate"`
+	Items         []purchaseReturnItemPayload `json:"items"`
+	Notes         string                      `json:"notes"`
+}
+
+func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
+	var payload purchaseReturnPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	items := make([]purchasing.ReturnItem, 0, len(payload.Items))
+	for _, it := range payload.Items {
+		items = append(items, purchasing.ReturnItem{
+			PurchaseItemID: it.PurchaseItemID, Quantity: it.Quantity,
+		})
+	}
+	res, err := s.purch.Return(r.Context(), purchasing.ReturnRequest{
+		PurchaseID:    r.PathValue("id"),
+		FinancialDate: payload.FinancialDate,
+		Items:         items,
+		Notes:         payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
 }
 
 func (s *Server) handlePurchaseDetail(w http.ResponseWriter, r *http.Request) {
