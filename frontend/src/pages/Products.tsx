@@ -9,7 +9,8 @@ import {
   type StockRow,
   type Unit,
 } from '../api'
-import { gregorianToJalali } from '../jalali'
+import { gregorianToJalali, todayISO } from '../jalali'
+import JalaliDateInput from '../components/JalaliDateInput'
 
 export default function Products() {
   const [rows, setRows] = useState<StockRow[]>([])
@@ -37,6 +38,7 @@ export default function Products() {
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [categoryId, setCategoryId] = useState('')
+  const [adjDate, setAdjDate] = useState(todayISO())
   const [filterCategory, setFilterCategory] = useState('')
   const [newCatCode, setNewCatCode] = useState('')
   const [newCatName, setNewCatName] = useState('')
@@ -75,7 +77,7 @@ export default function Products() {
         productId: adjProduct,
         quantity: adjQty,
         unitCost: adjKind === 'opening' || adjKind === 'in' ? adjCost : undefined,
-        financialDate: today(),
+        financialDate: adjDate,
         reason: adjReason || undefined,
       })
       setMessage(`تعدیل انبار ثبت شد — مقدار ${res.quantity}، ارزش ${rial(res.value)}`)
@@ -327,6 +329,7 @@ export default function Products() {
                 onChange={(e) => setAdjQty(Number(e.target.value))}
               />
             </label>
+            <JalaliDateInput value={adjDate} onChange={setAdjDate} />
             {(adjKind === 'opening' || adjKind === 'in') && (
               <label>
                 بهای واحد (ریال):{' '}
@@ -578,11 +581,7 @@ export default function Products() {
   )
 }
 
-function today(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
+
 
 function adjustmentLabel(kind: string): string {
   const map: Record<string, string> = {

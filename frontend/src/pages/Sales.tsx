@@ -7,6 +7,8 @@ import {
   type SaleItemInput,
   type SaleResult,
 } from '../api'
+import { todayISO } from '../jalali'
+import JalaliDateInput from '../components/JalaliDateInput'
 
 interface CartLine extends SaleItemInput {
   name: string
@@ -14,19 +16,12 @@ interface CartLine extends SaleItemInput {
   units: ProductUnit[]
 }
 
-function today(): string {
-  // تاریخ مالی میلادی بر اساس وقت محلی (نه UTC)؛ نزدیک نیمه‌شب، toISOString
-  // می‌توانست یک روز عقب‌تر باشد و سند در دوره/روز اشتباه ثبت شود.
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
-
 export default function Sales() {
   const [barcode, setBarcode] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
   const [paid, setPaid] = useState<number | null>(null)
+  const [date, setDate] = useState(todayISO())
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [lastSale, setLastSale] = useState<SaleResult | null>(null)
@@ -116,7 +111,7 @@ export default function Sales() {
     let draftId: string | null = null
     try {
       const draft = await api.createSaleDraft({
-        financialDate: today(),
+        financialDate: date,
         items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
           productId,
           unitRowId,
@@ -225,6 +220,7 @@ export default function Sales() {
               <div>
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
+              <JalaliDateInput value={date} onChange={setDate} />
               <label>
                 دریافتی:{' '}
                 <input

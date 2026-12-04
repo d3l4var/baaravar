@@ -1,13 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, rial, type CashAccount, type Contact } from '../api'
+import { todayISO } from '../jalali'
+import JalaliDateInput from '../components/JalaliDateInput'
 
 type Mode = 'receipt' | 'payment'
-
-function today(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
 
 const TYPE_LABEL: Record<string, string> = {
   cash: 'صندوق نقدی',
@@ -22,6 +18,7 @@ export default function Cash() {
   const [accountId, setAccountId] = useState('')
   const [contactId, setContactId] = useState('')
   const [amount, setAmount] = useState(0)
+  const [date, setDate] = useState(todayISO())
   const [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -76,7 +73,7 @@ export default function Cash() {
         cashAccountId: accountId,
         contactId,
         amount,
-        financialDate: today(),
+        financialDate: date,
         description: description || undefined,
       }
       const result =
@@ -118,7 +115,7 @@ export default function Cash() {
     try {
       const payload = {
         amount: moveAmount,
-        financialDate: today(),
+        financialDate: date,
         description: moveMode === 'pos' ? 'تسویه کارت‌خوان' : 'انتقال بین حساب‌ها',
       }
       if (moveMode === 'transfer') {
@@ -202,6 +199,7 @@ export default function Cash() {
                 ))}
               </select>
             </label>
+            <JalaliDateInput value={date} onChange={setDate} />
             <label>
               مبلغ (ریال):{' '}
               <input
@@ -271,6 +269,7 @@ export default function Cash() {
                 ))}
               </select>
             </label>
+            <JalaliDateInput value={date} onChange={setDate} />
             <label>
               مبلغ (ریال):{' '}
               <input

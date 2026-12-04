@@ -7,17 +7,15 @@ import {
   type PurchaseResult,
   type SaleItemInput,
 } from '../api'
+import { todayISO } from '../jalali'
+import JalaliDateInput from '../components/JalaliDateInput'
 
 interface CartLine extends SaleItemInput {
   name: string
   unitName: string
 }
 
-function today(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
+
 
 export default function Purchases() {
   const [suppliers, setSuppliers] = useState<Contact[]>([])
@@ -25,6 +23,7 @@ export default function Purchases() {
   const [barcode, setBarcode] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
   const [paid, setPaid] = useState(0)
+  const [date, setDate] = useState(todayISO())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -102,7 +101,7 @@ export default function Purchases() {
     try {
       const draft = await api.createPurchaseDraft({
         supplierId,
-        financialDate: today(),
+        financialDate: date,
         items: cart.map(({ productId, quantity, unitPrice, lineDiscount }) => ({
           productId,
           quantity,
@@ -211,6 +210,7 @@ export default function Purchases() {
               <div>
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
+              <JalaliDateInput value={date} onChange={setDate} />
               <label>
                 پرداختی نقدی:{' '}
                 <input

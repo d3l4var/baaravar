@@ -321,3 +321,40 @@ test('دفتر کل حساب با مانده تجمعی', async ({ page }) => {
   await expect(panel.locator('table tbody tr').first()).toBeVisible()
   await expect(panel).toContainText('گردش بدهکار')
 })
+
+test('ورود تاریخ شمسی در فرم هزینه', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'هزینه‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'ثبت هزینه' })
+  await expect(panel).toBeVisible()
+
+  const dateInput = panel.locator('input[placeholder="۱۴۰۵/۰۹/۱۳"]')
+  await expect(dateInput).toBeVisible()
+  await dateInput.fill('۱۴۰۵/۰۹/۰۱')
+  await dateInput.blur()
+
+  const mark = `هزینه گذشته ${Date.now()}`
+  await panel.locator('input[type="number"]').fill('7000')
+  await panel.locator('input[placeholder*="شرح"]').fill(mark)
+  await panel.getByRole('button', { name: 'ثبت هزینه' }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
+  const row = page
+    .locator('section.panel', { hasText: 'تعداد هزینه' })
+    .locator('tbody tr', { hasText: mark })
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('۱۴۰۵/۰۹/۰۱')
+})
+
+test('تاریخ شمسی نامعتبر رد می‌شود', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'هزینه‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'ثبت هزینه' })
+  const dateInput = panel.locator('input[placeholder="۱۴۰۵/۰۹/۱۳"]')
+  await dateInput.fill('۱۴۰۵/۱۲/۳۱')
+  await dateInput.blur()
+
+  await expect(panel).toContainText('تاریخ نامعتبر است')
+})

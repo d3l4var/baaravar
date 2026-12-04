@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, rial, type CashAccount, type ExpenseAccount, type ExpenseItem } from '../api'
-import { gregorianToJalali } from '../jalali'
-
-function today(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
+import { gregorianToJalali, todayISO } from '../jalali'
+import JalaliDateInput from '../components/JalaliDateInput'
 
 export default function Expenses() {
   const [rows, setRows] = useState<ExpenseItem[]>([])
@@ -16,6 +11,7 @@ export default function Expenses() {
   const [cashAccountId, setCashAccountId] = useState('')
   const [amount, setAmount] = useState(0)
   const [description, setDescription] = useState('')
+  const [date, setDate] = useState(todayISO())
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -65,7 +61,7 @@ export default function Expenses() {
         expenseAccountCode: accountCode,
         cashAccountId,
         amount,
-        financialDate: today(),
+        financialDate: date,
         description: description || undefined,
       })
       setMessage(`هزینه ${res.documentNo} به مبلغ ${rial(res.amount)} ثبت شد`)
@@ -107,6 +103,7 @@ export default function Expenses() {
                 ))}
               </select>
             </label>
+            <JalaliDateInput value={date} onChange={setDate} />
             <label>
               مبلغ (ریال):{' '}
               <input
