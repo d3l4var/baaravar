@@ -463,3 +463,15 @@ test('چاپ فاکتور خرید با سربرگ فروشگاه', async ({ pag
   await expect(panel).toBeVisible()
   await page.emulateMedia({ media: 'screen' })
 })
+
+test('همگام‌سازی اعلان‌های کمبود موجودی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'داشبورد' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'هشدار کاهش موجودی' })
+  await panel.getByRole('button', { name: 'به‌روزرسانی اعلان‌ها' }).click()
+
+  await expect(panel.locator('.muted', { hasText: 'هشدارها به‌روز شد' })).toBeVisible({
+    timeout: 10000,
+  })
+})

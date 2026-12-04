@@ -290,6 +290,18 @@ export interface AccountLedger {
   closingBalance: number
 }
 
+export interface LowStockAlert {
+  id: string
+  productId: string
+  sku: string
+  productName: string
+  currentStock: number
+  minStock: number
+  supplierName?: string
+  supplierPhone?: string
+  createdAt: number
+}
+
 export interface CategoryProfit {
   categoryId: string
   categoryName: string
@@ -525,6 +537,14 @@ export const api = {
       '/api/stock-adjustments',
       { method: 'POST', body: JSON.stringify(payload) },
     ),
+  alerts: () => request<LowStockAlert[]>('/api/alerts/low-stock'),
+  syncAlerts: () =>
+    request<{ created: number; updated: number; resolved: number; activeNow: number }>(
+      '/api/alerts/low-stock/sync',
+      { method: 'POST' },
+    ),
+  dismissAlert: (id: string) =>
+    request<{ status: string }>(`/api/alerts/${id}/dismiss`, { method: 'POST' }),
   profitByCategory: (params: { from?: string; to?: string } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)

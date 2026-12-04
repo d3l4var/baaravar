@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/d3l4var/baaravar/internal/alerts"
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/categories"
@@ -51,6 +52,7 @@ type Server struct {
 	bk        *backup.Service
 	exp       *expenses.Service
 	adj       *stockadj.Service
+	alerts    *alerts.Service
 	cat       *categories.Service
 	backupDir string
 }
@@ -70,6 +72,7 @@ func New(db *sql.DB) *Server {
 		bk:        backup.New(db, "api"),
 		exp:       expenses.New(db),
 		adj:       stockadj.New(db),
+		alerts:    alerts.New(db),
 		cat:       categories.New(db),
 		backupDir: backup.DefaultDir(),
 	}
@@ -149,6 +152,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
+
+	mux.HandleFunc("GET /api/alerts/low-stock", s.handleListAlerts)
+	mux.HandleFunc("POST /api/alerts/low-stock/sync", s.handleSyncAlerts)
+	mux.HandleFunc("POST /api/alerts/{id}/dismiss", s.handleDismissAlert)
 
 	mux.HandleFunc("GET /api/stock-adjustments", s.handleListAdjustments)
 	mux.HandleFunc("POST /api/stock-adjustments", s.handleCreateAdjustment)
@@ -384,6 +391,32 @@ func (s *Server) handleSetPrice(w http.ResponseWriter, r *http.Request) {
 		"priceType": payload.PriceType,
 		"amount":    payload.Amount,
 	})
+}
+
+func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
+	items, err := s.alerts.Active(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleSyncAlerts(w http.ResponseWriter, r *http.Request) {
+	res, err := s.alerts.Sync(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDismissAlert(w http.ResponseWriter, r *http.Request) {
+	if err := s.alerts.Dismiss(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "dismissed"})
 }
 
 func (s *Server) handleListAdjustments(w http.ResponseWriter, r *http.Request) {

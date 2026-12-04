@@ -1655,3 +1655,50 @@ func TestProfitByCategoryAndMonthlySales(t *testing.T) {
 		t.Fatalf("expected monthly revenue 320000, got %v", months[0]["revenue"])
 	}
 }
+
+// API-030: اعلان کمبود موجودی — همگام‌سازی، فهرست و کنار گذاشتن
+func TestLowStockAlertEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	// کالای زیر حداقل
+	resp, product := doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-ALERT-1", "name": "کالای هشدار", "baseUnitId": "unit-kg",
+		"costMethod": "moving_average", "minStock": 50,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create product: %d (%v)", resp.StatusCode, product)
+	}
+
+	resp, sync := doJSON(t, http.MethodPost, f.srv.URL+"/api/alerts/low-stock/sync", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sync: %d (%v)", resp.StatusCode, sync)
+	}
+	if sync["created"].(float64) < 1 {
+		t.Fatalf("expected at least one created alert: %v", sync)
+	}
+
+	resp, list := doJSONArray(t, f.srv.URL+"/api/alerts/low-stock")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list: %d", resp.StatusCode)
+	}
+	var alertID string
+	for _, a := range list {
+		if a["sku"] == "SKU-ALERT-1" {
+			alertID, _ = a["id"].(string)
+		}
+	}
+	if alertID == "" {
+		t.Fatalf("alert for SKU-ALERT-1 missing: %v", list)
+	}
+
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/alerts/"+alertID+"/dismiss", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dismiss: %d", resp.StatusCode)
+	}
+	_, list = doJSONArray(t, f.srv.URL+"/api/alerts/low-stock")
+	for _, a := range list {
+		if a["id"] == alertID {
+			t.Fatal("dismissed alert must not appear in active list")
+		}
+	}
+}

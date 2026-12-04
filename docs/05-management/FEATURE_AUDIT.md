@@ -19,6 +19,7 @@
 | بارکدخوان | products | `/api/products/barcode/{code}` | اسکن در فروش/خرید | ✅ پیاده |
 | موجودی و هشدار کاهش | inventory/reporting | `/api/reports/low-stock` | داشبورد | ✅ پیاده |
 | پیشنهاد تأمین‌کننده هنگام کمبود (PRD §4.4) | reporting/products | `/api/reports/low-stock` + `defaultSupplierId` | داشبورد و کالاها | ✅ پیاده |
+| اعلان‌های کمبود موجودی (تاریخچه) | alerts | `/api/alerts/low-stock` (+sync/dismiss) | داشبورد | ✅ پیاده |
 | موجودی اولیه و تعدیل انبار | stockadj | `/api/stock-adjustments` | کالاها | ✅ پیاده |
 | گردش کالا (کارتکس) | reporting | `/api/products/{id}/movements` | کالاها → گردش کالا | ✅ پیاده |
 | خرید، برگشت خرید | purchasing | `/api/purchases`, `/returns` | خریدها | ✅ پیاده |

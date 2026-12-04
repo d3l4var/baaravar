@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type PnL, type StockRow } from '../api'
+import { api, rial, type LowStockAlert, type PnL, type StockRow } from '../api'
 
 export default function Dashboard() {
   const [pnl, setPnl] = useState<PnL | null>(null)
   const [low, setLow] = useState<StockRow[]>([])
   const [balanced, setBalanced] = useState<boolean | null>(null)
+  const [alerts, setAlerts] = useState<LowStockAlert[]>([])
+  const [alertMsg, setAlertMsg] = useState<string | null>(null)
+  const [alertBusy, setAlertBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.lowStock(), api.trialBalance()])
-      .then(([p, l, tb]) => {
+    Promise.all([api.pnl(), api.lowStock(), api.trialBalance(), api.alerts()])
+      .then(([p, l, tb, al]) => {
+        setAlerts(Array.isArray(al) ? al : [])
         setPnl(p)
         // API ممکن است null بدهد؛ آرایه خالی جایگزین می‌شود تا رندر نشکند
         setLow(Array.isArray(l) ? l : [])
@@ -42,6 +46,30 @@ export default function Dashboard() {
 
       <section className="panel">
         <h2>هشدار کاهش موجودی</h2>
+        <div className="row no-print">
+          <button
+            className="ghost"
+            disabled={alertBusy}
+            onClick={async () => {
+              setAlertBusy(true)
+              setAlertMsg(null)
+              try {
+                const res = await api.syncAlerts()
+                setAlertMsg(
+                  `هشدارها به‌روز شد — جدید: ${res.created}، به‌روز: ${res.updated}، حل‌شده: ${res.resolved}`,
+                )
+                setAlerts(await api.alerts())
+              } catch (e) {
+                setAlertMsg((e as Error).message)
+              } finally {
+                setAlertBusy(false)
+              }
+            }}
+          >
+            {alertBusy ? 'در حال به‌روزرسانی…' : 'به‌روزرسانی اعلان‌ها'}
+          </button>
+          {alertMsg && <span className="muted">{alertMsg}</span>}
+        </div>
         {low.length === 0 ? (
           <p className="muted">هیچ کالایی زیر حداقل موجودی نیست.</p>
         ) : (
@@ -81,6 +109,50 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+        )}
+
+        {alerts.length > 0 && (
+          <>
+            <h3>اعلان‌های فعال ({alerts.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>کد</th>
+                  <th>کالا</th>
+                  <th>موجودی</th>
+                  <th>تأمین‌کننده</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {alerts.map((a) => (
+                  <tr key={a.id}>
+                    <td>{a.sku}</td>
+                    <td>{a.productName}</td>
+                    <td className="bad">{a.currentStock}</td>
+                    <td>
+                      {a.supplierName || <span className="muted">ثبت نشده</span>}
+                    </td>
+                    <td>
+                      <button
+                        className="ghost"
+                        onClick={async () => {
+                          try {
+                            await api.dismissAlert(a.id)
+                            setAlerts((prev) => prev.filter((x) => x.id !== a.id))
+                          } catch (e) {
+                            setAlertMsg((e as Error).message)
+                          }
+                        }}
+                      >
+                        کنار گذاشتن
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
       </section>
     </div>
