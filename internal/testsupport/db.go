@@ -26,7 +26,7 @@ const (
 
 // OpenDB دیتابیس موقت را می‌سازد، Migrationها را اجرا می‌کند و
 // دوره مالی باز و کالاهای پایه را وارد می‌کند.
-func OpenDB(t *testing.T) *sql.DB {
+func OpenDB(t testing.TB) *sql.DB {
 	t.Helper()
 
 	dbPath := filepath.Join(t.TempDir(), "baravar-test.db")
@@ -53,7 +53,7 @@ func OpenDB(t *testing.T) *sql.DB {
 
 // findMigrationsDir پوشه migrations را از دایرکتوری جاری تست به سمت بالا جست‌وجو می‌کند
 // تا تست‌های هر پکیج بدون مسیر نسبی شکننده کار کنند.
-func findMigrationsDir(t *testing.T) string {
+func findMigrationsDir(t testing.TB) string {
 	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {

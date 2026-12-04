@@ -196,7 +196,11 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 
 	if value > 0 {
 		override := map[string]string{}
-		if !inbound {
+		switch {
+		case req.Kind == KindOpening:
+			// موجودی اولیه، آورده مالک است نه درآمد: بدهکار ۱۳۰۱ / بستانکار ۳۰۰۱
+			override = map[string]string{"5401": "3001"}
+		case !inbound:
 			// کاهش موجودی: جهت سند برعکس می‌شود (بدهکار ۵۴۰۱ / بستانکار ۱۳۰۱)
 			override = map[string]string{"1301": "5401", "5401": "1301"}
 		}

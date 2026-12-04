@@ -96,6 +96,15 @@ func TestDocumentsRejectedInClosedPeriod(t *testing.T) {
 		t.Fatalf("cannot post opening: %v", err)
 	}
 
+	// یک فروش ثبت می‌کنیم تا دوره مانده سود و زیان داشته باشد و قابل بستن شود
+	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 20000}},
+		PaidTotal:     20000,
+	}); err != nil {
+		t.Fatalf("cannot sell before closing: %v", err)
+	}
+
 	// بستن دوره تست
 	if _, err := closing.New(db).Close(ctx, testsupport.PeriodID, "بستن دوره", "review"); err != nil {
 		t.Fatalf("cannot close period: %v", err)

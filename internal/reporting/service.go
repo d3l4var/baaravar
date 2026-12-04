@@ -159,7 +159,11 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
 		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
-		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), '')
+		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), ''),
+		        COALESCE((SELECT mav.value_total FROM moving_average_values mav
+		                   WHERE mav.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		                   WHERE cl.product_id = p.id), 0)
 		   FROM products p
 		   LEFT JOIN contacts sup ON sup.id = COALESCE(
 		        p.default_supplier_id,
@@ -177,19 +181,22 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	// محاسبه می‌شود. با تک‌اتصال SQLite، اجرای کوئری داخل حلقه روی Cursor باز
 	// باعث بن‌بست می‌شود.
 	type rawRow struct {
-		row    StockRow
-		method string
+		row       StockRow
+		method    string
+		avgValue  int64
+		fifoValue int64
 	}
 	var raw []rawRow
 	for rows.Next() {
 		var r StockRow
 		var method string
+		var avgValue, fifoValue int64
 		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
-			&r.SupplierID, &r.SupplierName, &r.SupplierPhone); err != nil {
+			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
 		}
-		raw = append(raw, rawRow{row: r, method: method})
+		raw = append(raw, rawRow{row: r, method: method, avgValue: avgValue, fifoValue: fifoValue})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -199,11 +206,12 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 
 	out := make([]StockRow, 0, len(raw))
 	for _, rr := range raw {
-		value, err := s.stockValue(ctx, rr.row.ProductID, rr.method)
-		if err != nil {
-			return nil, err
+		// ارزش از همان کوئری اصلی خوانده می‌شود (بدون N+1)
+		if rr.method == "fifo" {
+			rr.row.Value = rr.fifoValue
+		} else {
+			rr.row.Value = rr.avgValue
 		}
-		rr.row.Value = value
 		// «زیر حداقل» یعنی کمتر از حداقل؛ برابر بودن با حداقل هشدار نیست
 		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
 		out = append(out, rr.row)
@@ -224,27 +232,6 @@ func (s *Service) LowStock(ctx context.Context) ([]StockRow, error) {
 		}
 	}
 	return low, nil
-}
-
-func (s *Service) stockValue(ctx context.Context, productID, method string) (int64, error) {
-	var value int64
-	var err error
-	if method == "fifo" {
-		err = s.db.QueryRowContext(ctx,
-			`SELECT COALESCE(SUM(remaining_value), 0) FROM cost_layers WHERE product_id = ?`,
-			productID).Scan(&value)
-	} else {
-		err = s.db.QueryRowContext(ctx,
-			`SELECT COALESCE(value_total, 0) FROM moving_average_values WHERE product_id = ?`,
-			productID).Scan(&value)
-		if err == sql.ErrNoRows {
-			return 0, nil
-		}
-	}
-	if err != nil {
-		return 0, fmt.Errorf("cannot read stock value: %w", err)
-	}
-	return value, nil
 }
 
 // accountNet مانده خالص (بدهکار − بستانکار) چند حساب را در بازه برمی‌گرداند.
