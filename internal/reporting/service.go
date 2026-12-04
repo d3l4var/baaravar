@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/core/jalali"
 )
 
 // Service سرویس گزارش‌گیری
@@ -675,5 +676,138 @@ func (s *Service) AccountLedger(ctx context.Context, code, from, to string) (Acc
 		return AccountLedger{}, fmt.Errorf("cannot iterate ledger: %w", err)
 	}
 	out.ClosingBalance = balance
+	return out, nil
+}
+
+// ============================================================
+// سود به تفکیک دسته
+// ============================================================
+
+// CategoryProfit سود یک دسته در بازه
+type CategoryProfit struct {
+	CategoryID   string `json:"categoryId"`
+	CategoryName string `json:"categoryName"`
+	QuantitySold int64  `json:"quantitySold"`
+	Revenue      int64  `json:"revenue"`
+	COGS         int64  `json:"cogs"`
+	GrossProfit  int64  `json:"grossProfit"`
+}
+
+// ProfitByCategory سود ناخالص را به تفکیک دسته کالا محاسبه می‌کند.
+func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]CategoryProfit, error) {
+	from, to = normalizeRange(from, to)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT COALESCE(c.id, ''), COALESCE(c.name, 'بدون دسته'),
+		        COALESCE(SUM(si.quantity_base), 0) - COALESCE(SUM(ret.qty), 0),
+		        COALESCE(SUM(si.line_total), 0) - COALESCE(SUM(ret.amount), 0),
+		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0) - COALESCE(SUM(ret.cost), 0)
+		   FROM sale_items si
+		   JOIN sales s ON s.id = si.sale_id
+		   JOIN products p ON p.id = si.product_id
+		   LEFT JOIN categories c ON c.id = p.category_id
+		   LEFT JOIN (
+		        SELECT sri.original_sale_item_id AS sale_item_id,
+		               SUM(sri.return_quantity) AS qty,
+		               SUM(sri.return_amount) AS amount,
+		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
+		          FROM sales_return_items sri
+		          JOIN sales_returns sr ON sr.id = sri.sales_return_id
+		         WHERE sr.document_status = 'posted'
+		           AND sr.financial_date >= ? AND sr.financial_date <= ?
+		         GROUP BY sri.original_sale_item_id
+		   ) ret ON ret.sale_item_id = si.id
+		  WHERE s.document_status = 'posted'
+		    AND s.financial_date >= ? AND s.financial_date <= ?
+		  GROUP BY COALESCE(c.id, ''), COALESCE(c.name, 'بدون دسته')
+		  ORDER BY (COALESCE(SUM(si.line_total), 0) - COALESCE(SUM(ret.amount), 0)) DESC`,
+		from, to, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("cannot build category profit report: %w", err)
+	}
+	defer rows.Close()
+
+	out := []CategoryProfit{}
+	for rows.Next() {
+		var r CategoryProfit
+		if err := rows.Scan(&r.CategoryID, &r.CategoryName, &r.QuantitySold,
+			&r.Revenue, &r.COGS); err != nil {
+			return nil, fmt.Errorf("cannot scan category profit: %w", err)
+		}
+		r.GrossProfit = r.Revenue - r.COGS
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ============================================================
+// مقایسه ماهانه (بر اساس ماه شمسی)
+// ============================================================
+
+// MonthRow فروش یک ماه شمسی
+type MonthRow struct {
+	Key         string `json:"key"`   // 1405/09
+	Label       string `json:"label"` // آذر 1405
+	Count       int64  `json:"count"`
+	Revenue     int64  `json:"revenue"`
+	COGS        int64  `json:"cogs"`
+	GrossProfit int64  `json:"grossProfit"`
+}
+
+// MonthlySales فروش و سود را بر اساس ماه شمسی گروه‌بندی می‌کند.
+func (s *Service) MonthlySales(ctx context.Context, from, to string) ([]MonthRow, error) {
+	from, to = normalizeRange(from, to)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT s.financial_date,
+		        COUNT(DISTINCT s.id),
+		        COALESCE(SUM(si.line_total), 0),
+		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0)
+		   FROM sales s
+		   JOIN sale_items si ON si.sale_id = s.id
+		  WHERE s.document_status = 'posted'
+		    AND s.financial_date >= ? AND s.financial_date <= ?
+		  GROUP BY s.financial_date
+		  ORDER BY s.financial_date`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("cannot query monthly sales: %w", err)
+	}
+	defer rows.Close()
+
+	// جمع‌آوری روزانه و سپس گروه‌بندی بر اساس ماه شمسی
+	byMonth := map[string]*MonthRow{}
+	order := []string{}
+	for rows.Next() {
+		var date string
+		var count, revenue, cogs int64
+		if err := rows.Scan(&date, &count, &revenue, &cogs); err != nil {
+			return nil, fmt.Errorf("cannot scan monthly sales: %w", err)
+		}
+		key, err := jalali.MonthKey(date)
+		if err != nil {
+			return nil, err
+		}
+		row, ok := byMonth[key]
+		if !ok {
+			label, lerr := jalali.MonthLabel(date)
+			if lerr != nil {
+				return nil, lerr
+			}
+			row = &MonthRow{Key: key, Label: label}
+			byMonth[key] = row
+			order = append(order, key)
+		}
+		row.Count += count
+		row.Revenue += revenue
+		row.COGS += cogs
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("cannot iterate monthly sales: %w", err)
+	}
+
+	out := make([]MonthRow, 0, len(order))
+	for _, key := range order {
+		row := byMonth[key]
+		row.GrossProfit = row.Revenue - row.COGS
+		out = append(out, *row)
+	}
 	return out, nil
 }

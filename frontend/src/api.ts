@@ -290,6 +290,24 @@ export interface AccountLedger {
   closingBalance: number
 }
 
+export interface CategoryProfit {
+  categoryId: string
+  categoryName: string
+  quantitySold: number
+  revenue: number
+  cogs: number
+  grossProfit: number
+}
+
+export interface MonthRow {
+  key: string
+  label: string
+  count: number
+  revenue: number
+  cogs: number
+  grossProfit: number
+}
+
 export interface StockAdjustment {
   stockDocumentId: string
   kind: string
@@ -507,6 +525,20 @@ export const api = {
       '/api/stock-adjustments',
       { method: 'POST', body: JSON.stringify(payload) },
     ),
+  profitByCategory: (params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<CategoryProfit[]>(`/api/reports/profit-by-category${suffix ? `?${suffix}` : ''}`)
+  },
+  monthlySales: (params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<MonthRow[]>(`/api/reports/monthly-sales${suffix ? `?${suffix}` : ''}`)
+  },
   balanceSheet: (asOf?: string) =>
     request<BalanceSheet>(`/api/reports/balance-sheet${asOf ? `?asOf=${asOf}` : ''}`),
   cardex: (productId: string, params: { from?: string; to?: string } = {}) => {

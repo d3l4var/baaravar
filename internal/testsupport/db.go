@@ -129,6 +129,19 @@ func CreateSupplier(t *testing.T, db *sql.DB, name string) string {
 	return id
 }
 
+// CreateCategory دسته‌بندی تست می‌سازد و شناسه آن را برمی‌گرداند.
+func CreateCategory(t *testing.T, db *sql.DB, code, name string) string {
+	t.Helper()
+	id := ids.New("cat")
+	now := time.Now().UTC().UnixMilli()
+	if _, err := db.Exec(
+		`INSERT INTO categories (id, name, code, level, is_active, created_at)
+		 VALUES (?, ?, ?, 1, 1, ?)`, id, name, code, now); err != nil {
+		t.Fatalf("cannot seed category: %v", err)
+	}
+	return id
+}
+
 // WithTx اجرای یک بلوک در تراکنش؛ در صورت خطا Rollback می‌شود.
 func WithTx(t *testing.T, db *sql.DB, fn func(tx *sql.Tx) error) {
 	t.Helper()

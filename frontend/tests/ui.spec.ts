@@ -409,3 +409,17 @@ test('هشدار کمبود موجودی ستون تأمین‌کننده دار
   await expect(row).toHaveCount(1)
   await expect(row.locator('td').last()).toContainText('ثبت نشده')
 })
+
+test('گزارش سود به تفکیک دسته و مقایسه ماهانه', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  const cat = page.locator('section.panel', { hasText: 'سود به تفکیک دسته' })
+  await expect(cat).toBeVisible()
+
+  const monthly = page.locator('section.panel', { hasText: 'مقایسه ماهانه' })
+  await expect(monthly).toBeVisible()
+  await expect(monthly.locator('tbody tr').first()).toBeVisible()
+  // برچسب ماه باید شمسی باشد (نام ماه فارسی)
+  await expect(monthly.locator('tbody tr').first()).toContainText(/فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند/)
+})

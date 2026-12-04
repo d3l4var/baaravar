@@ -3,6 +3,8 @@ import {
   api,
   rial,
   type AccountLedger,
+  type CategoryProfit,
+  type MonthRow,
   type AccountRef,
   type BalanceSheet,
   type PnL,
@@ -18,19 +20,31 @@ export default function Reports() {
   const [daily, setDaily] = useState<SalesDaily[]>([])
   const [byProduct, setByProduct] = useState<ProductSales[]>([])
   const [bs, setBs] = useState<BalanceSheet | null>(null)
+  const [byCategory, setByCategory] = useState<CategoryProfit[]>([])
+  const [monthly, setMonthly] = useState<MonthRow[]>([])
   const [accounts, setAccounts] = useState<AccountRef[]>([])
   const [ledgerAccount, setLedgerAccount] = useState('')
   const [ledger, setLedger] = useState<AccountLedger | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.trialBalance(), api.dailySales(), api.productSales(), api.balanceSheet()])
-      .then(([p, t, d, ps, b]) => {
+    Promise.all([
+      api.pnl(),
+      api.trialBalance(),
+      api.dailySales(),
+      api.productSales(),
+      api.balanceSheet(),
+      api.profitByCategory(),
+      api.monthlySales(),
+    ])
+      .then(([p, t, d, ps, b, pc, ms]) => {
         setPnl(p)
         setTb(t)
         setDaily(Array.isArray(d) ? d : [])
         setByProduct(Array.isArray(ps) ? ps : [])
         setBs(b)
+        setByCategory(Array.isArray(pc) ? pc : [])
+        setMonthly(Array.isArray(ms) ? ms : [])
       })
       .catch((e: Error) => setError(e.message))
 
@@ -225,6 +239,66 @@ export default function Reports() {
               اختلاف جزئی دارد — جمع کل دفتر کل ملاک است.
             </p>
           </>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>سود به تفکیک دسته</h2>
+        {byCategory.length === 0 ? (
+          <p className="muted">فروشی ثبت نشده است.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>دسته</th>
+                <th>تعداد فروش</th>
+                <th>درآمد خالص</th>
+                <th>بهای تمام‌شده</th>
+                <th>سود ناخالص</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byCategory.map((c) => (
+                <tr key={c.categoryId || 'none'}>
+                  <td>{c.categoryName}</td>
+                  <td>{c.quantitySold}</td>
+                  <td>{rial(c.revenue)}</td>
+                  <td>{rial(c.cogs)}</td>
+                  <td>{rial(c.grossProfit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>مقایسه ماهانه (شمسی)</h2>
+        {monthly.length === 0 ? (
+          <p className="muted">فروشی ثبت نشده است.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>ماه</th>
+                <th>تعداد سند</th>
+                <th>فروش</th>
+                <th>بهای تمام‌شده</th>
+                <th>سود ناخالص</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthly.map((m) => (
+                <tr key={m.key}>
+                  <td>{m.label}</td>
+                  <td>{m.count}</td>
+                  <td>{rial(m.revenue)}</td>
+                  <td>{rial(m.cogs)}</td>
+                  <td>{rial(m.grossProfit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </section>
 

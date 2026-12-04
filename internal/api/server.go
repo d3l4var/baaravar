@@ -120,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/product-sales", s.handleProductSales)
 	mux.HandleFunc("GET /api/reports/balance-sheet", s.handleBalanceSheet)
 	mux.HandleFunc("GET /api/reports/ledger", s.handleAccountLedger)
+	mux.HandleFunc("GET /api/reports/profit-by-category", s.handleProfitByCategory)
+	mux.HandleFunc("GET /api/reports/monthly-sales", s.handleMonthlySales)
 	mux.HandleFunc("GET /api/accounts", s.handleListAccounts)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
@@ -593,6 +595,26 @@ func (s *Server) handleStockCardex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, cardex)
+}
+
+func (s *Server) handleProfitByCategory(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.report.ProfitByCategory(r.Context(),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleMonthlySales(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.report.MonthlySales(r.Context(),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 func (s *Server) handleAccountLedger(w http.ResponseWriter, r *http.Request) {

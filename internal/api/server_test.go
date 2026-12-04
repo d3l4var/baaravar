@@ -1578,3 +1578,80 @@ func TestLowStockSuggestsSupplier(t *testing.T) {
 		t.Fatalf("product below minimum must appear in low stock report: %v", low)
 	}
 }
+
+// API-029: گزارش سود به تفکیک دسته و مقایسه ماهانه
+func TestProfitByCategoryAndMonthlySales(t *testing.T) {
+	f := newFixture(t)
+
+	// دسته و کالا در آن دسته
+	resp, cat := doJSON(t, http.MethodPost, f.srv.URL+"/api/categories", map[string]any{
+		"code": "CAT-RPT", "name": "نوشیدنی",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create category: %d (%v)", resp.StatusCode, cat)
+	}
+	categoryID, _ := cat["id"].(string)
+
+	resp, product := doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-RPT-1", "name": "نوشابه", "baseUnitId": "unit-kg",
+		"costMethod": "moving_average", "categoryId": categoryID,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create product: %d (%v)", resp.StatusCode, product)
+	}
+	productID, _ := product["id"].(string)
+
+	// خرید ۱۰ @ ۵۰٬۰۰۰ و فروش ۴ @ ۸۰٬۰۰۰
+	if _, err := purchasing.New(f.db).Post(context.Background(), purchasing.PurchaseRequest{
+		SupplierID: f.supplierID, FinancialDate: testsupport.FinancialDate,
+		Items:     []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 50000}},
+		PaidTotal: 500000,
+	}); err != nil {
+		t.Fatalf("cannot purchase: %v", err)
+	}
+	resp, sale := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"customerId": f.customerID, "financialDate": testsupport.FinancialDate, "paidTotal": 320000,
+		"items": []map[string]any{{"productId": productID, "quantity": 4, "unitPrice": 80000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, sale)
+	}
+	saleID, _ := sale["saleId"].(string)
+	if resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("post sale: %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, rows := doJSONArray(t, f.srv.URL+"/api/reports/profit-by-category")
+	if resp.StatusCode != http.StatusOK || len(rows) == 0 {
+		t.Fatalf("profit by category: %d (%d rows)", resp.StatusCode, len(rows))
+	}
+	var drink map[string]any
+	for _, r := range rows {
+		if r["categoryName"] == "نوشیدنی" {
+			drink = r
+		}
+	}
+	if drink == nil {
+		t.Fatalf("category row missing: %v", rows)
+	}
+	if drink["revenue"].(float64) != 320000 {
+		t.Fatalf("expected revenue 320000, got %v", drink["revenue"])
+	}
+	if drink["cogs"].(float64) != 200000 {
+		t.Fatalf("expected cogs 200000, got %v", drink["cogs"])
+	}
+	if drink["grossProfit"].(float64) != 120000 {
+		t.Fatalf("expected profit 120000, got %v", drink["grossProfit"])
+	}
+
+	resp, months := doJSONArray(t, f.srv.URL+"/api/reports/monthly-sales")
+	if resp.StatusCode != http.StatusOK || len(months) == 0 {
+		t.Fatalf("monthly sales: %d (%d rows)", resp.StatusCode, len(months))
+	}
+	if months[0]["key"] == "" || months[0]["label"] == "" {
+		t.Fatalf("month key/label missing: %v", months[0])
+	}
+	if months[0]["revenue"].(float64) != 320000 {
+		t.Fatalf("expected monthly revenue 320000, got %v", months[0]["revenue"])
+	}
+}

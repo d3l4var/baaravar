@@ -33,6 +33,8 @@
 | تراز آزمایشی | reporting | `/api/reports/trial-balance` | گزارش‌ها | ✅ پیاده |
 | **ترازنامه** | reporting | `/api/reports/balance-sheet` | گزارش‌ها | ✅ پیاده |
 | فروش به تفکیک کالا | reporting | `/api/reports/product-sales` | گزارش‌ها | ✅ پیاده |
+| سود به تفکیک دسته | reporting | `/api/reports/profit-by-category` | گزارش‌ها | ✅ پیاده |
+| مقایسه ماهانه (شمسی) | reporting + core/jalali | `/api/reports/monthly-sales` | گزارش‌ها | ✅ پیاده |
 | فروش روزانه | reporting | `/api/reports/daily-sales` | گزارش‌ها | ✅ پیاده |
 | دفتر کل / ریز حساب | reporting | `/api/reports/ledger`، `/api/accounts` | گزارش‌ها | ✅ پیاده |
 | دوره مالی و اختتامیه | fiscal/closing | `/api/fiscal/*` | تنظیمات | ✅ پیاده |
