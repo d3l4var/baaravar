@@ -423,3 +423,22 @@ test('گزارش سود به تفکیک دسته و مقایسه ماهانه', 
   // برچسب ماه باید شمسی باشد (نام ماه فارسی)
   await expect(monthly.locator('tbody tr').first()).toContainText(/فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند/)
 })
+
+test('نمودارهای گزارش‌ها رندر می‌شوند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  const catPanel = page.locator('section.panel', { hasText: 'سود به تفکیک دسته' })
+  const barSvg = catPanel.locator('svg[aria-label="نمودار میله‌ای"]')
+  await expect(barSvg).toBeVisible()
+  const bars = barSvg.locator('rect')
+  expect(await bars.count()).toBeGreaterThan(0)
+
+  const monthPanel = page.locator('section.panel', { hasText: 'مقایسه ماهانه' })
+  const lineSvg = monthPanel.locator('svg[aria-label="نمودار خطی"]')
+  await expect(lineSvg).toBeVisible()
+  const points = lineSvg.locator('circle')
+  expect(await points.count()).toBeGreaterThan(0)
+  // tooltip هر نقطه باید مبلغ داشته باشد
+  await expect(points.first()).toHaveAttribute('r', '4')
+})

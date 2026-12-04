@@ -13,6 +13,8 @@ import {
   type TrialBalance,
 } from '../api'
 import { gregorianToJalali } from '../jalali'
+import BarChart from '../components/BarChart'
+import LineChart from '../components/LineChart'
 
 export default function Reports() {
   const [pnl, setPnl] = useState<PnL | null>(null)
@@ -247,7 +249,12 @@ export default function Reports() {
         {byCategory.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
         ) : (
-          <table>
+          <>
+            <BarChart
+              items={byCategory.map((c) => ({ label: c.categoryName, value: c.grossProfit }))}
+              format={rial}
+            />
+            <table>
             <thead>
               <tr>
                 <th>دسته</th>
@@ -269,6 +276,7 @@ export default function Reports() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </section>
 
@@ -277,7 +285,12 @@ export default function Reports() {
         {monthly.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
         ) : (
-          <table>
+          <>
+            <LineChart
+              points={monthly.map((m) => ({ label: m.label, value: m.revenue }))}
+              format={rial}
+            />
+            <table>
             <thead>
               <tr>
                 <th>ماه</th>
@@ -299,6 +312,7 @@ export default function Reports() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </section>
 
