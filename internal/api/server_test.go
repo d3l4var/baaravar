@@ -1050,3 +1050,92 @@ func TestPurchaseReturnEndpoint(t *testing.T) {
 		t.Fatal("over-return must not be accepted")
 	}
 }
+
+// API-021: واحدهای کالا و فروش بر حسب واحد غیرپایه از مسیر HTTP
+func TestProductUnitsAndNonBaseSale(t *testing.T) {
+	f := newFixture(t)
+
+	// کالا با واحد پایه گرم و بسته ۹۰۰ گرمی
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-API-21", "name": "شکر فله", "baseUnitId": "unit-gram",
+		"costMethod": "moving_average", "minStock": 0, "salePrice": 200,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create product: %d (%v)", resp.StatusCode, body)
+	}
+	bulkID, _ := body["id"].(string)
+	baseRow, _ := body["unitRowId"].(string)
+
+	// افزودن واحد بسته از طریق پایگاه‌داده (API افزودن واحد خارج از این دور است)
+	var pkgRowID string
+	if err := f.db.QueryRow(
+		`INSERT INTO product_units (id, product_id, unit_id, is_base, factor_numerator,
+		                            factor_denominator, is_active, created_at)
+		 VALUES ('pu-test-21', ?, 'unit-piece', 0, 900, 1, 1, 0) RETURNING id`, bulkID).
+		Scan(&pkgRowID); err != nil {
+		t.Fatalf("cannot insert package unit: %v", err)
+	}
+	if _, err := f.db.Exec(
+		`INSERT INTO product_prices (id, product_id, product_unit_id, price_type, amount,
+		                             valid_from, created_at)
+		 VALUES ('pp-test-21', ?, ?, 'sale', 150000, 0, 0)`, bulkID, pkgRowID); err != nil {
+		t.Fatalf("cannot insert package price: %v", err)
+	}
+
+	resp, units := doJSONArray(t, f.srv.URL+"/api/products/"+bulkID+"/units")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("units: expected 200, got %d", resp.StatusCode)
+	}
+	if len(units) != 2 {
+		t.Fatalf("expected 2 units, got %d", len(units))
+	}
+	if units[0]["isBase"] != true {
+		t.Fatalf("base unit must come first: %v", units[0])
+	}
+
+	// خرید ۵٬۰۰۰ گرم
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"productId": bulkID, "unitRowId": baseRow, "quantity": 5000, "unitPrice": 100,
+		}},
+		"paidTotal": 500000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("purchase: %d (%v)", resp.StatusCode, body)
+	}
+	purchaseID, _ := body["purchaseId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
+	}
+
+	// فروش ۲ بسته ۹۰۰ گرمی
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     300000,
+		"items": []map[string]any{{
+			"productId": bulkID, "unitRowId": pkgRowID, "quantity": 2, "unitPrice": 150000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
+	}
+	saleID, _ := body["saleId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
+	}
+	if body["total"].(float64) != 300000 || body["cost"].(float64) != 180000 {
+		t.Fatalf("unexpected sale result: %v", body)
+	}
+
+	// موجودی پایه: ۵٬۰۰۰ − ۱٬۸۰۰ = ۳٬۲۰۰
+	var qty int64
+	if err := f.db.QueryRow(`SELECT quantity_balance FROM stock_balances WHERE product_id = ?`, bulkID).
+		Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 3200 {
+		t.Fatalf("expected 3200 base units, got %d", qty)
+	}
+}

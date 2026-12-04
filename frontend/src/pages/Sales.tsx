@@ -1,9 +1,17 @@
 import { useRef, useState } from 'react'
-import { api, rial, type ProductMatch, type SaleItemInput, type SaleResult } from '../api'
+import {
+  api,
+  rial,
+  type ProductMatch,
+  type ProductUnit,
+  type SaleItemInput,
+  type SaleResult,
+} from '../api'
 
 interface CartLine extends SaleItemInput {
   name: string
   unitName: string
+  units: ProductUnit[]
 }
 
 function today(): string {
@@ -36,6 +44,9 @@ export default function Sales() {
         setError(`برای «${m.name}» قیمت فروش ثبت نشده است`)
         return
       }
+      // واحدهای کالا برای انتخاب در سطر (واحد پایه پیش‌فرض است)
+      const units = await api.productUnits(m.productId).catch(() => [] as ProductUnit[])
+      const base = units.find((u) => u.id === m.productUnitRowId) ?? units.find((u) => u.isBase)
       setCart((prev) => {
         const existing = prev.findIndex((l) => l.productId === m.productId)
         if (existing >= 0) {
@@ -47,8 +58,10 @@ export default function Sales() {
           ...prev,
           {
             productId: m.productId,
+            unitRowId: base?.id ?? m.productUnitRowId,
             name: m.name,
-            unitName: m.unitName,
+            unitName: base?.unitName ?? m.unitName,
+            units,
             quantity: 1,
             unitPrice: m.salePrice,
             lineDiscount: 0,
@@ -71,6 +84,22 @@ export default function Sales() {
     )
   }
 
+  // تغییر واحد سطر: قیمت پیش‌فرض همان واحد انتخاب می‌شود (اگر ثبت شده باشد)
+  function setUnit(productId: string, unitRowId: string) {
+    setCart((prev) =>
+      prev.map((l) => {
+        if (l.productId !== productId) return l
+        const u = l.units.find((x) => x.id === unitRowId)
+        return {
+          ...l,
+          unitRowId,
+          unitName: u?.unitName ?? l.unitName,
+          unitPrice: u && u.sellPrice > 0 ? u.sellPrice : l.unitPrice,
+        }
+      }),
+    )
+  }
+
   function remove(productId: string) {
     setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
@@ -84,8 +113,9 @@ export default function Sales() {
     try {
       const draft = await api.createSaleDraft({
         financialDate: today(),
-        items: cart.map(({ productId, quantity, unitPrice, lineDiscount }) => ({
+        items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
           productId,
+          unitRowId,
           quantity,
           unitPrice,
           lineDiscount,
@@ -160,7 +190,20 @@ export default function Sales() {
                         value={l.quantity}
                         onChange={(e) => setQty(l.productId, Number(e.target.value))}
                       />
-                      <span className="muted"> {l.unitName}</span>
+                      {l.units.length > 1 ? (
+                        <select
+                          value={l.unitRowId ?? ''}
+                          onChange={(e) => setUnit(l.productId, e.target.value)}
+                        >
+                          {l.units.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.unitName}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="muted"> {l.unitName}</span>
+                      )}
                     </td>
                     <td>{rial(l.unitPrice)}</td>
                     <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>

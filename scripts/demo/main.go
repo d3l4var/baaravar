@@ -131,6 +131,35 @@ func main() {
 		fail("دریافت از مشتری", err)
 	}
 
+	// کالای دوم با دو واحد: پایه «گرم» و بسته ۹۰۰ گرمی (برای نمایش انتخاب واحد)
+	bulk, err := products.New(db).Create(ctx, products.CreateRequest{
+		SKU: "SKU-DEMO-2", Name: "شکر فله", BaseUnitID: "unit-gram",
+		CostMethod: "moving_average", MinStock: 1000,
+		Barcodes: []products.BarcodeInput{{Barcode: "6260102345681", Type: "ean13"}},
+	})
+	if err != nil {
+		fail("ایجاد کالای فله", err)
+	}
+	pkgRowID, err := products.New(db).AddUnit(ctx, bulk.ID, "unit-piece", 900, 1, nil, nil)
+	if err != nil {
+		fail("افزودن واحد بسته", err)
+	}
+	if err := products.New(db).SetPrice(ctx, bulk.ID, pkgRowID, "sale", 150000, time.Now()); err != nil {
+		fail("قیمت بسته", err)
+	}
+	// قیمت واحد پایه (گرم) هم لازم است تا اسکن بارکد پایه قیمت داشته باشد
+	if err := products.New(db).SetPrice(ctx, bulk.ID, bulk.UnitRowID, "sale", 200, time.Now()); err != nil {
+		fail("قیمت گرم", err)
+	}
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: financialDate,
+		Items:         []purchasing.Item{{ProductID: bulk.ID, Quantity: 5000, UnitPrice: 100}},
+		PaidTotal:     500000,
+	}); err != nil {
+		fail("خرید کالای فله", err)
+	}
+
 	qty, value, err := costing.New(db).StockValue(ctx, productID)
 	if err != nil {
 		fail("محاسبه ارزش انبار", err)

@@ -23,10 +23,12 @@ import (
 
 // Item قلم فاکتور خرید
 type Item struct {
-	ProductID    string
-	Quantity     int64
-	UnitPrice    int64
-	LineDiscount int64
+	ProductID string
+	// ProductUnitID واحد انتخابی سطر؛ خالی = واحد پایه
+	ProductUnitID string
+	Quantity      int64 // مقدار در واحد انتخابی
+	UnitPrice     int64 // قیمت یک واحد انتخابی
+	LineDiscount  int64
 }
 
 // PurchaseRequest درخواست ثبت یا پیش‌نویس خرید
@@ -73,11 +75,12 @@ type purchaseTotals struct {
 }
 
 type purchaseItemRow struct {
-	id         string
-	product    string
-	quantity   int64
-	unitCost   int64
-	totalValue int64
+	id           string
+	product      string
+	quantity     int64
+	quantityBase int64
+	unitCost     int64
+	totalValue   int64
 }
 
 func (r PurchaseRequest) validate() (purchaseTotals, error) {
@@ -555,7 +558,11 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 		if err := requireDraftPurchase(ctx, tx, purchaseID); err != nil {
 			return err
 		}
-		name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, item.ProductID)
+		name, sku, _, _, err := s.productSnapshot(ctx, tx, item.ProductID)
+		if err != nil {
+			return err
+		}
+		unit, err := s.resolveUnit(ctx, tx, item.ProductID, item.ProductUnitID, item.Quantity)
 		if err != nil {
 			return err
 		}
@@ -573,8 +580,8 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?)`,
-			ids.New("pi"), purchaseID, order, item.ProductID, unitID, name, sku, unitName,
-			item.Quantity, item.Quantity, item.UnitPrice, item.LineDiscount, lineTotal,
+			ids.New("pi"), purchaseID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTotal,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert purchase item: %w", err)
@@ -738,7 +745,11 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	}
 
 	for i, it := range req.Items {
-		name, sku, unitID, unitName, err := s.productSnapshot(ctx, tx, it.ProductID)
+		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
+		if err != nil {
+			return "", "", err
+		}
+		unit, err := s.resolveUnit(ctx, tx, it.ProductID, it.ProductUnitID, it.Quantity)
 		if err != nil {
 			return "", "", err
 		}
@@ -750,8 +761,8 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?)`,
-			ids.New("pi"), purchaseID, i+1, it.ProductID, unitID, name, sku, unitName,
-			it.Quantity, it.Quantity, it.UnitPrice, it.LineDiscount, lineTotal, now,
+			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTotal, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert purchase item: %w", err)
 		}
@@ -830,7 +841,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 			EventID:            ev.EventID,
 			ProductID:          it.product,
 			FinancialDate:      date,
-			Quantity:           it.quantity,
+			Quantity:           it.quantityBase,
 			UnitCost:           it.unitCost,
 			TotalValue:         it.totalValue,
 			SourceDocumentID:   purchaseID,
@@ -849,7 +860,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		stockLines = append(stockLines, inventory.Line{
 			ProductID:     it.product,
 			LocationID:    mainLocation,
-			QuantityDelta: it.quantity,
+			QuantityDelta: it.quantityBase,
 		})
 	}
 
@@ -937,7 +948,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 
 func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) ([]purchaseItemRow, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, product_id, quantity, unit_price, line_discount, line_total
+		`SELECT id, product_id, quantity, quantity_base, unit_price, line_discount, line_total
 		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load purchase items: %w", err)
@@ -947,7 +958,8 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 	for rows.Next() {
 		var it purchaseItemRow
 		var unitPrice, lineDiscount, lineTotal int64
-		if err := rows.Scan(&it.id, &it.product, &it.quantity, &unitPrice, &lineDiscount, &lineTotal); err != nil {
+		if err := rows.Scan(&it.id, &it.product, &it.quantity, &it.quantityBase,
+			&unitPrice, &lineDiscount, &lineTotal); err != nil {
 			return nil, fmt.Errorf("cannot scan purchase item: %w", err)
 		}
 		// ارزش کل قلم (پس از تخفیف سطر) مبنای لایه ارزش‌گذاری است؛ بهای واحد
@@ -960,6 +972,53 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+// resolvedUnit نتیجه تبدیل مقدار یک سطر به واحد پایه
+type resolvedUnit struct {
+	UnitRowID      string
+	UnitName       string
+	QuantityInBase int64
+}
+
+// resolveUnit واحد انتخابی سطر را اعتبارسنجی و مقدار را به واحد پایه تبدیل می‌کند.
+func (s *Service) resolveUnit(ctx context.Context, tx *sql.Tx, productID, unitRowID string, quantity int64) (resolvedUnit, error) {
+	var (
+		rowID       string
+		unitName    string
+		numerator   int64
+		denominator int64
+	)
+	query := `SELECT pu.id, u.name, pu.factor_numerator, pu.factor_denominator
+	            FROM product_units pu
+	            JOIN units u ON u.id = pu.unit_id
+	           WHERE pu.product_id = ? AND pu.is_active = 1`
+	args := []any{productID}
+	if unitRowID != "" {
+		query += ` AND pu.id = ?`
+		args = append(args, unitRowID)
+	} else {
+		query += ` AND pu.is_base = 1`
+	}
+	if err := tx.QueryRowContext(ctx, query, args...).
+		Scan(&rowID, &unitName, &numerator, &denominator); err != nil {
+		if err == sql.ErrNoRows {
+			return resolvedUnit{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"واحد انتخابی برای این کالا معتبر نیست", unitRowID)
+		}
+		return resolvedUnit{}, fmt.Errorf("cannot resolve unit: %w", err)
+	}
+	if numerator <= 0 || denominator <= 0 {
+		return resolvedUnit{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"ضریب تبدیل واحد نامعتبر است")
+	}
+	scaled := quantity * numerator
+	if scaled%denominator != 0 {
+		return resolvedUnit{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مقدار با این واحد قابل تبدیل دقیق به واحد پایه نیست",
+			fmt.Sprintf("مقدار %d × %d ÷ %d", quantity, numerator, denominator))
+	}
+	return resolvedUnit{UnitRowID: rowID, UnitName: unitName, QuantityInBase: scaled / denominator}, nil
 }
 
 func (s *Service) productSnapshot(ctx context.Context, tx *sql.Tx, productID string) (name, sku, unitID, unitName string, err error) {

@@ -193,6 +193,48 @@ func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, e
 	return out, rows.Err()
 }
 
+// UnitRow یک واحد کالا برای انتخاب در سند
+type UnitRow struct {
+	ID          string `json:"id"`
+	UnitID      string `json:"unitId"`
+	UnitName    string `json:"unitName"`
+	IsBase      bool   `json:"isBase"`
+	Numerator   int64  `json:"factorNumerator"`
+	Denominator int64  `json:"factorDenominator"`
+	SellPrice   int64  `json:"sellPrice"`
+}
+
+// Units واحدهای فعال یک کالا را برمی‌گرداند (واحد پایه اول).
+func (s *Service) Units(ctx context.Context, productID string) ([]UnitRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT pu.id, pu.unit_id, u.name, pu.is_base, pu.factor_numerator, pu.factor_denominator,
+		        COALESCE((SELECT pr.amount FROM product_prices pr
+		                   WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
+		                     AND pr.valid_until IS NULL
+		                   ORDER BY pr.valid_from DESC LIMIT 1), 0)
+		   FROM product_units pu
+		   JOIN units u ON u.id = pu.unit_id
+		  WHERE pu.product_id = ? AND pu.is_active = 1
+		  ORDER BY pu.is_base DESC, u.name`, productID)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list product units: %w", err)
+	}
+	defer rows.Close()
+
+	out := []UnitRow{}
+	for rows.Next() {
+		var u UnitRow
+		var isBase int
+		if err := rows.Scan(&u.ID, &u.UnitID, &u.UnitName, &isBase, &u.Numerator,
+			&u.Denominator, &u.SellPrice); err != nil {
+			return nil, fmt.Errorf("cannot scan product unit: %w", err)
+		}
+		u.IsBase = isBase == 1
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // AddUnit واحد معامله‌پذیر جدید (مثلاً کارتن ۲۴ عددی) اضافه می‌کند.
 func (s *Service) AddUnit(ctx context.Context, productID, unitID string, numerator, denominator int64, sellPrice, purchasePrice *int64) (string, error) {
 	if numerator <= 0 || denominator <= 0 {

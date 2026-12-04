@@ -171,3 +171,27 @@ test('پشتیبان‌گیری از رابط کاربری', async ({ page }) =>
   await expect(panel.locator('.alert.ok')).toContainText('پشتیبان ساخته شد')
   await expect(panel.locator('table tbody tr').first()).toBeVisible()
 })
+
+test('انتخاب واحد غیرپایه در فروش', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  // کالای «شکر فله» با واحد پایه گرم و بسته ۹۰۰ گرمی
+  await page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید').fill('6260102345681')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  const row = page.locator('table tbody tr').first()
+  await expect(row).toContainText('شکر فله')
+
+  // انتخابگر واحد باید دو گزینه داشته باشد
+  const unitSelect = row.locator('select')
+  await expect(unitSelect).toBeVisible()
+  const options = await unitSelect.locator('option').allInnerTexts()
+  expect(options.length).toBe(2)
+  expect(options).toContain('گرم')
+  expect(options).toContain('عدد')
+
+  // انتخاب واحد بسته و بررسی تغییر قیمت به قیمت بسته
+  await unitSelect.selectOption({ label: 'عدد' })
+  await expect(row).toContainText('150٬000')
+})

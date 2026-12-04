@@ -44,7 +44,11 @@ export interface ProductMatch {
   productId: string
   sku: string
   name: string
+  productUnitRowId: string
+  unitId: string
   unitName: string
+  factorNumerator: number
+  factorDenominator: number
   salePrice: number
   hasPrice: boolean
 }
@@ -74,6 +78,16 @@ export interface CashResult {
   allocated: number
   unallocated: number
   prepaymentId?: string
+}
+
+export interface ProductUnit {
+  id: string
+  unitId: string
+  unitName: string
+  isBase: boolean
+  factorNumerator: number
+  factorDenominator: number
+  sellPrice: number
 }
 
 export interface Unit {
@@ -211,6 +225,7 @@ export interface PurchaseResult {
 
 export interface SaleItemInput {
   productId: string
+  unitRowId?: string
   quantity: number
   unitPrice: number
   lineDiscount: number
@@ -319,6 +334,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   units: () => request<Unit[]>('/api/units'),
+  productUnits: (productId: string) =>
+    request<ProductUnit[]>(`/api/products/${productId}/units`),
   backups: () => request<BackupInfo[]>('/api/backup'),
   createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),

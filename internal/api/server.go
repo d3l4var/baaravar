@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/products", s.handleListProducts)
 	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
+	mux.HandleFunc("GET /api/products/{id}/units", s.handleProductUnits)
 	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
 	mux.HandleFunc("GET /api/units", s.handleUnits)
 	mux.HandleFunc("POST /api/products/{id}/prices", s.handleSetPrice)
@@ -428,6 +429,15 @@ func (s *Server) handleCashAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, accounts)
 }
 
+func (s *Server) handleProductUnits(w http.ResponseWriter, r *http.Request) {
+	units, err := s.prod.Units(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, units)
+}
+
 func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	m, err := s.prod.LookupByBarcode(r.Context(), r.PathValue("barcode"))
 	if err != nil {
@@ -511,6 +521,7 @@ func (s *Server) handleLowStock(w http.ResponseWriter, r *http.Request) {
 
 type itemPayload struct {
 	ProductID    string `json:"productId"`
+	UnitRowID    string `json:"unitRowId"`
 	Quantity     int64  `json:"quantity"`
 	UnitPrice    int64  `json:"unitPrice"`
 	LineDiscount int64  `json:"lineDiscount"`
@@ -528,8 +539,8 @@ func toSaleItems(items []itemPayload) []sales.Item {
 	out := make([]sales.Item, 0, len(items))
 	for _, it := range items {
 		out = append(out, sales.Item{
-			ProductID: it.ProductID, Quantity: it.Quantity,
-			UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount,
+			ProductID: it.ProductID, ProductUnitID: it.UnitRowID,
+			Quantity: it.Quantity, UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount,
 		})
 	}
 	return out
