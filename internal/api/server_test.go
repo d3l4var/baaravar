@@ -1188,3 +1188,101 @@ func TestProductSalesReport(t *testing.T) {
 		t.Fatalf("expected no returns, got %v", row["returns"])
 	}
 }
+
+// API-023: ثبت هزینه و اثر آن بر صندوق و سود و زیان
+func TestExpenseEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	// تأمین نقدینگی صندوق با یک دریافت
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 200000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("receipt: %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, accounts := doJSONArray(t, f.srv.URL+"/api/cash/accounts")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cash accounts: %d", resp.StatusCode)
+	}
+	var cashBalance float64
+	for _, a := range accounts {
+		if a["id"] == "cash-main" {
+			cashBalance = a["balance"].(float64)
+		}
+	}
+	if cashBalance < 100000 {
+		t.Fatalf("expected funded cash box, got %v", cashBalance)
+	}
+
+	resp, list := doJSONArray(t, f.srv.URL+"/api/expense-accounts")
+	if resp.StatusCode != http.StatusOK || len(list) == 0 {
+		t.Fatalf("expense accounts: %d (%d rows)", resp.StatusCode, len(list))
+	}
+
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+		"expenseAccountCode": "5101",
+		"cashAccountId":      "cash-main",
+		"amount":             50000,
+		"financialDate":      testsupport.FinancialDate,
+		"description":        "اجاره مغازه",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create expense: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	if body["documentNo"] == "" {
+		t.Fatalf("expense must have a document number: %v", body)
+	}
+
+	// صندوق ۵۰٬۰۰۰ کم شده است
+	_, accounts = doJSONArray(t, f.srv.URL+"/api/cash/accounts")
+	for _, a := range accounts {
+		if a["id"] == "cash-main" {
+			if a["balance"].(float64) != cashBalance-50000 {
+				t.Fatalf("expected cash %v, got %v", cashBalance-50000, a["balance"])
+			}
+		}
+	}
+
+	// در سود و زیان به‌عنوان هزینه عملیاتی دیده می‌شود
+	resp, pnl := doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/pnl", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pnl: %d", resp.StatusCode)
+	}
+	if pnl["operatingExpenses"].(float64) < 50000 {
+		t.Fatalf("expected operating expenses >= 50000, got %v", pnl["operatingExpenses"])
+	}
+	expectedNet := pnl["grossProfit"].(float64) - pnl["operatingExpenses"].(float64)
+	if pnl["netProfit"].(float64) != expectedNet {
+		t.Fatalf("net profit must equal gross - operating: %v vs %v", pnl["netProfit"], expectedNet)
+	}
+
+	// فهرست هزینه‌ها
+	resp, rows := doJSONArray(t, f.srv.URL+"/api/expenses")
+	if resp.StatusCode != http.StatusOK || len(rows) != 1 {
+		t.Fatalf("expected 1 expense, got %d", len(rows))
+	}
+
+	// مبلغ بیش از موجودی صندوق → رد
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+		"expenseAccountCode": "5101",
+		"cashAccountId":      "cash-main",
+		"amount":             999999999,
+		"financialDate":      testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expense exceeding cash: expected 400, got %d", resp.StatusCode)
+	}
+
+	// حساب غیرهزینه (مثلاً صندوق ۱۱۰۱) → رد
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+		"expenseAccountCode": "1101",
+		"cashAccountId":      "cash-main",
+		"amount":             1000,
+		"financialDate":      testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("non-expense account: expected 400, got %d", resp.StatusCode)
+	}
+}

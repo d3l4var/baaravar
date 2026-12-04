@@ -30,6 +30,9 @@ const (
 	EventTypeCashReceived EventType = "cash.received"
 	EventTypeCashPaid     EventType = "cash.paid"
 
+	// رویدادهای هزینه
+	EventTypeExpenseRecorded EventType = "expense.recorded"
+
 	// رویدادهای ارزش‌گذاری
 	EventTypeInventoryRevalued EventType = "inventory.revalued"
 	EventTypeCostMethodChanged EventType = "cost.method_changed"
@@ -89,6 +92,7 @@ func (et EventType) IsValid() bool {
 		EventTypePurchasePosted, EventTypePurchaseReceived, EventTypePurchaseReturned,
 		EventTypeStockAdjusted,
 		EventTypeCashReceived, EventTypeCashPaid,
+		EventTypeExpenseRecorded,
 		EventTypeInventoryRevalued, EventTypeCostMethodChanged,
 		EventTypeFiscalPeriodClosed:
 		return true
@@ -116,6 +120,8 @@ func (et EventType) AllowedEffects() []string {
 		return []string{"cash_transaction", "receivable_allocation", "journal_entry"}
 	case EventTypeCashPaid:
 		return []string{"cash_transaction", "payable_allocation", "journal_entry"}
+	case EventTypeExpenseRecorded:
+		return []string{"expense_document", "cash_transaction", "journal_entry"}
 	case EventTypeInventoryRevalued:
 		return []string{"cost_revaluation", "journal_entry"}
 	case EventTypeCostMethodChanged:

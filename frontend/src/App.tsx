@@ -6,6 +6,7 @@ import Purchases from './pages/Purchases'
 import Products from './pages/Products'
 import Contacts from './pages/Contacts'
 import Cash from './pages/Cash'
+import Expenses from './pages/Expenses'
 import Settings from './pages/Settings'
 import Reports from './pages/Reports'
 import { todayJalali } from './jalali'
@@ -19,6 +20,7 @@ type Tab =
   | 'products'
   | 'contacts'
   | 'cash'
+  | 'expenses'
   | 'settings'
   | 'reports'
 
@@ -30,6 +32,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'products', label: 'کالاها و انبار' },
   { id: 'contacts', label: 'طرف حساب‌ها' },
   { id: 'cash', label: 'صندوق و بانک' },
+  { id: 'expenses', label: 'هزینه‌ها' },
   { id: 'settings', label: 'تنظیمات' },
   { id: 'reports', label: 'گزارش‌ها' },
 ]
@@ -69,6 +72,7 @@ export default function App() {
         {tab === 'products' && <Products />}
         {tab === 'contacts' && <Contacts />}
         {tab === 'cash' && <Cash />}
+        {tab === 'expenses' && <Expenses />}
         {tab === 'settings' && <Settings />}
         {tab === 'reports' && <Reports />}
         </ErrorBoundary>

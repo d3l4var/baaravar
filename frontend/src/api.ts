@@ -194,6 +194,22 @@ export interface BackupInfo {
   integrityOk?: boolean
 }
 
+export interface ExpenseAccount {
+  code: string
+  name: string
+}
+
+export interface ExpenseItem {
+  expenseId: string
+  documentNo: string
+  financialDate: string
+  accountCode: string
+  accountName: string
+  cashAccount: string
+  amount: number
+  description?: string
+}
+
 export interface Setting {
   category: string
   key: string
@@ -350,6 +366,25 @@ export const api = {
   units: () => request<Unit[]>('/api/units'),
   productUnits: (productId: string) =>
     request<ProductUnit[]>(`/api/products/${productId}/units`),
+  expenses: (params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<ExpenseItem[]>(`/api/expenses${suffix ? `?${suffix}` : ''}`)
+  },
+  expenseAccounts: () => request<ExpenseAccount[]>('/api/expense-accounts'),
+  createExpense: (payload: {
+    expenseAccountCode: string
+    cashAccountId: string
+    amount: number
+    financialDate: string
+    description?: string
+  }) =>
+    request<{ expenseId: string; documentNo: string; amount: number }>('/api/expenses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   backups: () => request<BackupInfo[]>('/api/backup'),
   createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),

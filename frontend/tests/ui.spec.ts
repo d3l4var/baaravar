@@ -11,7 +11,8 @@ test('صفحه اصلی رندر می‌شود و ناوبری کامل است',
 
   // همه زبانه‌ها باید رندر شوند
   const tabs = page.locator('nav.tabs button')
-  await expect(tabs).toHaveCount(9)
+  await expect(tabs).toHaveCount(10)
+  await expect(page.getByRole('button', { name: 'هزینه‌ها' })).toBeVisible()
   await expect(tabs.first()).toHaveText('داشبورد')
 
   // داشبورد باید کارت‌های واقعی داشته باشد (نه صفحه خالی)
@@ -207,4 +208,23 @@ test('گزارش فروش خالص به تفکیک کالا', async ({ page }) =
   await expect(row).toContainText('SKU-')
   // وضعیت بهای تمام‌شده باید یکی از سه حالت باشد
   await expect(row.locator('.badge')).toBeVisible()
+})
+
+test('ثبت هزینه و کسر از صندوق', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'هزینه‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'ثبت هزینه' })
+  await expect(panel).toBeVisible()
+
+  const before = await page.locator('section.panel', { hasText: 'ثبت هزینه' }).count()
+  expect(before).toBeGreaterThan(0)
+
+  await panel.locator('input[type="number"]').fill('25000')
+  await panel.locator('input[placeholder*="شرح"]').fill('آزمون هزینه')
+  await panel.getByRole('button', { name: 'ثبت هزینه' }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
+  const table = page.locator('section.panel', { hasText: 'تعداد هزینه' })
+  await expect(table.locator('tbody tr').first()).toContainText('آزمون هزینه')
 })

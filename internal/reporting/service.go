@@ -30,6 +30,10 @@ type PnL struct {
 	GrossProfit     int64  `json:"grossProfit"`     // سود ناخالص
 	ProvisionalCost int64  `json:"provisionalCost"` // بهای موقت حل‌نشده
 	HasProvisional  bool   `json:"hasProvisional"`
+	// هزینه‌های عملیاتی (حساب‌های 51xx و 52xx به‌جز بهای کالای فروش‌رفته)
+	OperatingExpenses int64 `json:"operatingExpenses"`
+	// سود عملیاتی = سود ناخالص − هزینه‌های عملیاتی
+	NetProfit int64 `json:"netProfit"`
 }
 
 // normalizeRange بازه خالی را به کل زمان تبدیل می‌کند.
@@ -70,6 +74,24 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	}
 	p.ProvisionalCost = provisional
 	p.HasProvisional = count > 0
+
+	// هزینه‌های عملیاتی از همه حساب‌های نوع expense به‌جز ۵۰۰۱ (بهای کالای
+	// فروش‌رفته که در سود ناخالص آمده) محاسبه می‌شود.
+	var operating int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		   JOIN accounts a ON a.code = jl.account_code
+		  WHERE je.status = 'posted'
+		    AND je.source_event_type <> 'fiscal_period.closed'
+		    AND a.account_type = 'expense'
+		    AND jl.account_code <> '5001'
+		    AND je.financial_date >= ? AND je.financial_date <= ?`, from, to).Scan(&operating); err != nil {
+		return PnL{}, fmt.Errorf("cannot compute operating expenses: %w", err)
+	}
+	p.OperatingExpenses = operating
+	p.NetProfit = p.GrossProfit - operating
 	return p, nil
 }
 

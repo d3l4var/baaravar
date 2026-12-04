@@ -25,6 +25,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/expenses"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -46,6 +47,7 @@ type Server struct {
 	cont      *contacts.Service
 	set       *settings.Service
 	bk        *backup.Service
+	exp       *expenses.Service
 	backupDir string
 }
 
@@ -62,6 +64,7 @@ func New(db *sql.DB) *Server {
 		cont:      contacts.New(db),
 		set:       settings.New(db),
 		bk:        backup.New(db, "api"),
+		exp:       expenses.New(db),
 		backupDir: backup.DefaultDir(),
 	}
 }
@@ -131,6 +134,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
+
+	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
+	mux.HandleFunc("POST /api/expenses", s.handleCreateExpense)
+	mux.HandleFunc("GET /api/expense-accounts", s.handleExpenseAccounts)
 
 	mux.HandleFunc("GET /api/backup", s.handleListBackups)
 	mux.HandleFunc("POST /api/backup", s.handleCreateBackup)
@@ -355,6 +362,53 @@ func (s *Server) handleSetPrice(w http.ResponseWriter, r *http.Request) {
 		"priceType": payload.PriceType,
 		"amount":    payload.Amount,
 	})
+}
+
+func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request) {
+	items, err := s.exp.List(r.Context(), r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+type expensePayload struct {
+	ExpenseAccountCode string `json:"expenseAccountCode"`
+	CashAccountID      string `json:"cashAccountId"`
+	Amount             int64  `json:"amount"`
+	FinancialDate      string `json:"financialDate"`
+	ContactID          string `json:"contactId"`
+	Description        string `json:"description"`
+}
+
+func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
+	var payload expensePayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.exp.Create(r.Context(), expenses.Request{
+		ExpenseAccountCode: payload.ExpenseAccountCode,
+		CashAccountID:      payload.CashAccountID,
+		Amount:             payload.Amount,
+		FinancialDate:      payload.FinancialDate,
+		ContactID:          payload.ContactID,
+		Description:        payload.Description,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handleExpenseAccounts(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.exp.ExpenseAccounts(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, accounts)
 }
 
 func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
