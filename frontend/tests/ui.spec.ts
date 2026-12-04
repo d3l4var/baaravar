@@ -47,7 +47,7 @@ test('فهرست فاکتورها و جزئیات سند کار می‌کند', 
   // کلیک روی ردیف → جزئیات سند
   await rows.first().click()
   await expect(page.locator('.print-area')).toBeVisible()
-  await expect(page.locator('.print-area h2')).toContainText(firstDoc)
+  await expect(page.locator('.print-area h2:not(.shop-name)').first()).toContainText(firstDoc)
   await expect(page.locator('.print-area table tbody tr').first()).toBeVisible()
 })
 
@@ -269,4 +269,21 @@ test('ثبت موجودی اولیه و تعدیل انبار', async ({ page })
 
   await expect(page.locator('.alert.ok')).toContainText('تعدیل انبار ثبت شد')
   await expect(panel.locator('tbody tr').first()).toContainText('آزمون موجودی اولیه')
+})
+
+test('سربرگ فاکتور و حالت چاپ', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+
+  await page.locator('table tbody tr').first().click()
+  const panel = page.locator('section.print-area')
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.shop-name')).toHaveText('فروشگاه من')
+  await expect(panel).toContainText('مهر و امضای فروشنده')
+
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('nav.tabs')).toBeHidden()
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.shop-name')).toBeVisible()
+  await page.emulateMedia({ media: 'screen' })
 })

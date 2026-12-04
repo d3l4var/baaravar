@@ -59,6 +59,7 @@ export default function Invoices() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<DetailView | null>(null)
+  const [shop, setShop] = useState({ name: 'فروشگاه من', phone: '', address: '' })
 
   function load(nextKind: Kind, q: string, drafts: boolean) {
     setLoading(true)
@@ -105,6 +106,21 @@ export default function Invoices() {
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false))
   }
+
+  useEffect(() => {
+    api
+      .settings()
+      .then((list) => {
+        const map: Record<string, string> = {}
+        for (const s of Array.isArray(list) ? list : []) map[`${s.category}.${s.key}`] = s.value
+        setShop({
+          name: map['general.shop_name'] || 'فروشگاه من',
+          phone: map['general.shop_phone'] || '',
+          address: map['general.shop_address'] || '',
+        })
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     load(kind, '', false)
@@ -274,7 +290,26 @@ export default function Invoices() {
 
       {detail && (
         <section className="panel print-area">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="invoice-head">
+            <div>
+              <h2 className="shop-name">{shop.name}</h2>
+              {shop.phone && <p className="muted">{shop.phone}</p>}
+              {shop.address && <p className="muted">{shop.address}</p>}
+            </div>
+            <div className="invoice-meta">
+              <div>
+                <strong>
+                  {detail.title} {detail.documentNo}
+                </strong>
+              </div>
+              <div>تاریخ: {gregorianToJalali(detail.financialDate)}</div>
+              <div>
+                {partyLabel}: {detail.party}
+              </div>
+              {detail.status === 'draft' && <div className="draft-mark">پیش‌نویس</div>}
+            </div>
+          </div>
+          <div className="row no-print" style={{ justifyContent: 'space-between' }}>
             <h2>
               {detail.title} {detail.documentNo}
             </h2>
@@ -327,6 +362,10 @@ export default function Invoices() {
             </div>
             <div>پرداختی: {rial(detail.paid)}</div>
             <div>مانده: {rial(detail.due)}</div>
+          </div>
+          <div className="invoice-sign">
+            <div>مهر و امضای فروشنده</div>
+            <div>امضای خریدار</div>
           </div>
         </section>
       )}

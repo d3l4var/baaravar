@@ -28,9 +28,29 @@ import (
 var version = "0.0.1-dev"
 
 const (
-	dbPath        = "data/baravar.db"
+	defaultDBPath = "data/baravar.db"
 	migrationsDir = "migrations"
 )
+
+// dbPath مسیر دیتابیس را از --db یا BARAVAR_DATA_DIR تعیین می‌کند.
+// اولویت: --db > BARAVAR_DATA_DIR/baravar.db > data/baravar.db
+var dbPath = resolveDBPath()
+
+func resolveDBPath() string {
+	args := os.Args[1:]
+	for i, a := range args {
+		if a == "--db" && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, "--db="); ok {
+			return v
+		}
+	}
+	if dir := os.Getenv("BARAVAR_DATA_DIR"); dir != "" {
+		return filepath.Join(dir, "baravar.db")
+	}
+	return defaultDBPath
+}
 
 func main() {
 	if len(os.Args) < 2 {

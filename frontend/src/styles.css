@@ -312,6 +312,59 @@ tr.clickable:hover {
   background: rgba(0, 0, 0, 0.03);
 }
 
+/* --- سربرگ فاکتور --- */
+.invoice-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  border-bottom: 2px solid #333;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+.invoice-head .shop-name {
+  margin: 0 0 4px;
+}
+
+.invoice-head .muted {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.invoice-meta {
+  text-align: left;
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.draft-mark {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px dashed #b45309;
+  color: #b45309;
+  border-radius: 4px;
+  font-size: 0.8rem;
+}
+
+.invoice-sign {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 32px;
+  padding-top: 8px;
+  gap: 24px;
+}
+
+.invoice-sign div {
+  flex: 1;
+  border-top: 1px dashed #999;
+  padding-top: 6px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: #555;
+}
+
 @media print {
   .topbar,
   .no-print,
@@ -324,9 +377,28 @@ tr.clickable:hover {
     border: none;
     box-shadow: none;
     padding: 0;
+    margin: 0;
+  }
+
+  .print-area table {
+    font-size: 11pt;
+  }
+
+  .print-area tr {
+    page-break-inside: avoid;
+  }
+
+  .print-area thead {
+    display: table-header-group;
   }
 
   body {
     background: #fff;
+    color: #000;
   }
+}
+
+@page {
+  size: A5 landscape;
+  margin: 8mm;
 }
