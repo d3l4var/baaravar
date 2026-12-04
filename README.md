@@ -4,6 +4,8 @@
 
 **تک‌کاربره · ماژولار · مخصوص بازار ایران · سبک و سریع · Local-First**
 
+[![CI](https://github.com/d3l4var/baaravar/actions/workflows/ci.yml/badge.svg)](https://github.com/d3l4var/baaravar/actions/workflows/ci.yml)
+
 ---
 
 ## معرفی
