@@ -440,7 +440,11 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 			rows.Close()
 			return fmt.Errorf("cannot scan draft item: %w", err)
 		}
-		subtotal += qty * price
+		lineGross, err := money.MulInt64(qty, price)
+		if err != nil {
+			return err
+		}
+		subtotal += lineGross
 		discount += lineDiscount
 		count++
 	}

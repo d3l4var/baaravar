@@ -5,7 +5,9 @@
 package sqlite
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,10 +155,18 @@ func (m *Migrator) Up() error {
 	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند
 	for _, file := range files {
 		if info, ok := applied[file.Version]; ok {
-			if want := simpleChecksum(file.Content); info.Checksum != want {
+			if !checksumMatches(info.Checksum, file.Content) {
 				return fmt.Errorf(
 					"migration %04d (%s) changed after it was applied: checksum mismatch (stored %s, actual %s)",
-					file.Version, file.Name, info.Checksum, want)
+					file.Version, file.Name, info.Checksum, checksumOf(file.Content))
+			}
+			// ارتقای checksum قدیمی به SHA-256 پس از تأیید صحت
+			if !strings.HasPrefix(info.Checksum, checksumPrefix) {
+				if _, err := m.db.Exec(
+					`UPDATE schema_migrations SET checksum = ? WHERE version = ?`,
+					checksumOf(file.Content), file.Version); err != nil {
+					return fmt.Errorf("cannot upgrade migration checksum: %w", err)
+				}
 			}
 		}
 	}
@@ -326,7 +336,7 @@ func (m *Migrator) executeMigration(file migrationFile) error {
 	}
 
 	// ثبت در schema_migrations (داخل همان تراکنش)
-	checksum := simpleChecksum(file.Content)
+	checksum := checksumOf(file.Content)
 	_, err = tx.Exec(
 		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
 		file.Version, file.Name, currentTimestamp(), checksum,
@@ -345,7 +355,7 @@ func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
 	if _, err := m.db.Exec(file.Content); err != nil {
 		return fmt.Errorf("SQL execution failed (no-transaction migration): %w", err)
 	}
-	checksum := simpleChecksum(file.Content)
+	checksum := checksumOf(file.Content)
 	if _, err := m.db.Exec(
 		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
 		file.Version, file.Name, currentTimestamp(), checksum,
@@ -355,13 +365,33 @@ func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
 	return nil
 }
 
-// simpleChecksum یک checksum ساده برای محتوای Migration
-func simpleChecksum(content string) string {
+// checksumPrefix نشانه الگوریتم SHA-256 در ستون checksum است.
+// مقادیر قدیمی بدون پیشوند، با الگوریتم legacy بررسی می‌شوند و پس از
+// تأیید، به SHA-256 ارتقا می‌یابند.
+const checksumPrefix = "sha256:"
+
+// checksumOf محتوای Migration را با SHA-256 خلاصه می‌کند.
+func checksumOf(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return checksumPrefix + hex.EncodeToString(sum[:])
+}
+
+// legacyChecksum الگوریتم قدیمی (uint32 با ضریب ۳۱) برای سازگاری با
+// دیتابیس‌هایی که پیش از این تغییر ساخته شده‌اند.
+func legacyChecksum(content string) string {
 	hash := uint32(0)
 	for _, c := range content {
 		hash = hash*31 + uint32(c)
 	}
 	return fmt.Sprintf("%x", hash)
+}
+
+// checksumMatches بررسی می‌کند checksum ذخیره‌شده با محتوا می‌خواند یا نه.
+func checksumMatches(stored, content string) bool {
+	if strings.HasPrefix(stored, checksumPrefix) {
+		return stored == checksumOf(content)
+	}
+	return stored == legacyChecksum(content)
 }
 
 // currentTimestamp زمان فعلی به میلی‌ثانیه (UTC)

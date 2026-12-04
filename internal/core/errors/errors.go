@@ -5,6 +5,7 @@
 package errors
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -80,9 +81,10 @@ func Wrap(code Code, message string, err error) *DomainError {
 	return &DomainError{Code: code, Message: message, Err: err}
 }
 
-// Is بررسی نوع خطا
+// Is بررسی می‌کند خطا (یا هر خطای بسته‌بندی‌شده با %w) کد مشخصی دارد.
 func Is(err error, code Code) bool {
-	if de, ok := err.(*DomainError); ok {
+	var de *DomainError
+	if errors.As(err, &de) {
 		return de.Code == code
 	}
 	return false
