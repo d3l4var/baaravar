@@ -228,3 +228,28 @@ test('ثبت هزینه و کسر از صندوق', async ({ page }) => {
   const table = page.locator('section.panel', { hasText: 'تعداد هزینه' })
   await expect(table.locator('tbody tr').first()).toContainText('آزمون هزینه')
 })
+
+test('ترازنامه در گزارش‌ها متوازن است', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'ترازنامه' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.badge')).toHaveText('متوازن')
+  await expect(panel).toContainText('جمع دارایی‌ها')
+  await expect(panel).toContainText('جمع حقوق مالکانه')
+})
+
+test('گردش کالا با مانده تجمعی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها' }).click()
+
+  await page.getByRole('button', { name: 'گردش کالا' }).first().click()
+
+  const panel = page.locator('section.panel', { hasText: 'گردش کالا —' })
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('مانده پایان')
+  const rows = panel.locator('table tbody tr')
+  await expect(rows.first()).toBeVisible()
+  await expect(rows.first().locator('td').nth(4)).not.toHaveText('')
+})

@@ -8,6 +8,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 )
 
 // Service سرویس گزارش‌گیری
@@ -383,4 +385,194 @@ func (s *Service) DailySales(ctx context.Context, from, to string) ([]SalesDaily
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// ============================================================
+// ترازنامه
+// ============================================================
+
+// BalanceSheetLine یک ردیف ترازنامه
+type BalanceSheetLine struct {
+	Code   string `json:"code"`
+	Name   string `json:"name"`
+	Amount int64  `json:"amount"`
+}
+
+// BalanceSheet ترازنامه در تاریخ مشخص
+type BalanceSheet struct {
+	AsOf             string             `json:"asOf"`
+	Assets           []BalanceSheetLine `json:"assets"`
+	Liabilities      []BalanceSheetLine `json:"liabilities"`
+	Equity           []BalanceSheetLine `json:"equity"`
+	TotalAssets      int64              `json:"totalAssets"`
+	TotalLiabilities int64              `json:"totalLiabilities"`
+	TotalEquity      int64              `json:"totalEquity"`
+	// سود (زیان) دوره جاری که هنوز بسته نشده و به حقوق مالکانه اضافه می‌شود
+	CurrentProfit int64 `json:"currentProfit"`
+	// آیا دارایی‌ها با بدهی‌ها + حقوق مالکانه برابر است
+	Balanced bool `json:"balanced"`
+}
+
+// BalanceSheet محاسبه ترازنامه تا تاریخ asOf.
+func (s *Service) BalanceSheet(ctx context.Context, asOf string) (BalanceSheet, error) {
+	if asOf == "" {
+		asOf = "9999-12-31"
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT a.code, a.name, a.account_type, a.nature,
+		        COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
+		   FROM accounts a
+		   JOIN journal_lines jl ON jl.account_code = a.code
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE a.level >= 2
+		    AND je.status = 'posted'
+		    AND je.financial_date <= ?
+		  GROUP BY a.code, a.name, a.account_type, a.nature
+		  ORDER BY a.code`, asOf)
+	if err != nil {
+		return BalanceSheet{}, fmt.Errorf("cannot query balance sheet: %w", err)
+	}
+	defer rows.Close()
+
+	bs := BalanceSheet{AsOf: asOf, Assets: []BalanceSheetLine{},
+		Liabilities: []BalanceSheetLine{}, Equity: []BalanceSheetLine{}}
+	var revenue, expenses int64
+
+	for rows.Next() {
+		var code, name, accountType, nature string
+		var debit, credit int64
+		if err := rows.Scan(&code, &name, &accountType, &nature, &debit, &credit); err != nil {
+			return BalanceSheet{}, fmt.Errorf("cannot scan balance sheet row: %w", err)
+		}
+		switch accountType {
+		case "asset":
+			if amount := debit - credit; amount != 0 {
+				bs.Assets = append(bs.Assets, BalanceSheetLine{code, name, amount})
+				bs.TotalAssets += amount
+			}
+		case "liability":
+			if amount := credit - debit; amount != 0 {
+				bs.Liabilities = append(bs.Liabilities, BalanceSheetLine{code, name, amount})
+				bs.TotalLiabilities += amount
+			}
+		case "equity":
+			if amount := credit - debit; amount != 0 {
+				bs.Equity = append(bs.Equity, BalanceSheetLine{code, name, amount})
+				bs.TotalEquity += amount
+			}
+		case "revenue":
+			revenue += credit - debit
+		case "contra_revenue":
+			revenue -= debit - credit
+		case "cost", "expense":
+			expenses += debit - credit
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return BalanceSheet{}, fmt.Errorf("cannot iterate balance sheet: %w", err)
+	}
+
+	bs.CurrentProfit = revenue - expenses
+	bs.Balanced = bs.TotalAssets == bs.TotalLiabilities+bs.TotalEquity+bs.CurrentProfit
+	return bs, nil
+}
+
+// ============================================================
+// گردش کالا (کارتکس)
+// ============================================================
+
+// StockMovementLine یک سطر گردش کالا
+type StockMovementLine struct {
+	Date           string `json:"date"`
+	DocumentType   string `json:"documentType"`
+	DocumentNo     string `json:"documentNo"`
+	Location       string `json:"location"`
+	Quantity       int64  `json:"quantity"`
+	RunningBalance int64  `json:"runningBalance"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+// StockCardex گردش یک کالا در بازه
+type StockCardex struct {
+	ProductID  string              `json:"productId"`
+	SKU        string              `json:"sku"`
+	Name       string              `json:"name"`
+	Unit       string              `json:"unit"`
+	OpeningQty int64               `json:"openingQty"`
+	Lines      []StockMovementLine `json:"lines"`
+	ClosingQty int64               `json:"closingQty"`
+	TotalIn    int64               `json:"totalIn"`
+	TotalOut   int64               `json:"totalOut"`
+}
+
+// StockCardex گردش کالا را با مانده تجمعی برمی‌گرداند.
+func (s *Service) StockCardex(ctx context.Context, productID, from, to string) (StockCardex, error) {
+	var c StockCardex
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT p.id, p.sku, p.name, COALESCE(u.name, '')
+		   FROM products p LEFT JOIN units u ON u.id = p.base_unit_id
+		  WHERE p.id = ?`, productID).Scan(&c.ProductID, &c.SKU, &c.Name, &c.Unit); err != nil {
+		if err == sql.ErrNoRows {
+			return StockCardex{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound,
+				"کالا یافت نشد", productID)
+		}
+		return StockCardex{}, fmt.Errorf("cannot load product: %w", err)
+	}
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+
+	// مانده ابتدای بازه
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(sm.quantity_delta), 0)
+		   FROM stock_movements sm
+		   JOIN stock_documents sd ON sd.id = sm.stock_document_id
+		  WHERE sm.product_id = ? AND sd.document_status = 'posted'
+		    AND sd.financial_date < ?`, productID, from).Scan(&c.OpeningQty); err != nil {
+		return StockCardex{}, fmt.Errorf("cannot compute opening balance: %w", err)
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT sd.financial_date, sd.document_type,
+		        COALESCE(sa.document_no, pu.document_no, ''),
+		        COALESCE(sl.name, ''), sm.quantity_delta, COALESCE(sd.reason, '')
+		   FROM stock_movements sm
+		   JOIN stock_documents sd ON sd.id = sm.stock_document_id
+		   LEFT JOIN stock_locations sl ON sl.id = sm.stock_location_id
+		   LEFT JOIN sales sa ON sa.id = sd.source_document_id AND sd.source_document_type = 'sale'
+		   LEFT JOIN purchases pu ON pu.id = sd.source_document_id AND sd.source_document_type = 'purchase'
+		  WHERE sm.product_id = ? AND sd.document_status = 'posted'
+		    AND sd.financial_date >= ? AND sd.financial_date <= ?
+		  ORDER BY sd.financial_date, sm.occurred_at, sm.sequence_no`, productID, from, to)
+	if err != nil {
+		return StockCardex{}, fmt.Errorf("cannot query stock movements: %w", err)
+	}
+	defer rows.Close()
+
+	c.Lines = []StockMovementLine{}
+	running := c.OpeningQty
+	for rows.Next() {
+		var line StockMovementLine
+		if err := rows.Scan(&line.Date, &line.DocumentType, &line.DocumentNo,
+			&line.Location, &line.Quantity, &line.Reason); err != nil {
+			return StockCardex{}, fmt.Errorf("cannot scan movement: %w", err)
+		}
+		running += line.Quantity
+		line.RunningBalance = running
+		if line.Quantity > 0 {
+			c.TotalIn += line.Quantity
+		} else {
+			c.TotalOut += -line.Quantity
+		}
+		c.Lines = append(c.Lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		return StockCardex{}, fmt.Errorf("cannot iterate movements: %w", err)
+	}
+	c.ClosingQty = running
+	return c, nil
 }

@@ -409,7 +409,7 @@ func handleServe() {
 // handleReport گزارش‌های مالی و انبار را روی خروجی استاندارد چاپ می‌کند.
 func handleReport() {
 	if len(os.Args) < 3 {
-		fmt.Println("استفاده: baravar report <pnl|trial-balance|stock|low-stock|sales|product-sales> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		fmt.Println("استفاده: baravar report <pnl|trial-balance|balance-sheet|stock|low-stock|sales|product-sales> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
 		return
 	}
 
@@ -520,6 +520,36 @@ func handleReport() {
 			}
 			fmt.Printf("  %-14s %-28s تعداد %5d  خالص %s  سود %s%s\n",
 				r.SKU, r.Name, r.QuantitySold, rial(r.NetRevenue), rial(r.GrossProfit), flag)
+		}
+
+	case "balance-sheet":
+		bs, err := rep.BalanceSheet(ctx, to)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("ترازنامه تا %s\n", bs.AsOf)
+		fmt.Println("========================================")
+		fmt.Println("دارایی‌ها:")
+		for _, l := range bs.Assets {
+			fmt.Printf("  %-6s %-28s %s\n", l.Code, l.Name, rial(l.Amount))
+		}
+		fmt.Printf("  جمع دارایی‌ها: %s\n\n", rial(bs.TotalAssets))
+		fmt.Println("بدهی‌ها:")
+		for _, l := range bs.Liabilities {
+			fmt.Printf("  %-6s %-28s %s\n", l.Code, l.Name, rial(l.Amount))
+		}
+		fmt.Printf("  جمع بدهی‌ها: %s\n\n", rial(bs.TotalLiabilities))
+		fmt.Println("حقوق مالکانه:")
+		for _, l := range bs.Equity {
+			fmt.Printf("  %-6s %-28s %s\n", l.Code, l.Name, rial(l.Amount))
+		}
+		fmt.Printf("  سود دوره جاری: %s\n", rial(bs.CurrentProfit))
+		fmt.Printf("  جمع حقوق مالکانه: %s\n\n", rial(bs.TotalEquity+bs.CurrentProfit))
+		if bs.Balanced {
+			fmt.Println("✓ ترازنامه متوازن است")
+		} else {
+			fmt.Println("✗ ترازنامه متوازن نیست")
 		}
 
 	case "sales":

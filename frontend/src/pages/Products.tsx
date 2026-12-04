@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type ProductListItem, type StockRow, type Unit } from '../api'
+import { api, rial, type ProductListItem, type StockCardex, type StockRow, type Unit } from '../api'
+import { gregorianToJalali } from '../jalali'
 
 export default function Products() {
   const [rows, setRows] = useState<StockRow[]>([])
@@ -18,6 +19,19 @@ export default function Products() {
   const [minStock, setMinStock] = useState(0)
   const [costMethod, setCostMethod] = useState('moving_average')
   const [priceDraft, setPriceDraft] = useState<Record<string, number>>({})
+  const [cardex, setCardex] = useState<StockCardex | null>(null)
+  const [cardexBusy, setCardexBusy] = useState(false)
+
+  async function openCardex(productId: string) {
+    setCardexBusy(true)
+    try {
+      setCardex(await api.cardex(productId))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setCardexBusy(false)
+    }
+  }
 
   function reload() {
     api.stock().then((list) => setRows(Array.isArray(list) ? list : [])).catch((e: Error) => setError(e.message))
@@ -209,6 +223,7 @@ export default function Products() {
                 <th>قیمت فروش</th>
                 <th>تغییر قیمت</th>
                 <th>روش بهای تمام‌شده</th>
+                <th>گردش</th>
               </tr>
             </thead>
             <tbody>
@@ -239,12 +254,93 @@ export default function Products() {
                     </button>
                   </td>
                   <td>{p.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</td>
+                  <td>
+                    <button className="ghost" onClick={() => openCardex(p.id)}>
+                      گردش کالا
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </section>
+
+      {cardex && (
+        <section className="panel">
+          <div className="row">
+            <h2 className="grow">
+              گردش کالا — {cardex.name} ({cardex.sku})
+            </h2>
+            <button className="ghost" onClick={() => setCardex(null)}>
+              بستن
+            </button>
+          </div>
+          {cardexBusy ? (
+            <p className="muted">در حال بارگذاری…</p>
+          ) : (
+            <>
+              <div className="totals">
+                <div>
+                  مانده ابتدا: <strong>{cardex.openingQty}</strong> {cardex.unit}
+                </div>
+                <div>
+                  ورود: <strong>{cardex.totalIn}</strong>
+                </div>
+                <div>
+                  خروج: <strong>{cardex.totalOut}</strong>
+                </div>
+                <div>
+                  مانده پایان: <strong>{cardex.closingQty}</strong> {cardex.unit}
+                </div>
+              </div>
+              {cardex.lines.length === 0 ? (
+                <p className="muted">گردشی در این بازه ثبت نشده است.</p>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>تاریخ</th>
+                      <th>نوع سند</th>
+                      <th>شماره سند</th>
+                      <th>محل</th>
+                      <th>تغییر</th>
+                      <th>مانده</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cardex.lines.map((l, i) => (
+                      <tr key={i}>
+                        <td title={l.date}>{gregorianToJalali(l.date)}</td>
+                        <td>{docTypeLabel(l.documentType)}</td>
+                        <td>{l.documentNo || '—'}</td>
+                        <td>{l.location}</td>
+                        <td>{l.quantity > 0 ? `+${l.quantity}` : l.quantity}</td>
+                        <td>{l.runningBalance}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
+        </section>
+      )}
     </div>
   )
+}
+
+function docTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    purchase_receipt: 'خرید',
+    sale_issue: 'فروش',
+    sales_return: 'برگشت فروش',
+    purchase_return: 'برگشت خرید',
+    adjustment_in: 'تعدیل افزایش',
+    adjustment_out: 'تعدیل کاهش',
+    opening_balance: 'موجودی اولیه',
+    damage: 'ضایعات',
+    transfer: 'انتقال',
+  }
+  return map[t] ?? t
 }

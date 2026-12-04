@@ -13,6 +13,48 @@ export interface PnL {
   grossProfit: number
   provisionalCost: number
   hasProvisional: boolean
+  operatingExpenses: number
+  netProfit: number
+}
+
+export interface BalanceSheetLine {
+  code: string
+  name: string
+  amount: number
+}
+
+export interface BalanceSheet {
+  asOf: string
+  assets: BalanceSheetLine[]
+  liabilities: BalanceSheetLine[]
+  equity: BalanceSheetLine[]
+  totalAssets: number
+  totalLiabilities: number
+  totalEquity: number
+  currentProfit: number
+  balanced: boolean
+}
+
+export interface StockMovementLine {
+  date: string
+  documentType: string
+  documentNo: string
+  location: string
+  quantity: number
+  runningBalance: number
+  reason?: string
+}
+
+export interface StockCardex {
+  productId: string
+  sku: string
+  name: string
+  unit: string
+  openingQty: number
+  lines: StockMovementLine[]
+  closingQty: number
+  totalIn: number
+  totalOut: number
 }
 
 export interface StockRow {
@@ -385,6 +427,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  balanceSheet: (asOf?: string) =>
+    request<BalanceSheet>(`/api/reports/balance-sheet${asOf ? `?asOf=${asOf}` : ''}`),
+  cardex: (productId: string, params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<StockCardex>(`/api/products/${productId}/movements${suffix ? `?${suffix}` : ''}`)
+  },
   backups: () => request<BackupInfo[]>('/api/backup'),
   createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),

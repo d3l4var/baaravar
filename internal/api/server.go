@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/products", s.handleListProducts)
 	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
 	mux.HandleFunc("GET /api/products/{id}/units", s.handleProductUnits)
+	mux.HandleFunc("GET /api/products/{id}/movements", s.handleStockCardex)
 	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
 	mux.HandleFunc("GET /api/units", s.handleUnits)
 	mux.HandleFunc("POST /api/products/{id}/prices", s.handleSetPrice)
@@ -108,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/low-stock", s.handleLowStock)
 	mux.HandleFunc("GET /api/reports/daily-sales", s.handleDailySales)
 	mux.HandleFunc("GET /api/reports/product-sales", s.handleProductSales)
+	mux.HandleFunc("GET /api/reports/balance-sheet", s.handleBalanceSheet)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
 	mux.HandleFunc("GET /api/sales/{id}", s.handleSaleDetail)
@@ -496,6 +498,25 @@ func (s *Server) handleCashAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, accounts)
+}
+
+func (s *Server) handleStockCardex(w http.ResponseWriter, r *http.Request) {
+	cardex, err := s.report.StockCardex(r.Context(), r.PathValue("id"),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cardex)
+}
+
+func (s *Server) handleBalanceSheet(w http.ResponseWriter, r *http.Request) {
+	bs, err := s.report.BalanceSheet(r.Context(), r.URL.Query().Get("asOf"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, bs)
 }
 
 func (s *Server) handleProductUnits(w http.ResponseWriter, r *http.Request) {

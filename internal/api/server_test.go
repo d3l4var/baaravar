@@ -1286,3 +1286,76 @@ func TestExpenseEndpoints(t *testing.T) {
 		t.Fatalf("non-expense account: expected 400, got %d", resp.StatusCode)
 	}
 }
+
+// API-024: ترازنامه متوازن و گردش کالا
+func TestBalanceSheetAndCardex(t *testing.T) {
+	f := newFixture(t)
+
+	resp, bs := doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/balance-sheet", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("balance sheet: %d (%v)", resp.StatusCode, bs)
+	}
+	if bs["balanced"] != true {
+		t.Fatalf("balance sheet must be balanced: %v", bs)
+	}
+	assets := bs["totalAssets"].(float64)
+	liabilities := bs["totalLiabilities"].(float64)
+	equity := bs["totalEquity"].(float64)
+	profit := bs["currentProfit"].(float64)
+	if assets != liabilities+equity+profit {
+		t.Fatalf("assets %v != liabilities %v + equity %v + profit %v",
+			assets, liabilities, equity, profit)
+	}
+	if assets <= 0 {
+		t.Fatalf("assets must be positive, got %v", assets)
+	}
+
+	// فروش ۴ عدد تا گردش کالا دو سطر داشته باشد
+	resp, sale := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"customerId":    f.customerID,
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     480000,
+		"items": []map[string]any{
+			{"productId": f.productID, "quantity": 4, "unitPrice": 120000},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("seed sale draft: %d (%v)", resp.StatusCode, sale)
+	}
+	saleID, _ := sale["saleId"].(string)
+	resp, posted := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("post sale: %d (%v)", resp.StatusCode, posted)
+	}
+
+	// گردش کالا: خرید ۱۰ و فروش ۴ → مانده ۶
+	resp, cardex := doJSON(t, http.MethodGet,
+		f.srv.URL+"/api/products/"+f.productID+"/movements", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cardex: %d (%v)", resp.StatusCode, cardex)
+	}
+	if cardex["closingQty"].(float64) != 6 {
+		t.Fatalf("expected closing qty 6, got %v", cardex["closingQty"])
+	}
+	lines := cardex["lines"].([]any)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 movements (purchase + sale), got %d", len(lines))
+	}
+	first := lines[0].(map[string]any)
+	second := lines[1].(map[string]any)
+	if first["quantity"].(float64) != 10 || first["runningBalance"].(float64) != 10 {
+		t.Fatalf("first movement must be +10 with running 10: %v", first)
+	}
+	if second["quantity"].(float64) != -4 || second["runningBalance"].(float64) != 6 {
+		t.Fatalf("second movement must be -4 with running 6: %v", second)
+	}
+	if second["documentNo"] == "" {
+		t.Fatalf("movement must carry the sale document number: %v", second)
+	}
+
+	// کالای ناموجود → 404
+	resp, _ = doJSON(t, http.MethodGet, f.srv.URL+"/api/products/prd-missing/movements", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing product cardex: expected 404, got %d", resp.StatusCode)
+	}
+}

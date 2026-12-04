@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type PnL, type ProductSales, type SalesDaily, type TrialBalance } from '../api'
+import {
+  api,
+  rial,
+  type BalanceSheet,
+  type PnL,
+  type ProductSales,
+  type SalesDaily,
+  type TrialBalance,
+} from '../api'
 import { gregorianToJalali } from '../jalali'
 
 export default function Reports() {
@@ -7,15 +15,17 @@ export default function Reports() {
   const [tb, setTb] = useState<TrialBalance | null>(null)
   const [daily, setDaily] = useState<SalesDaily[]>([])
   const [byProduct, setByProduct] = useState<ProductSales[]>([])
+  const [bs, setBs] = useState<BalanceSheet | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.trialBalance(), api.dailySales(), api.productSales()])
-      .then(([p, t, d, ps]) => {
+    Promise.all([api.pnl(), api.trialBalance(), api.dailySales(), api.productSales(), api.balanceSheet()])
+      .then(([p, t, d, ps, b]) => {
         setPnl(p)
         setTb(t)
         setDaily(Array.isArray(d) ? d : [])
         setByProduct(Array.isArray(ps) ? ps : [])
+        setBs(b)
       })
       .catch((e: Error) => setError(e.message))
   }, [])
@@ -35,9 +45,81 @@ export default function Reports() {
             <Row label="درآمد خالص" value={pnl.netRevenue} strong />
             <Row label="بهای کالای فروش‌رفته" value={pnl.cogs} />
             <Row label="سود ناخالص" value={pnl.grossProfit} strong />
+            <Row label="هزینه‌های عملیاتی" value={pnl.operatingExpenses} />
+            <Row label="سود خالص" value={pnl.netProfit} strong />
           </tbody>
         </table>
       </section>
+
+      {bs && (
+        <section className="panel">
+          <h2>
+            ترازنامه{' '}
+            {bs.balanced ? (
+              <span className="badge ok">متوازن</span>
+            ) : (
+              <span className="badge bad">نامتوازن</span>
+            )}
+          </h2>
+          <div className="row">
+            <div className="grow">
+              <h3>دارایی‌ها</h3>
+              <table>
+                <tbody>
+                  {bs.assets.map((l) => (
+                    <tr key={l.code}>
+                      <td>{l.code}</td>
+                      <td>{l.name}</td>
+                      <td>{rial(l.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr className="total-row">
+                    <td />
+                    <td>جمع دارایی‌ها</td>
+                    <td>{rial(bs.totalAssets)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="grow">
+              <h3>بدهی‌ها و حقوق مالکانه</h3>
+              <table>
+                <tbody>
+                  {bs.liabilities.map((l) => (
+                    <tr key={l.code}>
+                      <td>{l.code}</td>
+                      <td>{l.name}</td>
+                      <td>{rial(l.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr className="total-row">
+                    <td />
+                    <td>جمع بدهی‌ها</td>
+                    <td>{rial(bs.totalLiabilities)}</td>
+                  </tr>
+                  {bs.equity.map((l) => (
+                    <tr key={l.code}>
+                      <td>{l.code}</td>
+                      <td>{l.name}</td>
+                      <td>{rial(l.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td />
+                    <td>سود دوره جاری</td>
+                    <td>{rial(bs.currentProfit)}</td>
+                  </tr>
+                  <tr className="total-row">
+                    <td />
+                    <td>جمع حقوق مالکانه</td>
+                    <td>{rial(bs.totalEquity + bs.currentProfit)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="panel">
         <h2>
