@@ -442,3 +442,24 @@ test('نمودارهای گزارش‌ها رندر می‌شوند', async ({ p
   // tooltip هر نقطه باید مبلغ داشته باشد
   await expect(points.first()).toHaveAttribute('r', '4')
 })
+
+test('چاپ فاکتور خرید با سربرگ فروشگاه', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+
+  // رفتن به تب خرید
+  await page.getByRole('button', { name: 'فاکتورهای خرید' }).click()
+  await page.locator('table tbody tr').first().click()
+
+  const panel = page.locator('section.print-area')
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.shop-name')).toHaveText('فروشگاه من')
+  await expect(panel).toContainText('فاکتور خرید')
+  await expect(panel).toContainText('تأمین‌کننده:')
+  await expect(panel).toContainText('مهر و امضای فروشنده')
+
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('nav.tabs')).toBeHidden()
+  await expect(panel).toBeVisible()
+  await page.emulateMedia({ media: 'screen' })
+})
