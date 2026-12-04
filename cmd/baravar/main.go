@@ -409,7 +409,7 @@ func handleServe() {
 // handleReport گزارش‌های مالی و انبار را روی خروجی استاندارد چاپ می‌کند.
 func handleReport() {
 	if len(os.Args) < 3 {
-		fmt.Println("استفاده: baravar report <pnl|trial-balance|stock|low-stock|sales> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		fmt.Println("استفاده: baravar report <pnl|trial-balance|stock|low-stock|sales|product-sales> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
 		return
 	}
 
@@ -501,6 +501,25 @@ func handleReport() {
 		}
 		for _, r := range rows {
 			fmt.Printf("  %-12s %-24s موجودی %d (حداقل %d)\n", r.SKU, r.Name, r.Quantity, r.MinStock)
+		}
+
+	case "product-sales":
+		rows, err := rep.SalesByProduct(ctx, from, to)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("فروش خالص به تفکیک کالا")
+		fmt.Println("----------------------------------------")
+		for _, r := range rows {
+			flag := ""
+			if r.Provisional {
+				flag = "  [بهای موقت]"
+			} else if r.Adjusted {
+				flag = "  [تعدیل‌شده]"
+			}
+			fmt.Printf("  %-14s %-28s تعداد %5d  خالص %s  سود %s%s\n",
+				r.SKU, r.Name, r.QuantitySold, rial(r.NetRevenue), rial(r.GrossProfit), flag)
 		}
 
 	case "sales":

@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type PnL, type SalesDaily, type TrialBalance } from '../api'
+import { api, rial, type PnL, type ProductSales, type SalesDaily, type TrialBalance } from '../api'
 import { gregorianToJalali } from '../jalali'
 
 export default function Reports() {
   const [pnl, setPnl] = useState<PnL | null>(null)
   const [tb, setTb] = useState<TrialBalance | null>(null)
   const [daily, setDaily] = useState<SalesDaily[]>([])
+  const [byProduct, setByProduct] = useState<ProductSales[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.trialBalance(), api.dailySales()])
-      .then(([p, t, d]) => {
+    Promise.all([api.pnl(), api.trialBalance(), api.dailySales(), api.productSales()])
+      .then(([p, t, d, ps]) => {
         setPnl(p)
         setTb(t)
         setDaily(Array.isArray(d) ? d : [])
+        setByProduct(Array.isArray(ps) ? ps : [])
       })
       .catch((e: Error) => setError(e.message))
   }, [])
@@ -71,6 +73,59 @@ export default function Reports() {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="panel">
+        <h2>فروش خالص به تفکیک کالا</h2>
+        {byProduct.length === 0 ? (
+          <p className="muted">فروشی ثبت نشده است.</p>
+        ) : (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>کد</th>
+                  <th>کالا</th>
+                  <th>تعداد</th>
+                  <th>درآمد</th>
+                  <th>برگشت</th>
+                  <th>خالص</th>
+                  <th>بهای تمام‌شده</th>
+                  <th>سود ناخالص</th>
+                  <th>وضعیت بهای</th>
+                </tr>
+              </thead>
+              <tbody>
+                {byProduct.map((r) => (
+                  <tr key={r.productId}>
+                    <td>{r.sku}</td>
+                    <td>{r.name}</td>
+                    <td>{r.quantitySold}</td>
+                    <td>{rial(r.revenue)}</td>
+                    <td>{r.returns > 0 ? rial(r.returns) : '—'}</td>
+                    <td>{rial(r.netRevenue)}</td>
+                    <td>{rial(r.cogs)}</td>
+                    <td>{rial(r.grossProfit)}</td>
+                    <td>
+                      {r.provisional ? (
+                        <span className="badge warn">بهای موقت</span>
+                      ) : r.adjusted ? (
+                        <span className="badge warn">تعدیل‌شده</span>
+                      ) : (
+                        <span className="badge ok">قطعی</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="muted">
+              بهای تمام‌شده این گزارش از اقلام اسناد است؛ اگر ردیفی «تعدیل‌شده» باشد،
+              تعدیل کسری در دفتر کل ثبت شده و سود ناخالص این ردیف با گزارش سود و زیان
+              اختلاف جزئی دارد — جمع کل دفتر کل ملاک است.
+            </p>
+          </>
+        )}
       </section>
 
       <section className="panel">

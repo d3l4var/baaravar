@@ -249,6 +249,96 @@ type SalesDaily struct {
 	Total int64  `json:"total"`
 }
 
+// ProductSales فروش خالص یک کالا در بازه
+type ProductSales struct {
+	ProductID    string `json:"productId"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	QuantitySold int64  `json:"quantitySold"` // در واحد پایه
+	Revenue      int64  `json:"revenue"`
+	Returns      int64  `json:"returns"`
+	NetRevenue   int64  `json:"netRevenue"`
+	COGS         int64  `json:"cogs"`
+	GrossProfit  int64  `json:"grossProfit"`
+	// Provisional یعنی بخشی از بهای این کالا هنوز موقت است (کسری حل‌نشده)
+	Provisional bool `json:"provisional"`
+	// Adjusted یعنی پس از فروش، تعدیل بهای تمام‌شده ثبت شده است؛ بهای اقلام
+	// با دفتر کل اختلاف جزئی دارد و باید با گزارش سود و زیان تطبیق شود.
+	Adjusted bool `json:"adjusted"`
+}
+
+// SalesByProduct فروش خالص را به تفکیک کالا برمی‌گرداند.
+// درآمد از اقلام اسناد قطعی و برگشت‌ها از اقلام برگشت همان بازه محاسبه می‌شود؛
+// بهای تمام‌شده خالص = بهای اقلام فروش − بهای بازیافتی از برگشت‌ها.
+func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]ProductSales, error) {
+	from, to = normalizeRange(from, to)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p.id, p.sku, p.name,
+		        COALESCE(sold.qty, 0), COALESCE(sold.revenue, 0), COALESCE(sold.cost, 0),
+		        COALESCE(ret.qty, 0), COALESCE(ret.amount, 0), COALESCE(ret.cost, 0),
+		        COALESCE(sh.pending, 0), COALESCE(sh.settled, 0)
+		   FROM products p
+		   LEFT JOIN (
+		        SELECT si.product_id,
+		               SUM(si.quantity_base) AS qty,
+		               SUM(si.line_total) AS revenue,
+		               SUM(COALESCE(si.cost_amount, 0)) AS cost
+		          FROM sale_items si
+		          JOIN sales s ON s.id = si.sale_id
+		         WHERE s.document_status = 'posted'
+		           AND s.financial_date >= ? AND s.financial_date <= ?
+		         GROUP BY si.product_id
+		   ) sold ON sold.product_id = p.id
+		   LEFT JOIN (
+		        SELECT sri.product_id,
+		               SUM(sri.return_quantity) AS qty,
+		               SUM(sri.return_amount) AS amount,
+		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
+		          FROM sales_return_items sri
+		          JOIN sales_returns sr ON sr.id = sri.sales_return_id
+		         WHERE sr.document_status = 'posted'
+		           AND sr.financial_date >= ? AND sr.financial_date <= ?
+		         GROUP BY sri.product_id
+		   ) ret ON ret.product_id = p.id
+		   LEFT JOIN (
+		        SELECT product_id,
+		               SUM(CASE WHEN status IN ('pending','partial') THEN 1 ELSE 0 END) AS pending,
+		               SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) AS settled
+		          FROM negative_stock_shortfalls
+		         GROUP BY product_id
+		   ) sh ON sh.product_id = p.id
+		  WHERE sold.product_id IS NOT NULL OR ret.product_id IS NOT NULL
+		  ORDER BY COALESCE(sold.revenue, 0) - COALESCE(ret.amount, 0) DESC`,
+		from, to, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("cannot build product sales report: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ProductSales{}
+	for rows.Next() {
+		var r ProductSales
+		var soldCost, retQty, retCost int64
+		var pendingShortfalls, settledShortfalls int64
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name,
+			&r.QuantitySold, &r.Revenue, &soldCost,
+			&retQty, &r.Returns, &retCost,
+			&pendingShortfalls, &settledShortfalls); err != nil {
+			return nil, fmt.Errorf("cannot scan product sales row: %w", err)
+		}
+		r.COGS = soldCost - retCost
+		r.NetRevenue = r.Revenue - r.Returns
+		r.GrossProfit = r.NetRevenue - r.COGS
+		r.Provisional = pendingShortfalls > 0
+		r.Adjusted = settledShortfalls > 0
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DailySales خلاصه فروش هر روز در بازه را برمی‌گرداند.
 func (s *Service) DailySales(ctx context.Context, from, to string) ([]SalesDaily, error) {
 	from, to = normalizeRange(from, to)

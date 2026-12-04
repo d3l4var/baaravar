@@ -195,3 +195,16 @@ test('انتخاب واحد غیرپایه در فروش', async ({ page }) => {
   await unitSelect.selectOption({ label: 'عدد' })
   await expect(row).toContainText('150٬000')
 })
+
+test('گزارش فروش خالص به تفکیک کالا', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'فروش خالص به تفکیک کالا' })
+  await expect(panel).toBeVisible()
+  const row = panel.locator('table tbody tr').first()
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('SKU-')
+  // وضعیت بهای تمام‌شده باید یکی از سه حالت باشد
+  await expect(row.locator('.badge')).toBeVisible()
+})

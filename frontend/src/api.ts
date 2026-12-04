@@ -157,6 +157,20 @@ export interface SaleDetail {
   items: SaleDetailItem[]
 }
 
+export interface ProductSales {
+  productId: string
+  sku: string
+  name: string
+  quantitySold: number
+  revenue: number
+  returns: number
+  netRevenue: number
+  cogs: number
+  grossProfit: number
+  provisional: boolean
+  adjusted: boolean
+}
+
 export interface SalesDaily {
   date: string
   count: number
@@ -396,6 +410,13 @@ export const api = {
   },
   purchaseDetail: (purchaseId: string) =>
     request<PurchaseDetail>(`/api/purchases/${purchaseId}`),
+  productSales: (params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<ProductSales[]>(`/api/reports/product-sales${suffix ? `?${suffix}` : ''}`)
+  },
   dailySales: (params: { from?: string; to?: string } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)

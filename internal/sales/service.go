@@ -658,6 +658,13 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		if err != nil {
 			return Result{}, err
 		}
+		// اگر بهای تمام‌شده صفر و موقت باشد یعنی هیچ مبنای بهایی (خرید قبلی)
+		// وجود ندارد؛ خطای موتور ثبت در این حالت گیج‌کننده است.
+		if costRes.Amount == 0 && costRes.Provisional {
+			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"بهای تمام‌شده این کالا نامشخص است؛ ابتدا خرید یا موجودی اولیه ثبت کنید",
+				it.productID)
+		}
 		totalCost += costRes.Amount
 		if costRes.Provisional {
 			provisional = true

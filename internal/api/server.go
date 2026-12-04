@@ -104,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
 	mux.HandleFunc("GET /api/reports/low-stock", s.handleLowStock)
 	mux.HandleFunc("GET /api/reports/daily-sales", s.handleDailySales)
+	mux.HandleFunc("GET /api/reports/product-sales", s.handleProductSales)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
 	mux.HandleFunc("GET /api/sales/{id}", s.handleSaleDetail)
@@ -462,6 +463,16 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- گزارش‌ها ---
+
+func (s *Server) handleProductSales(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.report.SalesByProduct(r.Context(),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
 
 func (s *Server) handleDailySales(w http.ResponseWriter, r *http.Request) {
 	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")

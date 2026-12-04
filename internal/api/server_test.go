@@ -1139,3 +1139,52 @@ func TestProductUnitsAndNonBaseSale(t *testing.T) {
 		t.Fatalf("expected 3200 base units, got %d", qty)
 	}
 }
+
+// API-022: گزارش فروش خالص به تفکیک کالا
+func TestProductSalesReport(t *testing.T) {
+	f := newFixture(t)
+
+	// فروش ۲ عدد به ۱۰۰٬۰۰۰ (بهای هر عدد ۸۰٬۰۰۰ از موجودی اولیه)
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     200000,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 2, "unitPrice": 100000,
+		}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
+	}
+	saleID, _ := body["saleId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, rows := doJSONArray(t, f.srv.URL+"/api/reports/product-sales")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("product sales: expected 200, got %d", resp.StatusCode)
+	}
+	if len(rows) == 0 {
+		t.Fatal("expected at least one product row")
+	}
+	row := rows[0]
+	if row["productId"] != f.productID {
+		t.Fatalf("unexpected product row: %v", row)
+	}
+	if row["quantitySold"].(float64) != 2 {
+		t.Fatalf("expected quantity 2, got %v", row["quantitySold"])
+	}
+	if row["revenue"].(float64) != 200000 {
+		t.Fatalf("expected revenue 200000, got %v", row["revenue"])
+	}
+	// بهای تمام‌شده از موجودی اولیه fixture (۱۰ عدد × ۸۰٬۰۰۰)
+	if row["cogs"].(float64) != 160000 {
+		t.Fatalf("expected cogs 160000, got %v", row["cogs"])
+	}
+	if row["grossProfit"].(float64) != 40000 {
+		t.Fatalf("expected gross profit 40000, got %v", row["grossProfit"])
+	}
+	if row["returns"].(float64) != 0 {
+		t.Fatalf("expected no returns, got %v", row["returns"])
+	}
+}
