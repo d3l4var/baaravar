@@ -91,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sales/{id}/returns", s.handleSaleReturn)
 	mux.HandleFunc("DELETE /api/sales/{id}", s.handleDeleteSaleDraft)
 
+	mux.HandleFunc("GET /api/purchases", s.handleListPurchases)
+	mux.HandleFunc("GET /api/purchases/{id}", s.handlePurchaseDetail)
 	mux.HandleFunc("POST /api/purchases/drafts", s.handleCreatePurchaseDraft)
 	mux.HandleFunc("POST /api/purchases/{id}/post", s.handlePostPurchase)
 	mux.HandleFunc("DELETE /api/purchases/{id}", s.handleDeletePurchaseDraft)
@@ -541,6 +543,38 @@ func (s *Server) handleRemoveSaleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (s *Server) handleListPurchases(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, to := q.Get("from"), q.Get("to")
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+	limit := 100
+	if v := q.Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	items, err := s.purch.List(r.Context(), from, to, q.Get("q"), q.Get("drafts") == "1", limit)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handlePurchaseDetail(w http.ResponseWriter, r *http.Request) {
+	head, items, err := s.purch.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purchase": head, "items": items})
 }
 
 func (s *Server) handleSaleDetail(w http.ResponseWriter, r *http.Request) {

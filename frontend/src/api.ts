@@ -109,6 +109,35 @@ export interface SaleDetailItem {
   costStatus: string
 }
 
+export interface PurchaseListItem {
+  purchaseId: string
+  documentNo: string
+  financialDate: string
+  supplierName?: string
+  total: number
+  paid: number
+  due: number
+  status: string
+}
+
+export interface PurchaseDetailItem {
+  purchaseItemId: string
+  productId: string
+  productName: string
+  sku: string
+  unitName: string
+  quantity: number
+  unitPrice: number
+  lineDiscount: number
+  lineTotal: number
+  returnedQuantity: number
+}
+
+export interface PurchaseDetail {
+  purchase: PurchaseListItem
+  items: PurchaseDetailItem[]
+}
+
 export interface SaleDetail {
   sale: SaleListItem
   items: SaleDetailItem[]
@@ -280,6 +309,17 @@ export const api = {
     return request<SaleListItem[]>(`/api/sales${suffix ? `?${suffix}` : ''}`)
   },
   saleDetail: (saleId: string) => request<SaleDetail>(`/api/sales/${saleId}`),
+  purchasesList: (params: { from?: string; to?: string; q?: string; drafts?: boolean } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    if (params.q) query.set('q', params.q)
+    if (params.drafts) query.set('drafts', '1')
+    const suffix = query.toString()
+    return request<PurchaseListItem[]>(`/api/purchases${suffix ? `?${suffix}` : ''}`)
+  },
+  purchaseDetail: (purchaseId: string) =>
+    request<PurchaseDetail>(`/api/purchases/${purchaseId}`),
   dailySales: (params: { from?: string; to?: string } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)

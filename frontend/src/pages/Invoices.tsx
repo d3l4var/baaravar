@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type SaleDetail, type SaleListItem } from '../api'
+import {
+  api,
+  rial,
+  type PurchaseDetail,
+  type PurchaseListItem,
+  type SaleListItem,
+} from '../api'
 import { gregorianToJalali } from '../jalali'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -8,20 +14,92 @@ const STATUS_LABEL: Record<string, string> = {
   reversed: 'برگشت‌خورده',
 }
 
+type Kind = 'sales' | 'purchases'
+
+interface Row {
+  id: string
+  documentNo: string
+  financialDate: string
+  party: string
+  total: number
+  paid: number
+  due: number
+  status: string
+}
+
+interface DetailRow {
+  key: string
+  productName: string
+  sku: string
+  unitName: string
+  quantity: number
+  unitPrice: number
+  lineDiscount: number
+  lineTotal: number
+  returnedQuantity: number
+}
+
+interface DetailView {
+  title: string
+  documentNo: string
+  financialDate: string
+  party: string
+  status: string
+  total: number
+  paid: number
+  due: number
+  items: DetailRow[]
+}
+
 export default function Invoices() {
-  const [rows, setRows] = useState<SaleListItem[]>([])
+  const [kind, setKind] = useState<Kind>('sales')
+  const [rows, setRows] = useState<Row[]>([])
   const [query, setQuery] = useState('')
   const [showDrafts, setShowDrafts] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [detail, setDetail] = useState<SaleDetail | null>(null)
+  const [detail, setDetail] = useState<DetailView | null>(null)
 
-  function load(q: string, drafts: boolean) {
+  function load(nextKind: Kind, q: string, drafts: boolean) {
     setLoading(true)
+    const params = { q: q || undefined, drafts }
+    if (nextKind === 'sales') {
+      api
+        .salesList(params)
+        .then((list: SaleListItem[]) => {
+          setRows(
+            list.map((s) => ({
+              id: s.saleId,
+              documentNo: s.documentNo,
+              financialDate: s.financialDate,
+              party: s.customerName ?? '',
+              total: s.total,
+              paid: s.paid,
+              due: s.due,
+              status: s.status,
+            })),
+          )
+          setError(null)
+        })
+        .catch((e: Error) => setError(e.message))
+        .finally(() => setLoading(false))
+      return
+    }
     api
-      .salesList({ q: q || undefined, drafts })
-      .then((list) => {
-        setRows(list)
+      .purchasesList(params)
+      .then((list: PurchaseListItem[]) => {
+        setRows(
+          list.map((p) => ({
+            id: p.purchaseId,
+            documentNo: p.documentNo,
+            financialDate: p.financialDate,
+            party: p.supplierName ?? '',
+            total: p.total,
+            paid: p.paid,
+            due: p.due,
+            status: p.status,
+          })),
+        )
         setError(null)
       })
       .catch((e: Error) => setError(e.message))
@@ -29,12 +107,60 @@ export default function Invoices() {
   }
 
   useEffect(() => {
-    load('', false)
-  }, [])
+    load(kind, '', false)
+    // بارگذاری مجدد فقط با تغییر نوع سند
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind])
 
-  async function openDetail(saleId: string) {
+  async function openDetail(row: Row) {
     try {
-      setDetail(await api.saleDetail(saleId))
+      if (kind === 'sales') {
+        const d = await api.saleDetail(row.id)
+        setDetail({
+          title: 'فاکتور فروش',
+          documentNo: d.sale.documentNo,
+          financialDate: d.sale.financialDate,
+          party: d.sale.customerName || 'متفرقه',
+          status: d.sale.status,
+          total: d.sale.total,
+          paid: d.sale.paid,
+          due: d.sale.due,
+          items: d.items.map((it) => ({
+            key: it.saleItemId,
+            productName: it.productName,
+            sku: it.sku,
+            unitName: it.unitName,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            lineDiscount: it.lineDiscount,
+            lineTotal: it.lineTotal,
+            returnedQuantity: it.returnedQuantity,
+          })),
+        })
+      } else {
+        const d: PurchaseDetail = await api.purchaseDetail(row.id)
+        setDetail({
+          title: 'فاکتور خرید',
+          documentNo: d.purchase.documentNo,
+          financialDate: d.purchase.financialDate,
+          party: d.purchase.supplierName || '—',
+          status: d.purchase.status,
+          total: d.purchase.total,
+          paid: d.purchase.paid,
+          due: d.purchase.due,
+          items: d.items.map((it) => ({
+            key: it.purchaseItemId,
+            productName: it.productName,
+            sku: it.sku,
+            unitName: it.unitName,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            lineDiscount: it.lineDiscount,
+            lineTotal: it.lineTotal,
+            returnedQuantity: it.returnedQuantity,
+          })),
+        })
+      }
       setError(null)
     } catch (err) {
       setError((err as Error).message)
@@ -43,21 +169,35 @@ export default function Invoices() {
 
   const total = rows.reduce((sum, r) => sum + r.total, 0)
   const due = rows.reduce((sum, r) => sum + r.due, 0)
+  const partyLabel = kind === 'sales' ? 'مشتری' : 'تأمین‌کننده'
 
   return (
     <div className="stack">
       <section className="panel">
-        <h2>فاکتورهای فروش</h2>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <button
+            className={kind === 'sales' ? 'primary' : 'ghost'}
+            onClick={() => setKind('sales')}
+          >
+            فاکتورهای فروش
+          </button>
+          <button
+            className={kind === 'purchases' ? 'primary' : 'ghost'}
+            onClick={() => setKind('purchases')}
+          >
+            فاکتورهای خرید
+          </button>
+        </div>
         <form
           className="row"
           onSubmit={(e) => {
             e.preventDefault()
-            load(query, showDrafts)
+            load(kind, query, showDrafts)
           }}
         >
           <input
             className="grow"
-            placeholder="جست‌وجو بر اساس شماره سند یا نام مشتری"
+            placeholder={`جست‌وجو بر اساس شماره سند یا نام ${partyLabel}`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -67,7 +207,7 @@ export default function Invoices() {
               checked={showDrafts}
               onChange={(e) => {
                 setShowDrafts(e.target.checked)
-                load(query, e.target.checked)
+                load(kind, query, e.target.checked)
               }}
             />{' '}
             نمایش پیش‌نویس‌ها
@@ -88,7 +228,7 @@ export default function Invoices() {
             جمع مبلغ: <strong>{rial(total)}</strong>
           </div>
           <div>
-            مانده (نسیه): <strong>{rial(due)}</strong>
+            مانده: <strong>{rial(due)}</strong>
           </div>
         </div>
         {rows.length === 0 ? (
@@ -99,7 +239,7 @@ export default function Invoices() {
               <tr>
                 <th>شماره سند</th>
                 <th>تاریخ</th>
-                <th>مشتری</th>
+                <th>{partyLabel}</th>
                 <th>مبلغ</th>
                 <th>پرداختی</th>
                 <th>مانده</th>
@@ -109,14 +249,14 @@ export default function Invoices() {
             <tbody>
               {rows.map((r) => (
                 <tr
-                  key={r.saleId}
+                  key={r.id}
                   className="clickable"
-                  onClick={() => openDetail(r.saleId)}
+                  onClick={() => openDetail(r)}
                   title="نمایش جزئیات سند"
                 >
                   <td>{r.documentNo}</td>
                   <td title={r.financialDate}>{gregorianToJalali(r.financialDate)}</td>
-                  <td>{r.customerName || <span className="muted">مشتری متفرقه</span>}</td>
+                  <td>{r.party || <span className="muted">—</span>}</td>
                   <td>{rial(r.total)}</td>
                   <td>{rial(r.paid)}</td>
                   <td className={r.due > 0 ? 'warn' : undefined}>{rial(r.due)}</td>
@@ -135,9 +275,11 @@ export default function Invoices() {
       {detail && (
         <section className="panel print-area">
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2>سند {detail.sale.documentNo}</h2>
+            <h2>
+              {detail.title} {detail.documentNo}
+            </h2>
             <div className="row">
-              <button className="ghost" onClick={() => setDetail(null)}>
+              <button className="ghost no-print" onClick={() => setDetail(null)}>
                 بستن
               </button>
               <button className="primary no-print" onClick={() => window.print()}>
@@ -146,9 +288,8 @@ export default function Invoices() {
             </div>
           </div>
           <p className="muted">
-            تاریخ: {gregorianToJalali(detail.sale.financialDate)} — مشتری:{' '}
-            {detail.sale.customerName || 'متفرقه'} — وضعیت:{' '}
-            {STATUS_LABEL[detail.sale.status] ?? detail.sale.status}
+            تاریخ: {gregorianToJalali(detail.financialDate)} — {partyLabel}: {detail.party} —
+            وضعیت: {STATUS_LABEL[detail.status] ?? detail.status}
           </p>
           <table>
             <thead>
@@ -165,7 +306,7 @@ export default function Invoices() {
             </thead>
             <tbody>
               {detail.items.map((it, index) => (
-                <tr key={it.saleItemId}>
+                <tr key={it.key}>
                   <td>{index + 1}</td>
                   <td>{it.productName}</td>
                   <td>{it.sku}</td>
@@ -182,10 +323,10 @@ export default function Invoices() {
           </table>
           <div className="totals">
             <div>
-              جمع کل: <strong>{rial(detail.sale.total)}</strong>
+              جمع کل: <strong>{rial(detail.total)}</strong>
             </div>
-            <div>پرداختی: {rial(detail.sale.paid)}</div>
-            <div>مانده: {rial(detail.sale.due)}</div>
+            <div>پرداختی: {rial(detail.paid)}</div>
+            <div>مانده: {rial(detail.due)}</div>
           </div>
         </section>
       )}

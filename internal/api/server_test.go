@@ -654,3 +654,135 @@ func TestSaleDetailAndDailySales(t *testing.T) {
 		t.Fatalf("daily total must include the sale, got %v", daily[0]["total"])
 	}
 }
+
+// API-014: ورودی نامعتبر نباید ۵۰۰ یا پاسخ نامفهوم بدهد.
+func TestInvalidRequestsReturnClientErrors(t *testing.T) {
+	f := newFixture(t)
+
+	// جیسون ناقص
+	req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/api/sales/drafts",
+		bytes.NewBufferString(`{"financialDate": `))
+	if err != nil {
+		t.Fatalf("cannot build request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed JSON: expected 400, got %d (%s)", resp.StatusCode, body)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("error response must be JSON, got %q", resp.Header.Get("Content-Type"))
+	}
+
+	// فیلد ناشناخته
+	resp, payload := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     1000,
+		"unknownField":  "x",
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 1, "unitPrice": 1000,
+		}},
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown field: expected 400, got %d (%v)", resp.StatusCode, payload)
+	}
+
+	// بدنه خالی برای درخواستی که داده لازم دارد
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty body: expected 400, got %d", resp.StatusCode)
+	}
+
+	// متد نادرست روی مسیر موجود
+	req, err = http.NewRequest(http.MethodDelete, f.srv.URL+"/api/reports/pnl", nil)
+	if err != nil {
+		t.Fatalf("cannot build request: %v", err)
+	}
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("wrong method: expected 405/404, got %d", resp.StatusCode)
+	}
+
+	// مبلغ صفر در فروش
+	resp, payload = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     0,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 1, "unitPrice": 0,
+		}},
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("zero price: expected 400, got %d (%v)", resp.StatusCode, payload)
+	}
+}
+
+// API-015: فهرست و جزئیات اسناد خرید
+func TestPurchaseListAndDetail(t *testing.T) {
+	f := newFixture(t)
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"items": []map[string]any{{
+			"productId": f.productID, "quantity": 4, "unitPrice": 70000,
+		}},
+		"paidTotal": 100000,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("purchase draft: %d (%v)", resp.StatusCode, body)
+	}
+	purchaseID, _ := body["purchaseId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, list := doJSONArray(t, f.srv.URL+"/api/purchases")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchase list: expected 200, got %d", resp.StatusCode)
+	}
+	if len(list) < 2 {
+		t.Fatalf("expected seeded + new purchase, got %d", len(list))
+	}
+	var found map[string]any
+	for _, p := range list {
+		if p["purchaseId"] == purchaseID {
+			found = p
+		}
+	}
+	if found == nil {
+		t.Fatal("new purchase missing from list")
+	}
+	if found["total"].(float64) != 280000 || found["paid"].(float64) != 100000 {
+		t.Fatalf("unexpected purchase totals: %v", found)
+	}
+	if found["supplierName"] == "" {
+		t.Fatalf("purchase list must include supplier name: %v", found)
+	}
+
+	resp, body = doJSON(t, http.MethodGet, f.srv.URL+"/api/purchases/"+purchaseID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchase detail: expected 200, got %d", resp.StatusCode)
+	}
+	items, _ := body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 purchase item, got %d", len(items))
+	}
+	item := items[0].(map[string]any)
+	if item["quantity"].(float64) != 4 || item["unitPrice"].(float64) != 70000 {
+		t.Fatalf("unexpected purchase item: %v", item)
+	}
+
+	resp, _ = doJSON(t, http.MethodGet, f.srv.URL+"/api/purchases/nope", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown purchase: expected 404, got %d", resp.StatusCode)
+	}
+}

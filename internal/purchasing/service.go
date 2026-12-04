@@ -100,6 +100,10 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
 		}
+		if it.UnitPrice <= 0 {
+			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"قیمت خرید باید بزرگ‌تر از صفر باشد", fmt.Sprintf("قلم %d", i+1))
+		}
 		lineAmount, err := money.MulInt64(it.Quantity, it.UnitPrice)
 		if err != nil {
 			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
@@ -127,6 +131,114 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 	}
 	t.due = t.total - r.PaidTotal
 	return t, nil
+}
+
+// ListItem یک سند خرید در فهرست
+type ListItem struct {
+	PurchaseID    string `json:"purchaseId"`
+	DocumentNo    string `json:"documentNo"`
+	FinancialDate string `json:"financialDate"`
+	SupplierName  string `json:"supplierName,omitempty"`
+	Total         int64  `json:"total"`
+	Paid          int64  `json:"paid"`
+	Due           int64  `json:"due"`
+	Status        string `json:"status"`
+}
+
+// List اسناد خرید را با فیلتر بازه تاریخ و جست‌وجو برمی‌گرداند.
+func (s *Service) List(ctx context.Context, from, to, search string, includeDrafts bool, limit int) ([]ListItem, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `SELECT p.id, p.document_no, p.financial_date, COALESCE(c.name, ''),
+	                 p.total, p.paid_total, p.due_total, p.invoice_status
+	            FROM purchases p
+	            LEFT JOIN contacts c ON c.id = p.supplier_id
+	           WHERE p.financial_date >= ? AND p.financial_date <= ?`
+	args := []any{from, to}
+	if !includeDrafts {
+		query += ` AND p.invoice_status = 'posted'`
+	}
+	if search != "" {
+		query += ` AND (p.document_no LIKE ? OR COALESCE(c.name, '') LIKE ?)`
+		like := "%" + search + "%"
+		args = append(args, like, like)
+	}
+	query += ` ORDER BY p.financial_date DESC, p.document_no DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list purchases: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ListItem{}
+	for rows.Next() {
+		var it ListItem
+		if err := rows.Scan(&it.PurchaseID, &it.DocumentNo, &it.FinancialDate, &it.SupplierName,
+			&it.Total, &it.Paid, &it.Due, &it.Status); err != nil {
+			return nil, fmt.Errorf("cannot scan purchase: %w", err)
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// DetailItem یک قلم سند خرید
+type DetailItem struct {
+	PurchaseItemID string `json:"purchaseItemId"`
+	ProductID      string `json:"productId"`
+	ProductName    string `json:"productName"`
+	SKU            string `json:"sku"`
+	UnitName       string `json:"unitName"`
+	Quantity       int64  `json:"quantity"`
+	UnitPrice      int64  `json:"unitPrice"`
+	LineDiscount   int64  `json:"lineDiscount"`
+	LineTotal      int64  `json:"lineTotal"`
+	ReturnedQty    int64  `json:"returnedQuantity"`
+}
+
+// Detail سند خرید را با اقلامش برمی‌گرداند.
+func (s *Service) Detail(ctx context.Context, purchaseID string) (ListItem, []DetailItem, error) {
+	var head ListItem
+	err := s.db.QueryRowContext(ctx,
+		`SELECT p.id, p.document_no, p.financial_date, COALESCE(c.name, ''),
+		        p.total, p.paid_total, p.due_total, p.invoice_status
+		   FROM purchases p LEFT JOIN contacts c ON c.id = p.supplier_id
+		  WHERE p.id = ?`, purchaseID).
+		Scan(&head.PurchaseID, &head.DocumentNo, &head.FinancialDate, &head.SupplierName,
+			&head.Total, &head.Paid, &head.Due, &head.Status)
+	if err == sql.ErrNoRows {
+		return ListItem{}, nil, domainerrors.NewWithDetail(domainerrors.CodeNotFound,
+			"سند خرید یافت نشد", purchaseID)
+	}
+	if err != nil {
+		return ListItem{}, nil, fmt.Errorf("cannot load purchase: %w", err)
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, product_id, product_name_snapshot, product_sku_snapshot, unit_name_snapshot,
+		        quantity, unit_price, line_discount, line_total, returned_quantity
+		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
+	if err != nil {
+		return ListItem{}, nil, fmt.Errorf("cannot load purchase items: %w", err)
+	}
+	defer rows.Close()
+
+	items := []DetailItem{}
+	for rows.Next() {
+		var it DetailItem
+		if err := rows.Scan(&it.PurchaseItemID, &it.ProductID, &it.ProductName, &it.SKU, &it.UnitName,
+			&it.Quantity, &it.UnitPrice, &it.LineDiscount, &it.LineTotal, &it.ReturnedQty); err != nil {
+			return ListItem{}, nil, fmt.Errorf("cannot scan purchase item: %w", err)
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return ListItem{}, nil, err
+	}
+	return head, items, nil
 }
 
 // Post خرید را در یک تراکنش ثبت و قطعی می‌کند (پیش‌نویس + قطعی‌سازی).

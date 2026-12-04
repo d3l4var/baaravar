@@ -136,6 +136,14 @@ func (r SaleRequest) validate() (saleTotals, error) {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
 		}
+		// قیمت صفر به‌طور خاموش درآمد را حذف می‌کند در حالی که بهای تمام‌شده
+		// و موجودی کاهش می‌یابد. اقلام رایگان باید با تخفیف کامل ثبت شوند تا
+		// در گزارش تخفیف فروش دیده شوند.
+		if it.UnitPrice <= 0 {
+			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"قیمت واحد باید بزرگ‌تر از صفر باشد؛ برای قلم رایگان از تخفیف کامل استفاده کنید",
+				fmt.Sprintf("قلم %d", i+1))
+		}
 		lineAmount, err := money.MulInt64(it.Quantity, it.UnitPrice)
 		if err != nil {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
