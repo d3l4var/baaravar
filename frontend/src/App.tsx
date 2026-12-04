@@ -9,6 +9,7 @@ import Cash from './pages/Cash'
 import Settings from './pages/Settings'
 import Reports from './pages/Reports'
 import { todayJalali } from './jalali'
+import ErrorBoundary from './ErrorBoundary'
 
 type Tab =
   | 'dashboard'
@@ -60,6 +61,7 @@ export default function App() {
       </header>
 
       <main className="content">
+        <ErrorBoundary>
         {tab === 'dashboard' && <Dashboard />}
         {tab === 'sales' && <Sales />}
         {tab === 'invoices' && <Invoices />}
@@ -69,6 +71,7 @@ export default function App() {
         {tab === 'cash' && <Cash />}
         {tab === 'settings' && <Settings />}
         {tab === 'reports' && <Reports />}
+        </ErrorBoundary>
       </main>
     </div>
   )

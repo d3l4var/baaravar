@@ -82,3 +82,39 @@ test('اسکن بارکد کالا را به سبد فروش اضافه می‌�
   await expect(page.locator('.totals')).toContainText('ریال')
   await expect(page.locator('.alert.error')).toHaveCount(0)
 })
+
+test('جریان کامل فروش: اسکن، ثبت فاکتور و دیده‌شدن در فهرست', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+
+  // پیام موفقیت با شماره سند
+  const ok = page.locator('.alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('S-')
+
+  const documentNo = (await ok.innerText()).match(/S-\d{4}-\d+/)?.[0]
+  expect(documentNo).toBeTruthy()
+
+  // سند در فهرست فاکتورها دیده می‌شود
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  await expect(page.locator('table tbody tr', { hasText: documentNo! })).toHaveCount(1)
+})
+
+test('انتقال بین صندوق و بانک از رابط کاربری', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک' }).click()
+
+  const movePanel = page.locator('section.panel', { hasText: 'انتقال و تسویه کارت‌خوان' })
+  await expect(movePanel).toBeVisible()
+
+  await movePanel.locator('input[type="number"]').first().fill('10000')
+  await movePanel.getByRole('button', { name: 'ثبت', exact: true }).click()
+
+  await expect(movePanel.locator('.alert.ok')).toContainText('انتقال')
+  await expect(movePanel.locator('.alert.error')).toHaveCount(0)
+})

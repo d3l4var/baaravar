@@ -877,3 +877,82 @@ func TestEmptyListsSerializeAsArrays(t *testing.T) {
 		}
 	}
 }
+
+// API-018: انتقال بین حساب‌ها و تسویه کارت‌خوان
+func TestTransferAndPOSSettlement(t *testing.T) {
+	f := newFixture(t)
+
+	// دریافت ۱۰۰٬۰۰۰ در صندوق نقدی
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 100000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("receipt: %d (%v)", resp.StatusCode, body)
+	}
+
+	// انتقال ۴۰٬۰۰۰ به بانک
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", map[string]any{
+		"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 40000,
+		"financialDate": testsupport.FinancialDate, "description": "واریز به بانک",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("transfer: %d (%v)", resp.StatusCode, body)
+	}
+
+	balances := func() map[string]float64 {
+		_, accounts := doJSONArray(t, f.srv.URL+"/api/cash/accounts")
+		out := map[string]float64{}
+		for _, a := range accounts {
+			out[a["id"].(string)] = a["balance"].(float64)
+		}
+		return out
+	}
+	bal := balances()
+	if bal["cash-main"] != 60000 || bal["bank-main"] != 40000 {
+		t.Fatalf("unexpected balances after transfer: %v", bal)
+	}
+
+	// دریافت ۵۰٬۰۰۰ روی کارت‌خوان و تسویه ۴۵٬۰۰۰ با کارمزد ۵٬۰۰۰
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+		"cashAccountId": "pos-main", "contactId": f.customerID, "amount": 50000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("pos receipt: %d (%v)", resp.StatusCode, body)
+	}
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", map[string]any{
+		"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 45000, "fee": 5000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("pos settlement: %d (%v)", resp.StatusCode, body)
+	}
+
+	bal = balances()
+	if bal["pos-main"] != 0 {
+		t.Fatalf("pos account must be zero after settlement, got %v", bal["pos-main"])
+	}
+	if bal["bank-main"] != 85000 {
+		t.Fatalf("bank must be 85000 after settlement, got %v", bal["bank-main"])
+	}
+
+	// کارمزد در حساب ۵۲۰۱ ثبت شده است
+	var fee int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(debit), 0) FROM journal_lines WHERE account_code = '5201'`).
+		Scan(&fee); err != nil {
+		t.Fatalf("cannot read bank fee: %v", err)
+	}
+	if fee != 5000 {
+		t.Fatalf("expected bank fee 5000 in account 5201, got %d", fee)
+	}
+
+	// انتقال به همان حساب رد می‌شود
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", map[string]any{
+		"fromAccountId": "cash-main", "toAccountId": "cash-main", "amount": 1000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("same-account transfer: expected 400, got %d", resp.StatusCode)
+	}
+}

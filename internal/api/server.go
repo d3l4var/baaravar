@@ -100,6 +100,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cash/accounts", s.handleCashAccounts)
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
+	mux.HandleFunc("POST /api/cash/transfers", s.handleTransfer)
+	mux.HandleFunc("POST /api/cash/pos-settlements", s.handlePOSSettlement)
 
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
@@ -738,6 +740,57 @@ func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
 		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+type transferPayload struct {
+	FromAccountID string `json:"fromAccountId"`
+	ToAccountID   string `json:"toAccountId"`
+	Amount        int64  `json:"amount"`
+	FinancialDate string `json:"financialDate"`
+	Description   string `json:"description"`
+}
+
+func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
+	var payload transferPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.cash.Transfer(r.Context(), cash.TransferRequest{
+		FromAccountID: payload.FromAccountID, ToAccountID: payload.ToAccountID,
+		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
+		Description: payload.Description,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+type posSettlementPayload struct {
+	POSAccountID  string `json:"posAccountId"`
+	BankAccountID string `json:"bankAccountId"`
+	Amount        int64  `json:"amount"`
+	Fee           int64  `json:"fee"`
+	FinancialDate string `json:"financialDate"`
+	Description   string `json:"description"`
+}
+
+func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
+	var payload posSettlementPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.cash.SettlePOS(r.Context(), cash.POSSettlementRequest{
+		POSAccountID: payload.POSAccountID, BankAccountID: payload.BankAccountID,
+		Amount: payload.Amount, Fee: payload.Fee,
+		FinancialDate: payload.FinancialDate, Description: payload.Description,
 	})
 	if err != nil {
 		writeDomainError(w, err)

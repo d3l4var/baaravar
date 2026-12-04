@@ -195,7 +195,7 @@ export default function Purchases() {
                       <input
                         type="number"
                         min={0}
-                        step={1000}
+                        step={1}
                         className="qty"
                         value={l.unitPrice}
                         onChange={(e) => setPrice(l.productId, Number(e.target.value))}

@@ -130,7 +130,7 @@ export default function Products() {
               <input
                 type="number"
                 min={0}
-                step={1000}
+                step={1}
                 className="qty"
                 value={price}
                 onChange={(e) => setPrice(Number(e.target.value))}
@@ -222,7 +222,7 @@ export default function Products() {
                     <input
                       type="number"
                       min={0}
-                      step={1000}
+                      step={1}
                       className="qty"
                       placeholder={String(p.salePrice)}
                       value={priceDraft[p.id] ?? ''}

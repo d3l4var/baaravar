@@ -199,11 +199,17 @@ export interface SaleItemInput {
   lineDiscount: number
 }
 
+const REQUEST_TIMEOUT_MS = 20_000
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // بدون مهلت، درخواست معلق رابط کاربری را قفل می‌کند
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   const res = await fetch(path, {
+    signal: controller.signal,
     headers: { 'Content-Type': 'application/json' },
     ...init,
-  })
+  }).finally(() => clearTimeout(timer))
   if (res.status === 204) {
     return undefined as T
   }
@@ -269,6 +275,29 @@ export const api = {
     description?: string
   }) =>
     request<CashResult>('/api/cash/payments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  transfer: (payload: {
+    fromAccountId: string
+    toAccountId: string
+    amount: number
+    financialDate: string
+    description?: string
+  }) =>
+    request<CashResult>('/api/cash/transfers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  settlePOS: (payload: {
+    posAccountId: string
+    bankAccountId: string
+    amount: number
+    fee: number
+    financialDate: string
+    description?: string
+  }) =>
+    request<CashResult>('/api/cash/pos-settlements', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
