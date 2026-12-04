@@ -252,6 +252,16 @@ export interface ExpenseItem {
   description?: string
 }
 
+export interface StockAdjustment {
+  stockDocumentId: string
+  kind: string
+  financialDate: string
+  sku: string
+  productName: string
+  quantity: number
+  reason?: string
+}
+
 export interface Setting {
   category: string
   key: string
@@ -427,6 +437,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  stockAdjustments: (params: { productId?: string; from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.productId) query.set('productId', params.productId)
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<StockAdjustment[]>(`/api/stock-adjustments${suffix ? `?${suffix}` : ''}`)
+  },
+  createStockAdjustment: (payload: {
+    kind: string
+    productId: string
+    quantity: number
+    unitCost?: number
+    financialDate: string
+    reason?: string
+  }) =>
+    request<{ stockDocumentId: string; kind: string; quantity: number; value: number }>(
+      '/api/stock-adjustments',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   balanceSheet: (asOf?: string) =>
     request<BalanceSheet>(`/api/reports/balance-sheet${asOf ? `?asOf=${asOf}` : ''}`),
   cardex: (productId: string, params: { from?: string; to?: string } = {}) => {

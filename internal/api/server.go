@@ -31,6 +31,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
 	"github.com/d3l4var/baaravar/internal/settings"
+	"github.com/d3l4var/baaravar/internal/stockadj"
 )
 
 // Server سرور API محلی
@@ -48,6 +49,7 @@ type Server struct {
 	set       *settings.Service
 	bk        *backup.Service
 	exp       *expenses.Service
+	adj       *stockadj.Service
 	backupDir string
 }
 
@@ -65,6 +67,7 @@ func New(db *sql.DB) *Server {
 		set:       settings.New(db),
 		bk:        backup.New(db, "api"),
 		exp:       expenses.New(db),
+		adj:       stockadj.New(db),
 		backupDir: backup.DefaultDir(),
 	}
 }
@@ -136,6 +139,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
+
+	mux.HandleFunc("GET /api/stock-adjustments", s.handleListAdjustments)
+	mux.HandleFunc("POST /api/stock-adjustments", s.handleCreateAdjustment)
 
 	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
 	mux.HandleFunc("POST /api/expenses", s.handleCreateExpense)
@@ -364,6 +370,47 @@ func (s *Server) handleSetPrice(w http.ResponseWriter, r *http.Request) {
 		"priceType": payload.PriceType,
 		"amount":    payload.Amount,
 	})
+}
+
+func (s *Server) handleListAdjustments(w http.ResponseWriter, r *http.Request) {
+	items, err := s.adj.List(r.Context(), r.URL.Query().Get("productId"),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+type adjustmentPayload struct {
+	Kind          string `json:"kind"`
+	ProductID     string `json:"productId"`
+	Quantity      int64  `json:"quantity"`
+	UnitCost      int64  `json:"unitCost"`
+	FinancialDate string `json:"financialDate"`
+	Reason        string `json:"reason"`
+	LocationID    string `json:"locationId"`
+}
+
+func (s *Server) handleCreateAdjustment(w http.ResponseWriter, r *http.Request) {
+	var payload adjustmentPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.adj.Create(r.Context(), stockadj.Request{
+		Kind:          stockadj.Kind(payload.Kind),
+		ProductID:     payload.ProductID,
+		Quantity:      payload.Quantity,
+		UnitCost:      payload.UnitCost,
+		FinancialDate: payload.FinancialDate,
+		Reason:        payload.Reason,
+		LocationID:    payload.LocationID,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
 }
 
 func (s *Server) handleListExpenses(w http.ResponseWriter, r *http.Request) {

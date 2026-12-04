@@ -253,3 +253,20 @@ test('گردش کالا با مانده تجمعی', async ({ page }) => {
   await expect(rows.first()).toBeVisible()
   await expect(rows.first().locator('td').nth(4)).not.toHaveText('')
 })
+
+test('ثبت موجودی اولیه و تعدیل انبار', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'موجودی اولیه و تعدیل انبار' })
+  await expect(panel).toBeVisible()
+
+  await panel.locator('select').nth(1).selectOption({ index: 1 })
+  await panel.locator('input[type="number"]').nth(0).fill('5')
+  await panel.locator('input[type="number"]').nth(1).fill('40000')
+  await panel.locator('input[placeholder*="دلیل"]').fill('آزمون موجودی اولیه')
+  await panel.getByRole('button', { name: 'ثبت تعدیل' }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText('تعدیل انبار ثبت شد')
+  await expect(panel.locator('tbody tr').first()).toContainText('آزمون موجودی اولیه')
+})

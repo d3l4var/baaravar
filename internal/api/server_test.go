@@ -1359,3 +1359,79 @@ func TestBalanceSheetAndCardex(t *testing.T) {
 		t.Fatalf("missing product cardex: expected 404, got %d", resp.StatusCode)
 	}
 }
+
+// API-025: موجودی اولیه و تعدیل انبار
+func TestStockAdjustmentEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	// موجودی اولیه ۲۰ عدد با بهای ۷۰٬۰۰۰
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+		"kind":          "opening",
+		"productId":     f.productID,
+		"quantity":      20,
+		"unitCost":      70000,
+		"financialDate": testsupport.FinancialDate,
+		"reason":        "موجودی اولیه انبار",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("opening adjustment: %d (%v)", resp.StatusCode, body)
+	}
+	if body["value"].(float64) != 1400000 {
+		t.Fatalf("opening value must be 1400000, got %v", body["value"])
+	}
+
+	// موجودی از ۱۰ (خرید fixture) به ۳۰ رسیده است
+	_, cardex := doJSON(t, http.MethodGet, f.srv.URL+"/api/products/"+f.productID+"/movements", nil)
+	if cardex["closingQty"].(float64) != 30 {
+		t.Fatalf("expected closing 30, got %v", cardex["closingQty"])
+	}
+
+	// ضایعات ۲ عدد → مانده ۲۸
+	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+		"kind":          "damage",
+		"productId":     f.productID,
+		"quantity":      2,
+		"financialDate": testsupport.FinancialDate,
+		"reason":        "شکستگی",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("damage adjustment: %d (%v)", resp.StatusCode, body)
+	}
+	if body["value"].(float64) <= 0 {
+		t.Fatalf("damage must be valued by the costing engine, got %v", body["value"])
+	}
+	_, cardex = doJSON(t, http.MethodGet, f.srv.URL+"/api/products/"+f.productID+"/movements", nil)
+	if cardex["closingQty"].(float64) != 28 {
+		t.Fatalf("expected closing 28 after damage, got %v", cardex["closingQty"])
+	}
+
+	// ترازنامه پس از تعدیل‌ها متوازن است
+	_, bs := doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/balance-sheet", nil)
+	if bs["balanced"] != true {
+		t.Fatalf("balance sheet must stay balanced: %v", bs)
+	}
+
+	// فهرست تعدیل‌ها
+	resp, rows := doJSONArray(t, f.srv.URL+"/api/stock-adjustments")
+	if resp.StatusCode != http.StatusOK || len(rows) != 2 {
+		t.Fatalf("expected 2 adjustments, got %d", len(rows))
+	}
+
+	// ورود بدون بهای واحد → رد
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+		"kind": "in", "productId": f.productID, "quantity": 1,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("inbound without unit cost: expected 400, got %d", resp.StatusCode)
+	}
+
+	// مقدار صفر → رد
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+		"kind": "damage", "productId": f.productID, "quantity": 0,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("zero quantity: expected 400, got %d", resp.StatusCode)
+	}
+}

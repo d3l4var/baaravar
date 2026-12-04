@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type ProductListItem, type StockCardex, type StockRow, type Unit } from '../api'
+import {
+  api,
+  rial,
+  type ProductListItem,
+  type StockAdjustment,
+  type StockCardex,
+  type StockRow,
+  type Unit,
+} from '../api'
 import { gregorianToJalali } from '../jalali'
 
 export default function Products() {
@@ -20,7 +28,55 @@ export default function Products() {
   const [costMethod, setCostMethod] = useState('moving_average')
   const [priceDraft, setPriceDraft] = useState<Record<string, number>>({})
   const [cardex, setCardex] = useState<StockCardex | null>(null)
+  const [adjKind, setAdjKind] = useState('opening')
+  const [adjProduct, setAdjProduct] = useState('')
+  const [adjQty, setAdjQty] = useState(0)
+  const [adjCost, setAdjCost] = useState(0)
+  const [adjReason, setAdjReason] = useState('')
+  const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
   const [cardexBusy, setCardexBusy] = useState(false)
+
+  function reloadAdjustments() {
+    api
+      .stockAdjustments()
+      .then((list) => setAdjustments(Array.isArray(list) ? list : []))
+      .catch(() => setAdjustments([]))
+  }
+
+  async function submitAdjustment(e: React.FormEvent) {
+    e.preventDefault()
+    if (!adjProduct || adjQty <= 0) {
+      setError('کالا و مقدار مثبت الزامی است')
+      return
+    }
+    if ((adjKind === 'opening' || adjKind === 'in') && adjCost <= 0) {
+      setError('برای ورود موجودی، بهای واحد الزامی است')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const res = await api.createStockAdjustment({
+        kind: adjKind,
+        productId: adjProduct,
+        quantity: adjQty,
+        unitCost: adjKind === 'opening' || adjKind === 'in' ? adjCost : undefined,
+        financialDate: today(),
+        reason: adjReason || undefined,
+      })
+      setMessage(`تعدیل انبار ثبت شد — مقدار ${res.quantity}، ارزش ${rial(res.value)}`)
+      setAdjQty(0)
+      setAdjCost(0)
+      setAdjReason('')
+      reloadAdjustments()
+      api.stock().then((list) => setRows(Array.isArray(list) ? list : [])).catch(() => undefined)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function openCardex(productId: string) {
     setCardexBusy(true)
@@ -36,6 +92,7 @@ export default function Products() {
   function reload() {
     api.stock().then((list) => setRows(Array.isArray(list) ? list : [])).catch((e: Error) => setError(e.message))
     api.productList().then((list) => setProducts(Array.isArray(list) ? list : [])).catch(() => setProducts([]))
+    reloadAdjustments()
   }
 
   useEffect(() => {
@@ -210,6 +267,99 @@ export default function Products() {
       </section>
 
       <section className="panel">
+        <h2>موجودی اولیه و تعدیل انبار</h2>
+        <form onSubmit={submitAdjustment} className="stack">
+          <div className="row">
+            <label>
+              نوع:{' '}
+              <select value={adjKind} onChange={(e) => setAdjKind(e.target.value)}>
+                <option value="opening">موجودی اولیه</option>
+                <option value="in">اضافه‌شمارش</option>
+                <option value="out">کسری شمارش</option>
+                <option value="damage">ضایعات</option>
+              </select>
+            </label>
+            <label>
+              کالا:{' '}
+              <select value={adjProduct} onChange={(e) => setAdjProduct(e.target.value)}>
+                <option value="">— انتخاب کنید —</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} — {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              مقدار:{' '}
+              <input
+                type="number"
+                min={1}
+                step={1}
+                className="qty"
+                value={adjQty}
+                onChange={(e) => setAdjQty(Number(e.target.value))}
+              />
+            </label>
+            {(adjKind === 'opening' || adjKind === 'in') && (
+              <label>
+                بهای واحد (ریال):{' '}
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="qty"
+                  value={adjCost}
+                  onChange={(e) => setAdjCost(Number(e.target.value))}
+                />
+              </label>
+            )}
+          </div>
+          <div className="row">
+            <input
+              className="grow"
+              placeholder="دلیل (اختیاری)"
+              value={adjReason}
+              onChange={(e) => setAdjReason(e.target.value)}
+            />
+            <button className="primary" type="submit" disabled={busy}>
+              ثبت تعدیل
+            </button>
+          </div>
+        </form>
+        <p className="muted">
+          ورودی‌ها با بهای اعلامی شما و خروجی‌ها با بهای تمام‌شده فعلی ارزش‌گذاری می‌شوند تا
+          ارزش انبار همیشه با حساب ۱۳۰۱ برابر بماند.
+        </p>
+        {adjustments.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>تاریخ</th>
+                <th>نوع</th>
+                <th>کالا</th>
+                <th>مقدار</th>
+                <th>دلیل</th>
+              </tr>
+            </thead>
+            <tbody>
+              {adjustments.slice(0, 10).map((a) => (
+                <tr key={a.stockDocumentId}>
+                  <td title={a.financialDate}>{gregorianToJalali(a.financialDate)}</td>
+                  <td>{adjustmentLabel(a.kind)}</td>
+                  <td>
+                    {a.sku} — {a.productName}
+                  </td>
+                  <td>{a.quantity > 0 ? `+${a.quantity}` : a.quantity}</td>
+                  <td className="muted">{a.reason || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="panel">
         <h2>فهرست کالاها ({products.length})</h2>
         {products.length === 0 ? (
           <p className="muted">کالایی در فهرست نیست.</p>
@@ -328,6 +478,22 @@ export default function Products() {
       )}
     </div>
   )
+}
+
+function today(): string {
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+function adjustmentLabel(kind: string): string {
+  const map: Record<string, string> = {
+    opening: 'موجودی اولیه',
+    in: 'اضافه‌شمارش',
+    out: 'کسری شمارش',
+    damage: 'ضایعات',
+  }
+  return map[kind] ?? kind
 }
 
 function docTypeLabel(t: string): string {
