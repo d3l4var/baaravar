@@ -52,6 +52,7 @@ export default function Dashboard() {
                 <th>نام</th>
                 <th>موجودی</th>
                 <th>حداقل</th>
+                <th>تأمین‌کننده پیشنهادی</th>
               </tr>
             </thead>
             <tbody>
@@ -61,6 +62,21 @@ export default function Dashboard() {
                   <td>{r.name}</td>
                   <td className="bad">{r.quantity}</td>
                   <td>{r.minStock}</td>
+                  <td>
+                    {r.supplierName ? (
+                      <>
+                        {r.supplierName}
+                        {r.supplierPhone && (
+                          <span className="muted" dir="ltr">
+                            {' '}
+                            — {r.supplierPhone}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="muted">ثبت نشده</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

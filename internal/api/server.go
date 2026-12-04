@@ -311,6 +311,7 @@ type createProductPayload struct {
 	Barcode    string `json:"barcode"`
 	BarcodeTyp string `json:"barcodeType"`
 	CategoryID string `json:"categoryId"`
+	SupplierID string `json:"defaultSupplierId"`
 }
 
 func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
@@ -319,13 +320,14 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := products.CreateRequest{
-		SKU:        payload.SKU,
-		Name:       payload.Name,
-		BaseUnitID: payload.BaseUnitID,
-		CostMethod: payload.CostMethod,
-		MinStock:   payload.MinStock,
-		SalePrice:  payload.SalePrice,
-		CategoryID: payload.CategoryID,
+		SKU:               payload.SKU,
+		Name:              payload.Name,
+		BaseUnitID:        payload.BaseUnitID,
+		CostMethod:        payload.CostMethod,
+		MinStock:          payload.MinStock,
+		SalePrice:         payload.SalePrice,
+		CategoryID:        payload.CategoryID,
+		DefaultSupplierID: payload.SupplierID,
 	}
 	if payload.Barcode != "" {
 		req.Barcodes = []products.BarcodeInput{{

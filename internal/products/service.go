@@ -33,6 +33,8 @@ type CreateRequest struct {
 	MinStock   int64
 	Barcodes   []BarcodeInput
 	SalePrice  int64 // اختیاری؛ صفر = بدون قیمت
+	// DefaultSupplierID تأمین‌کننده پیش‌فرض برای پیشنهاد هنگام کمبود موجودی
+	DefaultSupplierID string
 }
 
 // Product کالای ایجادشده
@@ -103,10 +105,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 	now := time.Now().UTC().UnixMilli()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO products (id, sku, name, category_id, base_unit_id, cost_method, min_stock,
-		                       is_active, is_service, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+		                       is_active, is_service, default_supplier_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)`,
 		id, req.SKU, req.Name, nullString(req.CategoryID), req.BaseUnitID, req.CostMethod,
-		req.MinStock, now, now,
+		req.MinStock, nullString(req.DefaultSupplierID), now, now,
 	); err != nil {
 		return Product{}, mapSQLError(err, "کد کالا (SKU) تکراری است", req.SKU)
 	}

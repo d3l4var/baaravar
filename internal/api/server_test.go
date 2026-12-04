@@ -1534,3 +1534,47 @@ func TestAccountLedgerEndpoint(t *testing.T) {
 		t.Fatalf("missing account ledger: expected 404, got %d", resp.StatusCode)
 	}
 }
+
+// API-028: پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
+func TestLowStockSuggestsSupplier(t *testing.T) {
+	f := newFixture(t)
+
+	// تأمین‌کننده با شماره تماس
+	resp, supplier := doJSON(t, http.MethodPost, f.srv.URL+"/api/contacts", map[string]any{
+		"name": "پخش البرز", "type": "organization", "roles": []string{"supplier"},
+		"phone": "02133445566",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create supplier: %d (%v)", resp.StatusCode, supplier)
+	}
+	supplierID, _ := supplier["id"].(string)
+
+	// کالای جدید با حداقل موجودی ۵ و تأمین‌کننده پیش‌فرض
+	resp, product := doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-LOW-1", "name": "کالای کم‌موجود", "baseUnitId": "unit-kg",
+		"costMethod": "moving_average", "minStock": 5, "defaultSupplierId": supplierID,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create product: %d (%v)", resp.StatusCode, product)
+	}
+
+	resp, low := doJSONArray(t, f.srv.URL+"/api/reports/low-stock")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("low stock: %d", resp.StatusCode)
+	}
+	var found bool
+	for _, row := range low {
+		if row["sku"] == "SKU-LOW-1" {
+			found = true
+			if row["supplierName"] != "پخش البرز" {
+				t.Fatalf("expected supplier name, got %v", row["supplierName"])
+			}
+			if row["supplierPhone"] != "02133445566" {
+				t.Fatalf("expected supplier phone, got %v", row["supplierPhone"])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("product below minimum must appear in low stock report: %v", low)
+	}
+}

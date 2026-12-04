@@ -65,6 +65,9 @@ export interface StockRow {
   value: number
   minStock: number
   belowMin: boolean
+  supplierId?: string
+  supplierName?: string
+  supplierPhone?: string
 }
 
 export interface AccountBalance {
@@ -545,6 +548,7 @@ export const api = {
     sku: string
     name: string
     categoryId?: string
+    defaultSupplierId?: string
     baseUnitId: string
     costMethod: string
     minStock: number

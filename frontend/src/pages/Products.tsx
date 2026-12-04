@@ -3,6 +3,7 @@ import {
   api,
   rial,
   type Category,
+  type Contact,
   type ProductListItem,
   type StockAdjustment,
   type StockCardex,
@@ -37,6 +38,8 @@ export default function Products() {
   const [adjReason, setAdjReason] = useState('')
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
   const [categories, setCategories] = useState<Category[]>([])
+  const [suppliers, setSuppliers] = useState<Contact[]>([])
+  const [supplierId, setSupplierId] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [adjDate, setAdjDate] = useState(todayISO())
   const [filterCategory, setFilterCategory] = useState('')
@@ -112,6 +115,10 @@ export default function Products() {
       .catch(() => setProducts([]))
     reloadAdjustments()
     reloadCategories()
+    api
+      .contacts('supplier')
+      .then((list) => setSuppliers(Array.isArray(list) ? list : []))
+      .catch(() => setSuppliers([]))
   }
 
   useEffect(() => {
@@ -170,6 +177,7 @@ export default function Products() {
         barcode: barcode.trim() || undefined,
         barcodeType: barcode.trim() ? undefined : undefined,
         categoryId: categoryId || undefined,
+        defaultSupplierId: supplierId || undefined,
       })
       setMessage(`کالای «${name.trim()}» ثبت شد`)
       setSku('')
@@ -214,6 +222,14 @@ export default function Products() {
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
+                </option>
+              ))}
+            </select>
+            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">تأمین‌کننده پیش‌فرض…</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
                 </option>
               ))}
             </select>

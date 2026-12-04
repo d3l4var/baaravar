@@ -387,3 +387,25 @@ test('اسکن با فوکوس روی فیلد بارکد فقط یک قلم ا�
   const qty = await panel.locator('tbody tr').first().locator('input[type="number"]').first().inputValue()
   expect(qty).toBe('1')
 })
+
+test('هشدار کمبود موجودی ستون تأمین‌کننده دارد', async ({ page }) => {
+  // کالایی با حداقل موجودی بالا می‌سازیم تا هشدار قطعاً ظاهر شود
+  const sku = `SKU-LOW-${Date.now()}`
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها' }).click()
+
+  const form = page.locator('section.panel', { hasText: 'کالای جدید' })
+  await form.locator('input[placeholder*="SKU"]').fill(sku)
+  await form.locator('input[placeholder="نام کالا"]').fill('کالای کم‌موجود آزمون')
+  await form.locator('input[type="number"]').last().fill('1000')
+  await form.getByRole('button', { name: 'ثبت کالا' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
+
+  await page.getByRole('button', { name: 'داشبورد' }).click()
+  const panel = page.locator('section.panel', { hasText: 'هشدار کاهش موجودی' })
+  await expect(panel).toContainText('تأمین‌کننده پیشنهادی')
+
+  const row = panel.locator('tbody tr', { hasText: sku })
+  await expect(row).toHaveCount(1)
+  await expect(row.locator('td').last()).toContainText('ثبت نشده')
+})

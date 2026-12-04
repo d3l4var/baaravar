@@ -146,14 +146,26 @@ type StockRow struct {
 	Value     int64  `json:"value"`
 	MinStock  int64  `json:"minStock"`
 	BelowMin  bool   `json:"belowMin"`
+	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
+	SupplierID    string `json:"supplierId,omitempty"`
+	SupplierName  string `json:"supplierName,omitempty"`
+	SupplierPhone string `json:"supplierPhone,omitempty"`
 }
 
 // StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
 func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
-		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0)
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
+		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
+		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), '')
 		   FROM products p
+		   LEFT JOIN contacts sup ON sup.id = COALESCE(
+		        p.default_supplier_id,
+		        (SELECT pu.supplier_id FROM purchases pu
+		           JOIN purchase_items pi ON pi.purchase_id = pu.id
+		          WHERE pi.product_id = p.id
+		          ORDER BY pu.financial_date DESC, pu.created_at DESC LIMIT 1))
 		  WHERE p.is_active = 1
 		  ORDER BY p.sku`)
 	if err != nil {
@@ -171,7 +183,8 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	for rows.Next() {
 		var r StockRow
 		var method string
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity); err != nil {
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
+			&r.SupplierID, &r.SupplierName, &r.SupplierPhone); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
 		}
