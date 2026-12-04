@@ -358,3 +358,17 @@ test('تاریخ شمسی نامعتبر رد می‌شود', async ({ page }) =
 
   await expect(panel).toContainText('تاریخ نامعتبر است')
 })
+
+test('اسکن بارکد بدون فوکوس روی فیلد', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  // فوکوس را از فیلد بارکد برمی‌داریم تا رفتار بارکدخوان واقعی شبیه‌سازی شود
+  await page.locator('h2').first().click()
+  await page.keyboard.type('6260102345674', { delay: 5 })
+  await page.keyboard.press('Enter')
+
+  const cart = page.locator('section.panel', { hasText: 'اقلام فاکتور' })
+  await expect(cart.locator('tbody tr').first()).toBeVisible({ timeout: 10000 })
+  await expect(cart).toContainText('شکر بسته')
+})

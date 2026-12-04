@@ -8,6 +8,7 @@ import {
   type SaleResult,
 } from '../api'
 import { todayISO } from '../jalali'
+import { useBarcodeScanner } from '../useBarcodeScanner'
 import JalaliDateInput from '../components/JalaliDateInput'
 
 interface CartLine extends SaleItemInput {
@@ -32,7 +33,15 @@ export default function Sales() {
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
-    const code = barcode.trim()
+    await addByCode(barcode.trim())
+  }
+
+  // اسکن بارکد بدون فوکوس روی فیلد (بارکدخوان‌ها Enter می‌فرستند)
+  useBarcodeScanner((code) => {
+    void addByCode(code)
+  })
+
+  async function addByCode(code: string) {
     if (!code) return
     try {
       const m: ProductMatch = await api.lookup(code)

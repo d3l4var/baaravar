@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -229,18 +230,48 @@ func Replace(backupPath, dbPath string) (Info, error) {
 		return Info{}, err
 	}
 
-	payload, err := os.ReadFile(backupPath)
-	if err != nil {
-		return Info{}, fmt.Errorf("cannot read backup file: %w", err)
+	// کپی جریانی به فایل موقت و سپس Rename اتمیک؛ اگر برق/فرآیند وسط کار
+	// قطع شود، فایل اصلی دست‌نخورده می‌ماند و حافظه هم اشغال نمی‌شود.
+	tmpPath := dbPath + ".restore.tmp"
+	if err := copyFileStreaming(backupPath, tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return Info{}, err
 	}
-	if err := os.WriteFile(dbPath, payload, 0o644); err != nil {
-		return Info{}, fmt.Errorf("cannot write database file: %w", err)
+	if err := os.Rename(tmpPath, dbPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return Info{}, fmt.Errorf("cannot replace database file: %w", err)
 	}
 	// فایل‌های جانبی WAL/SHM متعلق به پایگاه‌داده قبلی‌اند
 	for _, suffix := range []string{"-wal", "-shm"} {
 		_ = os.Remove(dbPath + suffix)
 	}
 	return info, nil
+}
+
+// copyFileStreaming فایل را بدون بارگذاری کامل در حافظه کپی و sync می‌کند.
+func copyFileStreaming(srcPath, dstPath string) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return fmt.Errorf("cannot open backup file: %w", err)
+	}
+	defer src.Close()
+
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("cannot create temporary database file: %w", err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		return fmt.Errorf("cannot copy backup file: %w", err)
+	}
+	if err := dst.Sync(); err != nil {
+		dst.Close()
+		return fmt.Errorf("cannot sync temporary database file: %w", err)
+	}
+	if err := dst.Close(); err != nil {
+		return fmt.Errorf("cannot close temporary database file: %w", err)
+	}
+	return nil
 }
 
 // ensureNotInUse بررسی می‌کند که هیچ اتصال دیگری به پایگاه‌داده باز نیست.
