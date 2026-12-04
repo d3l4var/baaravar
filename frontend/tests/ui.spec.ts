@@ -287,3 +287,37 @@ test('سربرگ فاکتور و حالت چاپ', async ({ page }) => {
   await expect(panel.locator('.shop-name')).toBeVisible()
   await page.emulateMedia({ media: 'screen' })
 })
+
+test('دسته‌بندی کالا و فیلتر فهرست', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'دسته‌بندی کالا' })
+  await expect(panel).toBeVisible()
+
+  const code = `CAT-${Date.now()}`
+  await panel.locator('input').nth(0).fill(code)
+  await panel.locator('input').nth(1).fill('دسته آزمون')
+  await panel.getByRole('button', { name: 'افزودن دسته' }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
+  await expect(panel).toContainText('دسته آزمون')
+
+  // فیلتر فهرست کالاها با دسته جدید (فهرست خالی است چون کالایی در آن نیست)
+  const filter = page.locator('section.panel', { hasText: 'فهرست کالاها' }).locator('select')
+  await filter.selectOption({ label: 'دسته آزمون' })
+  await expect(page.locator('section.panel', { hasText: 'فهرست کالاها' })).toContainText('کالایی در فهرست نیست')
+})
+
+test('دفتر کل حساب با مانده تجمعی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'دفتر کل حساب' })
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('مانده پایان')
+
+  await panel.locator('select').selectOption('1101')
+  await expect(panel.locator('table tbody tr').first()).toBeVisible()
+  await expect(panel).toContainText('گردش بدهکار')
+})

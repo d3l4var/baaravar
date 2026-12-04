@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   api,
   rial,
+  type Category,
   type ProductListItem,
   type StockAdjustment,
   type StockCardex,
@@ -34,7 +35,19 @@ export default function Products() {
   const [adjCost, setAdjCost] = useState(0)
   const [adjReason, setAdjReason] = useState('')
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
+  const [categories, setCategories] = useState<Category[]>([])
+  const [categoryId, setCategoryId] = useState('')
+  const [filterCategory, setFilterCategory] = useState('')
+  const [newCatCode, setNewCatCode] = useState('')
+  const [newCatName, setNewCatName] = useState('')
   const [cardexBusy, setCardexBusy] = useState(false)
+
+  function reloadCategories() {
+    api
+      .categories()
+      .then((list) => setCategories(Array.isArray(list) ? list : []))
+      .catch(() => setCategories([]))
+  }
 
   function reloadAdjustments() {
     api
@@ -91,8 +104,12 @@ export default function Products() {
 
   function reload() {
     api.stock().then((list) => setRows(Array.isArray(list) ? list : [])).catch((e: Error) => setError(e.message))
-    api.productList().then((list) => setProducts(Array.isArray(list) ? list : [])).catch(() => setProducts([]))
+    api
+      .productList()
+      .then((list) => setProducts(Array.isArray(list) ? list : []))
+      .catch(() => setProducts([]))
     reloadAdjustments()
+    reloadCategories()
   }
 
   useEffect(() => {
@@ -150,6 +167,7 @@ export default function Products() {
         salePrice: price,
         barcode: barcode.trim() || undefined,
         barcodeType: barcode.trim() ? undefined : undefined,
+        categoryId: categoryId || undefined,
       })
       setMessage(`کالای «${name.trim()}» ثبت شد`)
       setSku('')
@@ -186,6 +204,14 @@ export default function Products() {
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.name}
+                </option>
+              ))}
+            </select>
+            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+              <option value="">بدون دسته</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
                 </option>
               ))}
             </select>
@@ -360,7 +386,77 @@ export default function Products() {
       </section>
 
       <section className="panel">
-        <h2>فهرست کالاها ({products.length})</h2>
+        <h2>دسته‌بندی کالا</h2>
+        <form
+          className="row"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!newCatCode.trim() || !newCatName.trim()) {
+              setError('کد و نام دسته‌بندی الزامی است')
+              return
+            }
+            setBusy(true)
+            setError(null)
+            try {
+              await api.createCategory({ code: newCatCode.trim(), name: newCatName.trim() })
+              setMessage(`دسته‌بندی «${newCatName.trim()}» ثبت شد`)
+              setNewCatCode('')
+              setNewCatName('')
+              reloadCategories()
+            } catch (err) {
+              setError((err as Error).message)
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          <input
+            placeholder="کد دسته (مثلاً CAT-01)"
+            value={newCatCode}
+            onChange={(e) => setNewCatCode(e.target.value)}
+          />
+          <input
+            className="grow"
+            placeholder="نام دسته‌بندی"
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+          />
+          <button className="primary" type="submit" disabled={busy}>
+            افزودن دسته
+          </button>
+        </form>
+        {categories.length > 0 && (
+          <div className="totals">
+            {categories.map((c) => (
+              <div key={c.id}>
+                {c.name} <span className="muted">({c.productCount} کالا)</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="row">
+          <h2 className="grow">فهرست کالاها ({products.length})</h2>
+          <select
+            value={filterCategory}
+            onChange={(e) => {
+              setFilterCategory(e.target.value)
+              api
+                .productList(e.target.value ? { categoryId: e.target.value } : undefined)
+                .then((list) => setProducts(Array.isArray(list) ? list : []))
+                .catch(() => undefined)
+            }}
+          >
+            <option value="">همه دسته‌ها</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
         {products.length === 0 ? (
           <p className="muted">کالایی در فهرست نیست.</p>
         ) : (
@@ -370,6 +466,7 @@ export default function Products() {
                 <th>کد</th>
                 <th>نام</th>
                 <th>واحد</th>
+                <th>دسته</th>
                 <th>قیمت فروش</th>
                 <th>تغییر قیمت</th>
                 <th>روش بهای تمام‌شده</th>
@@ -382,6 +479,7 @@ export default function Products() {
                   <td>{p.sku}</td>
                   <td>{p.name}</td>
                   <td>{p.unitName}</td>
+                  <td>{p.categoryName || <span className="muted">—</span>}</td>
                   <td>{p.salePrice > 0 ? rial(p.salePrice) : <span className="muted">—</span>}</td>
                   <td>
                     <input

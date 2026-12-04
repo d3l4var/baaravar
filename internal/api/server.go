@@ -22,6 +22,7 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/cash"
+	"github.com/d3l4var/baaravar/internal/categories"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
@@ -50,6 +51,7 @@ type Server struct {
 	bk        *backup.Service
 	exp       *expenses.Service
 	adj       *stockadj.Service
+	cat       *categories.Service
 	backupDir string
 }
 
@@ -68,6 +70,7 @@ func New(db *sql.DB) *Server {
 		bk:        backup.New(db, "api"),
 		exp:       expenses.New(db),
 		adj:       stockadj.New(db),
+		cat:       categories.New(db),
 		backupDir: backup.DefaultDir(),
 	}
 }
@@ -99,6 +102,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/categories", s.handleListCategories)
+	mux.HandleFunc("POST /api/categories", s.handleCreateCategory)
+
 	mux.HandleFunc("GET /api/products", s.handleListProducts)
 	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
 	mux.HandleFunc("GET /api/products/{id}/units", s.handleProductUnits)
@@ -113,6 +119,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/daily-sales", s.handleDailySales)
 	mux.HandleFunc("GET /api/reports/product-sales", s.handleProductSales)
 	mux.HandleFunc("GET /api/reports/balance-sheet", s.handleBalanceSheet)
+	mux.HandleFunc("GET /api/reports/ledger", s.handleAccountLedger)
+	mux.HandleFunc("GET /api/accounts", s.handleListAccounts)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
 	mux.HandleFunc("GET /api/sales/{id}", s.handleSaleDetail)
@@ -285,7 +293,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 	includeInactive := r.URL.Query().Get("all") == "1"
-	items, err := s.prod.List(r.Context(), includeInactive)
+	items, err := s.prod.ListFiltered(r.Context(), includeInactive, r.URL.Query().Get("categoryId"))
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -302,6 +310,7 @@ type createProductPayload struct {
 	SalePrice  int64  `json:"salePrice"`
 	Barcode    string `json:"barcode"`
 	BarcodeTyp string `json:"barcodeType"`
+	CategoryID string `json:"categoryId"`
 }
 
 func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
@@ -316,6 +325,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		CostMethod: payload.CostMethod,
 		MinStock:   payload.MinStock,
 		SalePrice:  payload.SalePrice,
+		CategoryID: payload.CategoryID,
 	}
 	if payload.Barcode != "" {
 		req.Barcodes = []products.BarcodeInput{{
@@ -547,6 +557,32 @@ func (s *Server) handleCashAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, accounts)
 }
 
+func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
+	items, err := s.cat.List(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Code     string `json:"code"`
+		Name     string `json:"name"`
+		ParentID string `json:"parentId"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	item, err := s.cat.Create(r.Context(), payload.Code, payload.Name, payload.ParentID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
+}
+
 func (s *Server) handleStockCardex(w http.ResponseWriter, r *http.Request) {
 	cardex, err := s.report.StockCardex(r.Context(), r.PathValue("id"),
 		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
@@ -555,6 +591,44 @@ func (s *Server) handleStockCardex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, cardex)
+}
+
+func (s *Server) handleAccountLedger(w http.ResponseWriter, r *http.Request) {
+	ledger, err := s.report.AccountLedger(r.Context(), r.URL.Query().Get("account"),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ledger)
+}
+
+// handleListAccounts حساب‌های دفتر کل را برای انتخاب در گزارش برمی‌گرداند.
+func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.db.QueryContext(r.Context(),
+		`SELECT code, name, account_type, nature FROM accounts
+		  WHERE level >= 2 AND is_active = 1 ORDER BY code`)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	defer rows.Close()
+	type account struct {
+		Code        string `json:"code"`
+		Name        string `json:"name"`
+		AccountType string `json:"accountType"`
+		Nature      string `json:"nature"`
+	}
+	out := []account{}
+	for rows.Next() {
+		var a account
+		if err := rows.Scan(&a.Code, &a.Name, &a.AccountType, &a.Nature); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		out = append(out, a)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleBalanceSheet(w http.ResponseWriter, r *http.Request) {

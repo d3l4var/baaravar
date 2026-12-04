@@ -252,6 +252,41 @@ export interface ExpenseItem {
   description?: string
 }
 
+export interface Category {
+  id: string
+  code: string
+  name: string
+  parentId?: string
+  productCount: number
+}
+
+export interface AccountRef {
+  code: string
+  name: string
+  accountType: string
+  nature: string
+}
+
+export interface LedgerLine {
+  date: string
+  documentNo: string
+  description: string
+  debit: number
+  credit: number
+  balance: number
+}
+
+export interface AccountLedger {
+  code: string
+  name: string
+  nature: string
+  openingBalance: number
+  lines: LedgerLine[]
+  totalDebit: number
+  totalCredit: number
+  closingBalance: number
+}
+
 export interface StockAdjustment {
   stockDocumentId: string
   kind: string
@@ -281,6 +316,8 @@ export interface ProductListItem {
   salePrice: number
   isActive: boolean
   baseUnitRowId: string
+  categoryId?: string
+  categoryName?: string
 }
 
 export interface Contact {
@@ -437,6 +474,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  categories: () => request<Category[]>('/api/categories'),
+  createCategory: (payload: { code: string; name: string; parentId?: string }) =>
+    request<Category>('/api/categories', { method: 'POST', body: JSON.stringify(payload) }),
+  accounts: () => request<AccountRef[]>('/api/accounts'),
+  ledger: (account: string, params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams({ account })
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    return request<AccountLedger>(`/api/reports/ledger?${query.toString()}`)
+  },
   stockAdjustments: (params: { productId?: string; from?: string; to?: string } = {}) => {
     const query = new URLSearchParams()
     if (params.productId) query.set('productId', params.productId)
@@ -490,10 +537,14 @@ export const api = {
       `/api/products/${productId}/prices`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
-  productList: () => request<ProductListItem[]>('/api/products'),
+  productList: (params: { categoryId?: string } = {}) =>
+    request<ProductListItem[]>(
+      `/api/products${params.categoryId ? `?categoryId=${params.categoryId}` : ''}`,
+    ),
   createProduct: (payload: {
     sku: string
     name: string
+    categoryId?: string
     baseUnitId: string
     costMethod: string
     minStock: number

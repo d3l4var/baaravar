@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
@@ -155,25 +156,43 @@ type ListItem struct {
 	IsActive   bool   `json:"isActive"`
 	// BaseUnitRowID شناسه ردیف واحد پایه در product_units (برای تغییر قیمت)
 	BaseUnitRowID string `json:"baseUnitRowId"`
+	CategoryID    string `json:"categoryId,omitempty"`
+	CategoryName  string `json:"categoryName,omitempty"`
 }
 
 // List فهرست کالاها را به همراه واحد پایه و آخرین قیمت فروش برمی‌گرداند.
 func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, error) {
+	return s.ListFiltered(ctx, includeInactive, "")
+}
+
+// ListFiltered فهرست کالاها با فیلتر دسته‌بندی.
+func (s *Service) ListFiltered(ctx context.Context, includeInactive bool, categoryID string) ([]ListItem, error) {
 	query := `SELECT p.id, p.sku, p.name, u.name, p.cost_method, p.min_stock, p.is_active,
 	                 COALESCE(pu.id, ''),
 	                 COALESCE((SELECT pr.amount FROM product_prices pr
 	                            WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
 	                              AND pr.valid_until IS NULL
-	                            ORDER BY pr.valid_from DESC LIMIT 1), 0)
+	                            ORDER BY pr.valid_from DESC LIMIT 1), 0),
+	                 COALESCE(p.category_id, ''), COALESCE(c.name, '')
 	            FROM products p
 	            JOIN units u ON u.id = p.base_unit_id
-	            LEFT JOIN product_units pu ON pu.product_id = p.id AND pu.is_base = 1`
+	            LEFT JOIN product_units pu ON pu.product_id = p.id AND pu.is_base = 1
+	            LEFT JOIN categories c ON c.id = p.category_id`
+	conds := []string{}
+	args := []any{}
 	if !includeInactive {
-		query += ` WHERE p.is_active = 1`
+		conds = append(conds, "p.is_active = 1")
+	}
+	if categoryID != "" {
+		conds = append(conds, "p.category_id = ?")
+		args = append(args, categoryID)
+	}
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
 	}
 	query += ` ORDER BY p.name`
 
-	rows, err := s.db.QueryContext(ctx, query)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("cannot list products: %w", err)
 	}
@@ -184,7 +203,8 @@ func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, e
 		var it ListItem
 		var active int
 		if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.UnitName, &it.CostMethod,
-			&it.MinStock, &active, &it.BaseUnitRowID, &it.SalePrice); err != nil {
+			&it.MinStock, &active, &it.BaseUnitRowID, &it.SalePrice,
+			&it.CategoryID, &it.CategoryName); err != nil {
 			return nil, fmt.Errorf("cannot scan product: %w", err)
 		}
 		it.IsActive = active == 1

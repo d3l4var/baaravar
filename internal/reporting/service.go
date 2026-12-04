@@ -576,3 +576,91 @@ func (s *Service) StockCardex(ctx context.Context, productID, from, to string) (
 	c.ClosingQty = running
 	return c, nil
 }
+
+// ============================================================
+// دفتر کل ریز یک حساب
+// ============================================================
+
+// LedgerLine یک سطر دفتر
+type LedgerLine struct {
+	Date        string `json:"date"`
+	DocumentNo  string `json:"documentNo"`
+	Description string `json:"description"`
+	Debit       int64  `json:"debit"`
+	Credit      int64  `json:"credit"`
+	Balance     int64  `json:"balance"`
+}
+
+// AccountLedger دفتر یک حساب در بازه
+type AccountLedger struct {
+	Code           string       `json:"code"`
+	Name           string       `json:"name"`
+	Nature         string       `json:"nature"`
+	OpeningBalance int64        `json:"openingBalance"`
+	Lines          []LedgerLine `json:"lines"`
+	TotalDebit     int64        `json:"totalDebit"`
+	TotalCredit    int64        `json:"totalCredit"`
+	ClosingBalance int64        `json:"closingBalance"`
+}
+
+// AccountLedger گردش یک حساب را با مانده تجمعی برمی‌گرداند.
+func (s *Service) AccountLedger(ctx context.Context, code, from, to string) (AccountLedger, error) {
+	var out AccountLedger
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT code, name, nature FROM accounts WHERE code = ?`, code).
+		Scan(&out.Code, &out.Name, &out.Nature); err != nil {
+		if err == sql.ErrNoRows {
+			return AccountLedger{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound,
+				"حساب یافت نشد", code)
+		}
+		return AccountLedger{}, fmt.Errorf("cannot load account: %w", err)
+	}
+	if from == "" {
+		from = "0000-01-01"
+	}
+	if to == "" {
+		to = "9999-12-31"
+	}
+
+	// مانده ابتدای بازه (خالص بدهکار − بستانکار)
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE jl.account_code = ? AND je.status = 'posted' AND je.financial_date < ?`,
+		code, from).Scan(&out.OpeningBalance); err != nil {
+		return AccountLedger{}, fmt.Errorf("cannot compute opening balance: %w", err)
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT je.financial_date, COALESCE(je.document_no, ''),
+		        COALESCE(jl.description, je.description, ''), jl.debit, jl.credit
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE jl.account_code = ? AND je.status = 'posted'
+		    AND je.financial_date >= ? AND je.financial_date <= ?
+		  ORDER BY je.financial_date, je.created_at, jl.line_order`, code, from, to)
+	if err != nil {
+		return AccountLedger{}, fmt.Errorf("cannot query ledger: %w", err)
+	}
+	defer rows.Close()
+
+	out.Lines = []LedgerLine{}
+	balance := out.OpeningBalance
+	for rows.Next() {
+		var l LedgerLine
+		if err := rows.Scan(&l.Date, &l.DocumentNo, &l.Description, &l.Debit, &l.Credit); err != nil {
+			return AccountLedger{}, fmt.Errorf("cannot scan ledger line: %w", err)
+		}
+		balance += l.Debit - l.Credit
+		l.Balance = balance
+		out.TotalDebit += l.Debit
+		out.TotalCredit += l.Credit
+		out.Lines = append(out.Lines, l)
+	}
+	if err := rows.Err(); err != nil {
+		return AccountLedger{}, fmt.Errorf("cannot iterate ledger: %w", err)
+	}
+	out.ClosingBalance = balance
+	return out, nil
+}

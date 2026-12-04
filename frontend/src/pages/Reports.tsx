@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import {
   api,
   rial,
+  type AccountLedger,
+  type AccountRef,
   type BalanceSheet,
   type PnL,
   type ProductSales,
@@ -16,6 +18,9 @@ export default function Reports() {
   const [daily, setDaily] = useState<SalesDaily[]>([])
   const [byProduct, setByProduct] = useState<ProductSales[]>([])
   const [bs, setBs] = useState<BalanceSheet | null>(null)
+  const [accounts, setAccounts] = useState<AccountRef[]>([])
+  const [ledgerAccount, setLedgerAccount] = useState('')
+  const [ledger, setLedger] = useState<AccountLedger | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -28,6 +33,19 @@ export default function Reports() {
         setBs(b)
       })
       .catch((e: Error) => setError(e.message))
+
+    api
+      .accounts()
+      .then((list) => {
+        const items = Array.isArray(list) ? list : []
+        setAccounts(items)
+        const first = items.find((a) => a.code === '1301') ?? items[0]
+        if (first) {
+          setLedgerAccount(first.code)
+          api.ledger(first.code).then(setLedger).catch(() => setLedger(null))
+        }
+      })
+      .catch(() => setAccounts([]))
   }, [])
 
   if (error) return <div className="alert error">{error}</div>
@@ -206,6 +224,69 @@ export default function Reports() {
               تعدیل کسری در دفتر کل ثبت شده و سود ناخالص این ردیف با گزارش سود و زیان
               اختلاف جزئی دارد — جمع کل دفتر کل ملاک است.
             </p>
+          </>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>دفتر کل حساب</h2>
+        <div className="row">
+          <select
+            value={ledgerAccount}
+            onChange={(e) => {
+              setLedgerAccount(e.target.value)
+              api.ledger(e.target.value).then(setLedger).catch(() => setLedger(null))
+            }}
+          >
+            {accounts.map((a) => (
+              <option key={a.code} value={a.code}>
+                {a.code} — {a.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {!ledger ? (
+          <p className="muted">حسابی انتخاب نشده است.</p>
+        ) : (
+          <>
+            <div className="totals">
+              <div>
+                مانده ابتدا: <strong>{rial(ledger.openingBalance)}</strong>
+              </div>
+              <div>گردش بدهکار: {rial(ledger.totalDebit)}</div>
+              <div>گردش بستانکار: {rial(ledger.totalCredit)}</div>
+              <div>
+                مانده پایان: <strong>{rial(ledger.closingBalance)}</strong>
+              </div>
+            </div>
+            {ledger.lines.length === 0 ? (
+              <p className="muted">گردشی در این حساب ثبت نشده است.</p>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>تاریخ</th>
+                    <th>سند</th>
+                    <th>شرح</th>
+                    <th>بدهکار</th>
+                    <th>بستانکار</th>
+                    <th>مانده</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ledger.lines.map((l, i) => (
+                    <tr key={i}>
+                      <td title={l.date}>{gregorianToJalali(l.date)}</td>
+                      <td>{l.documentNo}</td>
+                      <td className="muted">{l.description}</td>
+                      <td>{l.debit > 0 ? rial(l.debit) : '—'}</td>
+                      <td>{l.credit > 0 ? rial(l.credit) : '—'}</td>
+                      <td>{rial(l.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </>
         )}
       </section>

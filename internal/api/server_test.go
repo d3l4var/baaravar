@@ -1435,3 +1435,102 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 		t.Fatalf("zero quantity: expected 400, got %d", resp.StatusCode)
 	}
 }
+
+// API-026: دسته‌بندی کالا و فیلتر فهرست
+func TestCategoryEndpoints(t *testing.T) {
+	f := newFixture(t)
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/categories", map[string]any{
+		"code": "CAT-01", "name": "لبنیات",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create category: %d (%v)", resp.StatusCode, body)
+	}
+	categoryID, _ := body["id"].(string)
+	if categoryID == "" {
+		t.Fatalf("category id missing: %v", body)
+	}
+
+	// کد تکراری → رد
+	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/categories", map[string]any{
+		"code": "CAT-01", "name": "دیگری",
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate category code: expected 400, got %d", resp.StatusCode)
+	}
+
+	// کالای جدید با دسته
+	resp, product := doJSON(t, http.MethodPost, f.srv.URL+"/api/products", map[string]any{
+		"sku": "SKU-CAT-1", "name": "ماست", "baseUnitId": "unit-kg",
+		"costMethod": "moving_average", "categoryId": categoryID,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create product with category: %d (%v)", resp.StatusCode, product)
+	}
+
+	// فیلتر فهرست کالا با دسته
+	resp, filtered := doJSONArray(t, f.srv.URL+"/api/products?categoryId="+categoryID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("filtered products: %d", resp.StatusCode)
+	}
+	if len(filtered) != 1 {
+		t.Fatalf("expected 1 product in category, got %d", len(filtered))
+	}
+	if filtered[0]["categoryName"] != "لبنیات" {
+		t.Fatalf("category name missing: %v", filtered[0])
+	}
+
+	// فهرست دسته‌ها با شمارش کالا
+	resp, cats := doJSONArray(t, f.srv.URL+"/api/categories")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list categories: %d", resp.StatusCode)
+	}
+	var found bool
+	for _, c := range cats {
+		if c["id"] == categoryID {
+			found = true
+			if c["productCount"].(float64) != 1 {
+				t.Fatalf("expected 1 product in category count, got %v", c["productCount"])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("created category must appear in the list")
+	}
+}
+
+// API-027: دفتر کل ریز یک حساب
+func TestAccountLedgerEndpoint(t *testing.T) {
+	f := newFixture(t)
+
+	resp, accounts := doJSONArray(t, f.srv.URL+"/api/accounts")
+	if resp.StatusCode != http.StatusOK || len(accounts) == 0 {
+		t.Fatalf("accounts: %d (%d rows)", resp.StatusCode, len(accounts))
+	}
+
+	// حساب ۱۳۰۱ باید یک سطر خرید (بدهکار ۸۰۰٬۰۰۰) داشته باشد
+	resp, ledger := doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/ledger?account=1301", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ledger: %d (%v)", resp.StatusCode, ledger)
+	}
+	if ledger["closingBalance"].(float64) != 800000 {
+		t.Fatalf("expected closing 800000, got %v", ledger["closingBalance"])
+	}
+	lines := ledger["lines"].([]any)
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 ledger line, got %d", len(lines))
+	}
+	line := lines[0].(map[string]any)
+	if line["debit"].(float64) != 800000 || line["balance"].(float64) != 800000 {
+		t.Fatalf("ledger line wrong: %v", line)
+	}
+	if line["documentNo"] == "" {
+		t.Fatalf("ledger line must carry a document number: %v", line)
+	}
+
+	// حساب ناموجود → 404
+	resp, _ = doJSON(t, http.MethodGet, f.srv.URL+"/api/reports/ledger?account=9999", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing account ledger: expected 404, got %d", resp.StatusCode)
+	}
+}
