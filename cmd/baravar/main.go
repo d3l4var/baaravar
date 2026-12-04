@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"os/signal"
@@ -18,12 +19,15 @@ import (
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/closing"
+	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
 
+// version با -ldflags «-X main.version=...» در زمان بیلد قابل تنظیم است.
+var version = "0.0.1-dev"
+
 const (
-	version       = "0.0.1-dev"
 	dbPath        = "data/baravar.db"
 	migrationsDir = "migrations"
 )
@@ -127,6 +131,53 @@ func handleMigrate() {
 	}
 }
 
+// checkStockLedgerInvariant ارزش انبار همه کالاها را با مانده حساب ۱۳۰۱ می‌سنجد.
+func checkStockLedgerInvariant(db *sql.DB) {
+	ctx := context.Background()
+	rows, err := db.QueryContext(ctx, `SELECT id, cost_method FROM products WHERE is_active = 1`)
+	if err != nil {
+		fmt.Printf("  ✗ خواندن کالاها برای بررسی ارزش انبار: %v\n", err)
+		return
+	}
+	type prod struct{ id, method string }
+	var list []prod
+	for rows.Next() {
+		var p prod
+		if err := rows.Scan(&p.id, &p.method); err != nil {
+			rows.Close()
+			fmt.Printf("  ✗ خواندن کالا: %v\n", err)
+			return
+		}
+		list = append(list, p)
+	}
+	rows.Close()
+
+	engine := costing.New(db)
+	var stockValue int64
+	for _, p := range list {
+		_, value, err := engine.StockValue(ctx, p.id)
+		if err != nil {
+			fmt.Printf("  ✗ محاسبه ارزش کالا %s: %v\n", p.id, err)
+			return
+		}
+		stockValue += value
+	}
+
+	var ledgerValue int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0)
+		   FROM journal_lines WHERE account_code = '1301'`).Scan(&ledgerValue); err != nil {
+		fmt.Printf("  ✗ خواندن مانده حساب ۱۳۰۱: %v\n", err)
+		return
+	}
+	if stockValue == ledgerValue {
+		fmt.Printf("  ✓ ارزش انبار با مانده حساب ۱۳۰۱ برابر است (%d ریال)\n", stockValue)
+		return
+	}
+	fmt.Printf("  ✗ اختلاف ارزش انبار (%d) با حساب ۱۳۰۱ (%d) — %d ریال\n",
+		stockValue, ledgerValue, stockValue-ledgerValue)
+}
+
 // handleHealthCheck بررسی سلامت سیستم
 func handleHealthCheck() {
 	fmt.Println("بررسی سلامت سیستم...")
@@ -200,6 +251,9 @@ func handleHealthCheck() {
 			fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
 		}
 	}
+
+	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)
+	checkStockLedgerInvariant(db)
 
 	// بررسی سلامت Triggerها
 	if migCount > 0 {
