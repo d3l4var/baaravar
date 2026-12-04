@@ -94,6 +94,32 @@ export interface SaleListItem {
   status: string
 }
 
+export interface SaleDetailItem {
+  saleItemId: string
+  productId: string
+  productName: string
+  sku: string
+  unitName: string
+  quantity: number
+  unitPrice: number
+  lineDiscount: number
+  lineTotal: number
+  returnedQuantity: number
+  costAmount: number
+  costStatus: string
+}
+
+export interface SaleDetail {
+  sale: SaleListItem
+  items: SaleDetailItem[]
+}
+
+export interface SalesDaily {
+  date: string
+  count: number
+  total: number
+}
+
 export interface Setting {
   category: string
   key: string
@@ -252,6 +278,14 @@ export const api = {
     if (params.drafts) query.set('drafts', '1')
     const suffix = query.toString()
     return request<SaleListItem[]>(`/api/sales${suffix ? `?${suffix}` : ''}`)
+  },
+  saleDetail: (saleId: string) => request<SaleDetail>(`/api/sales/${saleId}`),
+  dailySales: (params: { from?: string; to?: string } = {}) => {
+    const query = new URLSearchParams()
+    if (params.from) query.set('from', params.from)
+    if (params.to) query.set('to', params.to)
+    const suffix = query.toString()
+    return request<SalesDaily[]>(`/api/reports/daily-sales${suffix ? `?${suffix}` : ''}`)
   },
   contacts: (role?: string) =>
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),

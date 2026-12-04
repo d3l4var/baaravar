@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type PnL, type TrialBalance } from '../api'
+import { api, rial, type PnL, type SalesDaily, type TrialBalance } from '../api'
+import { gregorianToJalali } from '../jalali'
 
 export default function Reports() {
   const [pnl, setPnl] = useState<PnL | null>(null)
   const [tb, setTb] = useState<TrialBalance | null>(null)
+  const [daily, setDaily] = useState<SalesDaily[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.trialBalance()])
-      .then(([p, t]) => {
+    Promise.all([api.pnl(), api.trialBalance(), api.dailySales()])
+      .then(([p, t, d]) => {
         setPnl(p)
         setTb(t)
+        setDaily(d)
       })
       .catch((e: Error) => setError(e.message))
   }, [])
@@ -68,6 +71,32 @@ export default function Reports() {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="panel">
+        <h2>فروش روزانه</h2>
+        {daily.length === 0 ? (
+          <p className="muted">فروشی ثبت نشده است.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>تاریخ</th>
+                <th>تعداد سند</th>
+                <th>مبلغ فروش</th>
+              </tr>
+            </thead>
+            <tbody>
+              {daily.map((d) => (
+                <tr key={d.date}>
+                  <td title={d.date}>{gregorianToJalali(d.date)}</td>
+                  <td>{d.count}</td>
+                  <td>{rial(d.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </section>
     </div>
   )

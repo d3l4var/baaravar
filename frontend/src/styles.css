@@ -303,3 +303,30 @@ button.ghost {
   background: #fef3c7;
   color: var(--warn);
 }
+
+tr.clickable {
+  cursor: pointer;
+}
+
+tr.clickable:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+@media print {
+  .topbar,
+  .no-print,
+  form,
+  .panel:not(.print-area) {
+    display: none !important;
+  }
+
+  .print-area {
+    border: none;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  body {
+    background: #fff;
+  }
+}

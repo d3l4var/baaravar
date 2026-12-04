@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type SaleListItem } from '../api'
+import { api, rial, type SaleDetail, type SaleListItem } from '../api'
 import { gregorianToJalali } from '../jalali'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -14,6 +14,7 @@ export default function Invoices() {
   const [showDrafts, setShowDrafts] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [detail, setDetail] = useState<SaleDetail | null>(null)
 
   function load(q: string, drafts: boolean) {
     setLoading(true)
@@ -30,6 +31,15 @@ export default function Invoices() {
   useEffect(() => {
     load('', false)
   }, [])
+
+  async function openDetail(saleId: string) {
+    try {
+      setDetail(await api.saleDetail(saleId))
+      setError(null)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
 
   const total = rows.reduce((sum, r) => sum + r.total, 0)
   const due = rows.reduce((sum, r) => sum + r.due, 0)
@@ -98,7 +108,12 @@ export default function Invoices() {
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.saleId}>
+                <tr
+                  key={r.saleId}
+                  className="clickable"
+                  onClick={() => openDetail(r.saleId)}
+                  title="نمایش جزئیات سند"
+                >
                   <td>{r.documentNo}</td>
                   <td title={r.financialDate}>{gregorianToJalali(r.financialDate)}</td>
                   <td>{r.customerName || <span className="muted">مشتری متفرقه</span>}</td>
@@ -116,6 +131,64 @@ export default function Invoices() {
           </table>
         )}
       </section>
+
+      {detail && (
+        <section className="panel print-area">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2>سند {detail.sale.documentNo}</h2>
+            <div className="row">
+              <button className="ghost" onClick={() => setDetail(null)}>
+                بستن
+              </button>
+              <button className="primary no-print" onClick={() => window.print()}>
+                چاپ
+              </button>
+            </div>
+          </div>
+          <p className="muted">
+            تاریخ: {gregorianToJalali(detail.sale.financialDate)} — مشتری:{' '}
+            {detail.sale.customerName || 'متفرقه'} — وضعیت:{' '}
+            {STATUS_LABEL[detail.sale.status] ?? detail.sale.status}
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>کالا</th>
+                <th>کد</th>
+                <th>مقدار</th>
+                <th>بهای واحد</th>
+                <th>تخفیف</th>
+                <th>جمع</th>
+                <th>برگشتی</th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.items.map((it, index) => (
+                <tr key={it.saleItemId}>
+                  <td>{index + 1}</td>
+                  <td>{it.productName}</td>
+                  <td>{it.sku}</td>
+                  <td>
+                    {it.quantity} {it.unitName}
+                  </td>
+                  <td>{rial(it.unitPrice)}</td>
+                  <td>{it.lineDiscount > 0 ? rial(it.lineDiscount) : '—'}</td>
+                  <td>{rial(it.lineTotal)}</td>
+                  <td>{it.returnedQuantity > 0 ? it.returnedQuantity : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="totals">
+            <div>
+              جمع کل: <strong>{rial(detail.sale.total)}</strong>
+            </div>
+            <div>پرداختی: {rial(detail.sale.paid)}</div>
+            <div>مانده: {rial(detail.sale.due)}</div>
+          </div>
+        </section>
+      )}
     </div>
   )
 }

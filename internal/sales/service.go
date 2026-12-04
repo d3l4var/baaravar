@@ -169,6 +169,66 @@ func (r SaleRequest) validate() (saleTotals, error) {
 	return t, nil
 }
 
+// DetailItem یک قلم سند فروش
+type DetailItem struct {
+	SaleItemID   string `json:"saleItemId"`
+	ProductID    string `json:"productId"`
+	ProductName  string `json:"productName"`
+	SKU          string `json:"sku"`
+	UnitName     string `json:"unitName"`
+	Quantity     int64  `json:"quantity"`
+	UnitPrice    int64  `json:"unitPrice"`
+	LineDiscount int64  `json:"lineDiscount"`
+	LineTotal    int64  `json:"lineTotal"`
+	ReturnedQty  int64  `json:"returnedQuantity"`
+	CostAmount   int64  `json:"costAmount"`
+	CostStatus   string `json:"costStatus"`
+}
+
+// Detail سند فروش را با اقلامش برمی‌گرداند.
+func (s *Service) Detail(ctx context.Context, saleID string) (ListItem, []DetailItem, error) {
+	var head ListItem
+	err := s.db.QueryRowContext(ctx,
+		`SELECT s.id, s.document_no, s.financial_date, COALESCE(c.name, ''),
+		        s.total, s.paid_total, s.due_total, s.document_status
+		   FROM sales s LEFT JOIN contacts c ON c.id = s.customer_id
+		  WHERE s.id = ?`, saleID).
+		Scan(&head.SaleID, &head.DocumentNo, &head.FinancialDate, &head.CustomerName,
+			&head.Total, &head.Paid, &head.Due, &head.Status)
+	if err == sql.ErrNoRows {
+		return ListItem{}, nil, domainerrors.NewWithDetail(domainerrors.CodeNotFound,
+			"سند فروش یافت نشد", saleID)
+	}
+	if err != nil {
+		return ListItem{}, nil, fmt.Errorf("cannot load sale: %w", err)
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, product_id, product_name_snapshot, product_sku_snapshot, unit_name_snapshot,
+		        quantity, unit_price, line_discount, line_total, returned_quantity,
+		        COALESCE(cost_amount, 0), cost_status
+		   FROM sale_items WHERE sale_id = ? ORDER BY line_order`, saleID)
+	if err != nil {
+		return ListItem{}, nil, fmt.Errorf("cannot load sale items: %w", err)
+	}
+	defer rows.Close()
+
+	items := []DetailItem{}
+	for rows.Next() {
+		var it DetailItem
+		if err := rows.Scan(&it.SaleItemID, &it.ProductID, &it.ProductName, &it.SKU, &it.UnitName,
+			&it.Quantity, &it.UnitPrice, &it.LineDiscount, &it.LineTotal,
+			&it.ReturnedQty, &it.CostAmount, &it.CostStatus); err != nil {
+			return ListItem{}, nil, fmt.Errorf("cannot scan sale item: %w", err)
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return ListItem{}, nil, err
+	}
+	return head, items, nil
+}
+
 // ListItem یک سند فروش در فهرست
 type ListItem struct {
 	SaleID        string `json:"saleId"`

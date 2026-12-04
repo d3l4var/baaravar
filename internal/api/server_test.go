@@ -598,3 +598,59 @@ func TestListSalesEndpoint(t *testing.T) {
 		t.Fatalf("expected no rows outside range, got %d", len(list))
 	}
 }
+
+// API-013: جزئیات سند فروش و گزارش فروش روزانه
+func TestSaleDetailAndDailySales(t *testing.T) {
+	f := newFixture(t)
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     200000,
+		"items": []map[string]any{
+			{"productId": f.productID, "quantity": 2, "unitPrice": 100000},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
+	}
+	saleID, _ := body["saleId"].(string)
+	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, body = doJSON(t, http.MethodGet, f.srv.URL+"/api/sales/"+saleID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sale detail: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+	sale, _ := body["sale"].(map[string]any)
+	if sale == nil || sale["documentNo"] == "" {
+		t.Fatalf("detail must include sale header: %v", body)
+	}
+	items, _ := body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	item := items[0].(map[string]any)
+	if item["quantity"].(float64) != 2 || item["lineTotal"].(float64) != 200000 {
+		t.Fatalf("unexpected item: %v", item)
+	}
+	if item["productName"] == "" || item["unitName"] == "" {
+		t.Fatalf("item must carry snapshots: %v", item)
+	}
+
+	resp, _ = doJSON(t, http.MethodGet, f.srv.URL+"/api/sales/nope", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown sale: expected 404, got %d", resp.StatusCode)
+	}
+
+	resp, daily := doJSONArray(t, f.srv.URL+"/api/reports/daily-sales")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("daily sales: expected 200, got %d", resp.StatusCode)
+	}
+	if len(daily) == 0 {
+		t.Fatal("expected at least one daily sales row")
+	}
+	if daily[0]["total"].(float64) < 200000 {
+		t.Fatalf("daily total must include the sale, got %v", daily[0]["total"])
+	}
+}

@@ -80,8 +80,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/trial-balance", s.handleTrialBalance)
 	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
 	mux.HandleFunc("GET /api/reports/low-stock", s.handleLowStock)
+	mux.HandleFunc("GET /api/reports/daily-sales", s.handleDailySales)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
+	mux.HandleFunc("GET /api/sales/{id}", s.handleSaleDetail)
 	mux.HandleFunc("POST /api/sales/drafts", s.handleCreateSaleDraft)
 	mux.HandleFunc("POST /api/sales/{id}/post", s.handlePostSale)
 	mux.HandleFunc("POST /api/sales/{id}/items", s.handleAddSaleItem)
@@ -397,6 +399,16 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 
 // --- گزارش‌ها ---
 
+func (s *Server) handleDailySales(w http.ResponseWriter, r *http.Request) {
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	rows, err := s.report.DailySales(r.Context(), from, to)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
 func (s *Server) handlePnL(w http.ResponseWriter, r *http.Request) {
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
@@ -529,6 +541,15 @@ func (s *Server) handleRemoveSaleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusNoContent, nil)
+}
+
+func (s *Server) handleSaleDetail(w http.ResponseWriter, r *http.Request) {
+	head, items, err := s.sales.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sale": head, "items": items})
 }
 
 func (s *Server) handleListSales(w http.ResponseWriter, r *http.Request) {
