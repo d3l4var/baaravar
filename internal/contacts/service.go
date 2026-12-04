@@ -11,18 +11,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 )
 
 // Contact شخص طرف حساب
 type Contact struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Type   string   `json:"type"`
-	Phone  string   `json:"phone,omitempty"`
-	Mobile string   `json:"mobile,omitempty"`
-	Roles  []string `json:"roles"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	Phone      string   `json:"phone,omitempty"`
+	Mobile     string   `json:"mobile,omitempty"`
+	NationalID string   `json:"nationalId,omitempty"`
+	Address    string   `json:"address,omitempty"`
+	Roles      []string `json:"roles"`
 }
 
 // CreateRequest درخواست ایجاد شخص
@@ -41,7 +44,9 @@ type Balance struct {
 	ContactID    string `json:"contactId"`
 	Receivable   int64  `json:"receivable"`   // مانده مطالبات (طلب فروشگاه)
 	Payable      int64  `json:"payable"`      // مانده بدهی‌ها (بدهی فروشگاه)
-	Net          int64  `json:"net"`          // دریافتنی − پرداختنی
+	Credit       int64  `json:"credit"`       // بستانکاری مشتری (پیش‌دریافت/برگشت نسیه)
+	Prepaid      int64  `json:"prepaid"`      // پیش‌پرداخت به تأمین‌کننده
+	Net          int64  `json:"net"`          // دریافتنی + بستانکاری − پرداختنی − پیش‌پرداخت
 	HasFinancial bool   `json:"hasFinancial"` // آیا سابقه مالی دارد
 }
 
@@ -55,7 +60,8 @@ func New(db *sql.DB) *Service { return &Service{db: db} }
 
 // List اشخاص را با فیلتر نقش برمی‌گرداند (نقش خالی = همه).
 func (s *Service) List(ctx context.Context, role string) ([]Contact, error) {
-	query := `SELECT c.id, c.name, c.contact_type, COALESCE(c.phone, ''), COALESCE(c.mobile, '')
+	query := `SELECT c.id, c.name, c.contact_type, COALESCE(c.phone, ''), COALESCE(c.mobile, ''),
+	                 COALESCE(c.national_id, ''), COALESCE(c.address, '')
 	            FROM contacts c
 	            WHERE c.is_active = 1`
 	args := []any{}
@@ -74,7 +80,8 @@ func (s *Service) List(ctx context.Context, role string) ([]Contact, error) {
 	out := []Contact{}
 	for rows.Next() {
 		var c Contact
-		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.Phone, &c.Mobile); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.Phone, &c.Mobile,
+			&c.NationalID, &c.Address); err != nil {
 			return nil, fmt.Errorf("cannot scan contact: %w", err)
 		}
 		out = append(out, c)
@@ -169,6 +176,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Contact, error
 			return Contact{}, fmt.Errorf("cannot insert contact role: %w", err)
 		}
 	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "create", EntityType: "contact", EntityID: id, Reason: name,
+	}); err != nil {
+		return Contact{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Contact{}, fmt.Errorf("cannot commit contact: %w", err)
 	}
@@ -204,11 +216,35 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 		  WHERE contact_id = ? AND status IN ('open', 'partial')`, contactID).Scan(&payable); err != nil {
 		return Balance{}, fmt.Errorf("cannot sum payables: %w", err)
 	}
+	// بستانکاری مشتری (۲۳۰۰) و پیش‌پرداخت تأمین‌کننده (۱۴۰۱) از بُعد «contact»
+	// روی خطوط دفتر کل خوانده می‌شوند؛ بدون این دو، مانده طرف حساب ناقص است.
+	var credit, prepaid int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(jl.credit), 0) - COALESCE(SUM(jl.debit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE jl.account_code = '2300' AND je.status = 'posted'
+		    AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`,
+		contactID).Scan(&credit); err != nil {
+		return Balance{}, fmt.Errorf("cannot sum customer credit: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE jl.account_code = '1401' AND je.status = 'posted'
+		    AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`,
+		contactID).Scan(&prepaid); err != nil {
+		return Balance{}, fmt.Errorf("cannot sum supplier prepaid: %w", err)
+	}
+
 	return Balance{
 		ContactID:    contactID,
 		Receivable:   receivable,
 		Payable:      payable,
-		Net:          receivable - payable,
+		Credit:       credit,
+		Prepaid:      prepaid,
+		Net:          receivable + credit - payable - prepaid,
 		HasFinancial: receivable != 0 || payable != 0,
 	}, nil
 }

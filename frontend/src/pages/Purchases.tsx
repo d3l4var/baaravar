@@ -4,6 +4,7 @@ import {
   rial,
   type Contact,
   type ProductMatch,
+  type ProductUnit,
   type PurchaseResult,
   type SaleItemInput,
 } from '../api'
@@ -14,6 +15,7 @@ import JalaliDateInput from '../components/JalaliDateInput'
 interface CartLine extends SaleItemInput {
   name: string
   unitName: string
+  units: ProductUnit[]
 }
 
 
@@ -57,6 +59,8 @@ export default function Purchases() {
     if (!code) return
     try {
       const m: ProductMatch = await api.lookup(code)
+      const units = await api.productUnits(m.productId).catch(() => [] as ProductUnit[])
+      const base = units.find((u) => u.id === m.productUnitRowId) ?? units.find((u) => u.isBase)
       setCart((prev) => {
         const idx = prev.findIndex((l) => l.productId === m.productId)
         if (idx >= 0) {
@@ -68,8 +72,10 @@ export default function Purchases() {
           ...prev,
           {
             productId: m.productId,
+            unitRowId: base?.id ?? m.productUnitRowId,
             name: m.name,
-            unitName: m.unitName,
+            unitName: base?.unitName ?? m.unitName,
+            units,
             quantity: 1,
             // قیمت خرید از قیمت فروش کالا استنباط نمی‌شود؛ کاربر آن را ویرایش می‌کند
             unitPrice: 0,
@@ -83,6 +89,16 @@ export default function Purchases() {
     } catch (err) {
       setError((err as Error).message)
     }
+  }
+
+  function setUnit(productId: string, unitRowId: string) {
+    setCart((prev) =>
+      prev.map((l) => {
+        if (l.productId !== productId) return l
+        const u = l.units.find((x) => x.id === unitRowId)
+        return { ...l, unitRowId, unitName: u?.unitName ?? l.unitName }
+      }),
+    )
   }
 
   function setPrice(productId: string, unitPrice: number) {
@@ -111,8 +127,9 @@ export default function Purchases() {
       const draft = await api.createPurchaseDraft({
         supplierId,
         financialDate: date,
-        items: cart.map(({ productId, quantity, unitPrice, lineDiscount }) => ({
+        items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
           productId,
+          unitRowId,
           quantity,
           unitPrice,
           lineDiscount,
@@ -197,7 +214,20 @@ export default function Purchases() {
                         value={l.quantity}
                         onChange={(e) => setQty(l.productId, Number(e.target.value))}
                       />
-                      <span className="muted"> {l.unitName}</span>
+                      {l.units.length > 1 ? (
+                        <select
+                          value={l.unitRowId ?? ''}
+                          onChange={(e) => setUnit(l.productId, e.target.value)}
+                        >
+                          {l.units.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.unitName}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="muted"> {l.unitName}</span>
+                      )}
                     </td>
                     <td>
                       <input

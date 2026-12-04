@@ -363,9 +363,6 @@ func (s *Server) handleSetPrice(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
-	if payload.UnitRowID == "" {
-		payload.UnitRowID = ""
-	}
 	productID := r.PathValue("id")
 	// اگر ردیف واحد ارسال نشده باشد، ردیف واحد پایه استفاده می‌شود.
 	if payload.UnitRowID == "" {

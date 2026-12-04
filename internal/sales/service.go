@@ -776,6 +776,12 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 	); err != nil {
 		return Result{}, fmt.Errorf("cannot post sale: %w", err)
 	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "post", EntityType: "sale", EntityID: saleID,
+		Reason: "فاکتور فروش " + docNo,
+	}); err != nil {
+		return Result{}, err
+	}
 
 	return Result{
 		SaleID: saleID, DocumentNo: docNo, EventID: ev.EventID,
@@ -804,9 +810,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 
 		var saleStatus string
 		var saleDue int64
+		var saleCustomer sql.NullString
 		if err := tx.QueryRowContext(ctx,
-			`SELECT document_status, due_total FROM sales WHERE id = ?`, req.SaleID).
-			Scan(&saleStatus, &saleDue); err != nil {
+			`SELECT document_status, due_total, customer_id FROM sales WHERE id = ?`, req.SaleID).
+			Scan(&saleStatus, &saleDue, &saleCustomer); err != nil {
 			if err == sql.ErrNoRows {
 				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور فروش یافت نشد", req.SaleID)
 			}
@@ -966,6 +973,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 					PeriodID:           period.ID,
 					Description:        "بستانکاری مشتری از برگشت " + docNo,
 					Amounts:            accounting.Amounts{Amount: remainder},
+					Dimensions:         map[string]string{"contact": saleCustomer.String},
 					SourceDocumentID:   returnID,
 					SourceDocumentType: "sale",
 				}); err != nil {
@@ -997,6 +1005,28 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			SourceDocumentType: "sale",
 		}); err != nil {
 			return err
+		}
+
+		// اگر تمام اقلام فروش برگشت خورده باشند، رویداد فروش «معکوس‌شده» علامت
+		// می‌خورد (ADR-008)؛ برگشت جزئی، فروش را معکوس نمی‌کند.
+		var remaining int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(SUM(quantity - returned_quantity), 0)
+			   FROM sale_items WHERE sale_id = ?`, req.SaleID).Scan(&remaining); err != nil {
+			return fmt.Errorf("cannot check remaining items: %w", err)
+		}
+		if remaining == 0 {
+			var originalEventID string
+			if err := tx.QueryRowContext(ctx,
+				`SELECT business_event_id FROM sales WHERE id = ?`, req.SaleID).
+				Scan(&originalEventID); err != nil {
+				return fmt.Errorf("cannot load sale event: %w", err)
+			}
+			if originalEventID != "" {
+				if err := events.MarkReversed(ctx, tx, originalEventID, ev.EventID); err != nil {
+					return err
+				}
+			}
 		}
 
 		result = ReturnResult{ReturnID: returnID, DocumentNo: docNo, ReturnTotal: returnTotal, RecoveredCost: recoveredTotal}

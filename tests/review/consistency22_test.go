@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/alerts"
-	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/stockadj"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
@@ -100,5 +99,4 @@ func TestDismissedAlertNotRecreated(t *testing.T) {
 	if res.Created != 1 {
 		t.Fatalf("expected a new alert after dismiss, got %+v", res)
 	}
-	_ = products.Product{}
 }

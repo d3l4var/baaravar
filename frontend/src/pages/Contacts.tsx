@@ -20,6 +20,9 @@ export default function Contacts() {
   const [type, setType] = useState('individual')
   const [roles, setRoles] = useState<string[]>(['customer'])
   const [phone, setPhone] = useState('')
+  const [mobile, setMobile] = useState('')
+  const [nationalId, setNationalId] = useState('')
+  const [address, setAddress] = useState('')
 
   function reload() {
     api
@@ -52,10 +55,21 @@ export default function Contacts() {
     setError(null)
     setMessage(null)
     try {
-      await api.createContact({ name: name.trim(), type, roles, phone: phone.trim() || undefined })
+      await api.createContact({
+        name: name.trim(),
+        type,
+        roles,
+        phone: phone.trim() || undefined,
+        mobile: mobile.trim() || undefined,
+        nationalId: nationalId.trim() || undefined,
+        address: address.trim() || undefined,
+      })
       setMessage(`«${name.trim()}» ثبت شد`)
       setName('')
       setPhone('')
+      setMobile('')
+      setNationalId('')
+      setAddress('')
       setRoles(['customer'])
       reload()
     } catch (err) {
@@ -94,6 +108,24 @@ export default function Contacts() {
               placeholder="تلفن (اختیاری)"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
+            />
+            <input
+              placeholder="همراه (برای اعلان کمبود موجودی)"
+              value={mobile}
+              onChange={(e) => setMobile(e.target.value)}
+            />
+            <input
+              placeholder="کد ملی (اختیاری)"
+              value={nationalId}
+              onChange={(e) => setNationalId(e.target.value)}
+            />
+          </div>
+          <div className="row">
+            <input
+              className="grow"
+              placeholder="نشانی (اختیاری)"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
             />
           </div>
           <div className="row">

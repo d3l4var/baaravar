@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 )
@@ -139,6 +140,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 		}
 	}
 
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "create", EntityType: "product", EntityID: id, Reason: req.SKU,
+	}); err != nil {
+		return Product{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Product{}, fmt.Errorf("cannot commit product: %w", err)
 	}
@@ -365,7 +371,11 @@ func (s *Service) SetPrice(ctx context.Context, productID, unitRowID, priceType 
 		  WHERE product_id = ? AND product_unit_id = ? AND price_type = ? AND valid_until IS NULL`,
 		productID, unitRowID, priceType).Scan(&prevFrom)
 	switch {
-	case err == nil && fromMs <= prevFrom:
+	case err == nil && fromMs == prevFrom:
+		// قیمت قبلی در همان میلی‌ثانیه ثبت شده (ثبت سریع یا تست)؛ یک
+		// میلی‌ثانیه جلو می‌بریم تا بازه‌ها هم‌پوشانی نکنند.
+		fromMs = prevFrom + 1
+	case err == nil && fromMs < prevFrom:
 		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 			"زمان اعتبار قیمت جدید باید بعد از قیمت فعلی باشد",
 			fmt.Sprintf("قیمت فعلی از %d، قیمت جدید از %d", prevFrom, fromMs))
@@ -380,6 +390,12 @@ func (s *Service) SetPrice(ctx context.Context, productID, unitRowID, priceType 
 		return fmt.Errorf("cannot close previous price: %w", err)
 	}
 	if err := insertPrice(ctx, tx, productID, unitRowID, priceType, amount, fromMs); err != nil {
+		return err
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "update", EntityType: "product_price", EntityID: productID,
+		Reason: fmt.Sprintf("%s=%d", priceType, amount),
+	}); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -88,6 +88,23 @@ func (s *Service) Set(ctx context.Context, category, key, value string) error {
 	if err := validate(valueType, value); err != nil {
 		return err
 	}
+	// محدوده‌های معنادار برای تنظیمات عددی پشتیبان‌گیری؛ مقدار نامعتبر
+	// نباید بی‌صدا نادیده گرفته شود.
+	if valueType == "int" {
+		n, _ := strconv.ParseInt(value, 10, 64)
+		switch category + "/" + key {
+		case "backup/interval_hours":
+			if n < 1 || n > 24*30 {
+				return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+					"فاصله پشتیبان‌گیری باید بین ۱ ساعت و ۳۰ روز باشد", value)
+			}
+		case "backup/max_versions":
+			if n < 1 || n > 1000 {
+				return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+					"تعداد نسخه‌های نگهداری باید بین ۱ و ۱۰۰۰ باشد", value)
+			}
+		}
+	}
 	if _, err := s.db.ExecContext(ctx,
 		`UPDATE settings SET value = ?, updated_at = ? WHERE category = ? AND key = ?`,
 		value, time.Now().UTC().UnixMilli(), category, key); err != nil {

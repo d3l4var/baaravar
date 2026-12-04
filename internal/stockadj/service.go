@@ -2,7 +2,7 @@
 //
 // چهار نوع سند پشتیبانی می‌شود:
 //
-//	opening  → موجودی اولیه (بدهکار ۱۳۰۱ / بستانکار ۵۴۰۱)
+//	opening  → موجودی اولیه (بدهکار ۱۳۰۱ / بستانکار ۳۰۰۱ سرمایه؛ آورده مالک، نه درآمد)
 //	in       → اضافه‌شمارش (بدهکار ۱۳۰۱ / بستانکار ۵۴۰۱)
 //	out      → کسری شمارش (بدهکار ۵۴۰۱ / بستانکار ۱۳۰۱)
 //	damage   → ضایعات (بدهکار ۵۴۰۱ / بستانکار ۱۳۰۱)
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
+	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
@@ -217,6 +218,13 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		}); err != nil {
 			return Result{}, err
 		}
+	}
+
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "create", EntityType: "stock_document", EntityID: stockDocID,
+		Reason: "سند " + stockType,
+	}); err != nil {
+		return Result{}, err
 	}
 
 	if err := tx.Commit(); err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
+	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
@@ -184,6 +185,12 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("cannot update cash balance: %w", err)
 	}
 
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "create", EntityType: "expense", EntityID: expenseID,
+		Reason: "هزینه " + docNo,
+	}); err != nil {
+		return Result{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit expense: %w", err)
 	}
@@ -256,14 +263,9 @@ func nextDocumentNo(ctx context.Context, tx *sql.Tx, periodID, financialDate str
 	if len(year) >= 4 {
 		year = year[:4]
 	}
-	var seq int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(CAST(substr(document_no, length(?) + 2) AS INTEGER)), 0) + 1
-		   FROM expenses WHERE fiscal_period_id = ? AND document_no LIKE ?`,
-		"EX-"+year, periodID, "EX-"+year+"-%").Scan(&seq); err != nil {
-		return "", fmt.Errorf("cannot compute expense number: %w", err)
-	}
-	return fmt.Sprintf("EX-%s-%06d", year, seq), nil
+	// شماره‌گذاری از جدول اتمیک document_sequences (به‌جای MAX+1 که در ثبت
+	// هم‌زمان شماره تکراری می‌ساخت).
+	return audit.NextDocumentNo(ctx, tx, "expense", periodID, "EX-"+year, 6)
 }
 
 func nullString(s string) any {

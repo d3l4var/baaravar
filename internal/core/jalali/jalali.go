@@ -108,6 +108,10 @@ func FromGregorian(iso string) (year, month, day int, err error) {
 	if gm < 1 || gm > 12 || gd < 1 || gd > 31 {
 		return 0, 0, 0, fmt.Errorf("jalali: invalid date %q", iso)
 	}
+	// اعتبارسنجی تعداد روز ماه میلادی (مثلاً ۳۱ فوریه نامعتبر است).
+	if gd > gregorianDaysIn(gy, gm) {
+		return 0, 0, 0, fmt.Errorf("jalali: invalid date %q", iso)
+	}
 	return d2j(g2d(gy, gm, gd))
 }
 
@@ -148,4 +152,19 @@ func ToGregorian(jy, jm, jd int) (string, error) {
 	jdn := g2d(r.gy, 3, r.march) + (jm-1)*31 - div(jm, 7)*(jm-7) + jd - 1
 	gy, gm, gd := d2g(jdn)
 	return fmt.Sprintf("%04d-%02d-%02d", gy, gm, gd), nil
+}
+
+// gregorianDaysIn تعداد روزهای ماه میلادی را برمی‌گرداند.
+func gregorianDaysIn(year, month int) int {
+	switch month {
+	case 4, 6, 9, 11:
+		return 30
+	case 2:
+		if (year%4 == 0 && year%100 != 0) || year%400 == 0 {
+			return 29
+		}
+		return 28
+	default:
+		return 31
+	}
 }

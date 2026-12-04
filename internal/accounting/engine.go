@@ -401,6 +401,14 @@ func (e *Engine) buildLines(ctx context.Context, tx *sql.Tx, rule postingRule, r
 		if rl.DimensionType != "" {
 			l.dimensionType = rl.DimensionType
 			l.dimensionRefID = req.Dimensions[rl.DimensionType]
+		} else if len(req.Dimensions) > 0 {
+			// قاعده بُعد ندارد ولی سند بُعد دارد (مثل «contact» برای
+			// پیش‌دریافت/بستانکاری)؛ همان بُعد روی خط ثبت می‌شود تا دفتر
+			// معین طرف حساب قابل استخراج باشد.
+			for t, ref := range req.Dimensions {
+				l.dimensionType, l.dimensionRefID = t, ref
+				break
+			}
 		}
 		out = append(out, l)
 	}

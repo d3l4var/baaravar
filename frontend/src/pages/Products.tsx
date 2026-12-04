@@ -27,6 +27,7 @@ export default function Products() {
   const [unitId, setUnitId] = useState('')
   const [price, setPrice] = useState(0)
   const [barcode, setBarcode] = useState('')
+  const [barcodeType, setBarcodeType] = useState('internal')
   const [minStock, setMinStock] = useState(0)
   const [costMethod, setCostMethod] = useState('moving_average')
   const [priceDraft, setPriceDraft] = useState<Record<string, number>>({})
@@ -175,7 +176,7 @@ export default function Products() {
         minStock,
         salePrice: price,
         barcode: barcode.trim() || undefined,
-        barcodeType: barcode.trim() ? undefined : undefined,
+        barcodeType: barcode.trim() ? barcodeType : undefined,
         categoryId: categoryId || undefined,
         defaultSupplierId: supplierId || undefined,
       })
@@ -240,6 +241,13 @@ export default function Products() {
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
             />
+            <select value={barcodeType} onChange={(e) => setBarcodeType(e.target.value)}>
+              <option value="internal">بارکد داخلی</option>
+              <option value="ean13">EAN-13</option>
+              <option value="ean8">EAN-8</option>
+              <option value="upc">UPC</option>
+              <option value="code128">Code 128</option>
+            </select>
             <label>
               قیمت فروش:{' '}
               <input

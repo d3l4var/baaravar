@@ -354,6 +354,27 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			}
 		}
 
+		// اگر همه اقلام خرید برگشت خورده باشند، رویداد خرید «معکوس‌شده» می‌شود.
+		var remaining int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(SUM(quantity - returned_quantity), 0)
+			   FROM purchase_items WHERE purchase_id = ?`, req.PurchaseID).Scan(&remaining); err != nil {
+			return fmt.Errorf("cannot check remaining purchase items: %w", err)
+		}
+		if remaining == 0 {
+			var originalEventID string
+			if err := tx.QueryRowContext(ctx,
+				`SELECT business_event_id FROM purchases WHERE id = ?`, req.PurchaseID).
+				Scan(&originalEventID); err != nil {
+				return fmt.Errorf("cannot load purchase event: %w", err)
+			}
+			if originalEventID != "" {
+				if err := events.MarkReversed(ctx, tx, originalEventID, ev.EventID); err != nil {
+					return err
+				}
+			}
+		}
+
 		result = ReturnResult{
 			ReturnID: returnID, DocumentNo: docNo,
 			ReturnTotal: returnTotal, RemovedValue: removedTotal,
@@ -973,6 +994,12 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		ev.EventID, date, now, now, purchaseID,
 	); err != nil {
 		return Result{}, fmt.Errorf("cannot post purchase: %w", err)
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "post", EntityType: "purchase", EntityID: purchaseID,
+		Reason: "فاکتور خرید " + docNo,
+	}); err != nil {
+		return Result{}, err
 	}
 
 	return Result{

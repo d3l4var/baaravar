@@ -42,6 +42,10 @@ type CloseResult struct {
 
 // Close دوره را می‌بندد: کنترل‌های پیش‌نیاز، سند اختتامیه و تغییر وضعیت.
 func (s *Service) Close(ctx context.Context, periodID, reason, user string) (CloseResult, error) {
+	if user == "" {
+		// نرم‌افزار تک‌کاربره محلی است؛ نبود نام کاربر نباید ردپا را بی‌نام کند.
+		user = "local"
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CloseResult{}, fmt.Errorf("cannot begin transaction: %w", err)
@@ -216,6 +220,9 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 
 // Reopen دوره بسته را با ثبت دلیل و ردپا باز می‌کند.
 func (s *Service) Reopen(ctx context.Context, periodID, reason, user string) error {
+	if user == "" {
+		user = "local"
+	}
 	if reason == "" {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "دلیل بازگشایی الزامی است")
 	}

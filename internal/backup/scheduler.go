@@ -83,31 +83,35 @@ func (s *Scheduler) RunOnce(ctx context.Context) (Info, error) {
 }
 
 // Start پشتیبان‌گیری خودکار را تا پایان context اجرا می‌کند.
-// اگر پشتیبان‌گیری غیرفعال باشد، کاری انجام نمی‌شود.
+// تنظیمات هر دقیقه دوباره خوانده می‌شود تا تغییر «فعال/غیرفعال» و «فاصله»
+// از صفحه تنظیمات بدون نیاز به راه‌اندازی مجدد اعمال شود.
 func (s *Scheduler) Start(ctx context.Context) {
-	cfg, err := s.LoadConfig(ctx)
-	if err != nil {
-		log.Printf("backup: cannot load config: %v", err)
-		return
-	}
-	if !cfg.Enabled {
-		log.Printf("backup: automatic backup disabled")
-		return
-	}
-	log.Printf("backup: automatic backup every %s (keep %d)", cfg.Interval, cfg.Keep)
-
-	ticker := time.NewTicker(cfg.Interval)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+
+	lastRun := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			cfg, err := s.LoadConfig(ctx)
+			if err != nil {
+				log.Printf("backup: cannot load config: %v", err)
+				continue
+			}
+			if !cfg.Enabled {
+				continue
+			}
+			if time.Since(lastRun) < cfg.Interval {
+				continue
+			}
 			info, err := s.RunOnce(ctx)
 			if err != nil {
 				log.Printf("backup: automatic backup failed: %v", err)
 				continue
 			}
+			lastRun = time.Now()
 			log.Printf("backup: created %s (%d bytes)", info.Path, info.SizeBytes)
 		}
 	}

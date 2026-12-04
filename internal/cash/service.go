@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
+	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
@@ -169,6 +170,12 @@ func (s *Service) post(ctx context.Context, req Request, isReceipt bool) (Result
 		}
 	}
 	result.Allocated = allocatedTotal
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "create", EntityType: "cash_transaction", EntityID: txID,
+		Reason: req.Description,
+	}); err != nil {
+		return Result{}, err
+	}
 
 	// بخش تخصیص‌نیافته: پیش‌دریافت/پیش‌پرداخت (نه درآمد و نه هزینه)
 	if remainder := req.Amount - allocatedTotal; remainder > 0 {
@@ -188,6 +195,7 @@ func (s *Service) post(ctx context.Context, req Request, isReceipt bool) (Result
 			Description:        "پیش‌دریافت/پیش‌پرداخت " + txID,
 			Amounts:            accounting.Amounts{Amount: remainder},
 			Override:           override,
+			Dimensions:         map[string]string{"contact": req.ContactID},
 			SourceDocumentID:   txID,
 			SourceDocumentType: docType,
 		}); err != nil {
@@ -486,8 +494,11 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 	}
 
 	moveID := ids.New("ct")
+	// نوع رویداد باید با نوع عملیات هم‌خوان باشد (انتقال/تسویه کارت‌خوان)،
+	// نه همیشه cash.received؛ در غیر این صورت business_events با
+	// journal_entries.source_event_type ناسازگار می‌شود.
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
-		EventType:        events.EventTypeCashReceived,
+		EventType:        events.EventType(req.eventType),
 		SourceDocumentID: moveID,
 		SourceDocType:    "cash_transaction",
 		OccurredAt:       time.Now().UTC(),
