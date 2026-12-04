@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "baaravar",
+  "outputfilename": "baaravar-desktop",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "d3l4var",
+    "email": "180504120+d3l4var@users.noreply.github.com"
+  },
+  "info": {
+    "companyName": "بارآور",
+    "productName": "بارآور",
+    "productVersion": "0.1.0",
+    "comments": "حسابداری و مدیریت فروشگاه — نسخه دسکتاپ"
+  }
+}

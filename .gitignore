@@ -65,3 +65,7 @@ frontend/.playwright/
 
 # بسته‌های انتشار
 dist/
+
+# پوسته دسکتاپ
+desktop/web/
+desktop/build/

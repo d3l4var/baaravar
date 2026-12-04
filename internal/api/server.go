@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -34,6 +35,7 @@ import (
 // Server سرور API محلی
 type Server struct {
 	webDir    string
+	webFS     fs.FS
 	db        *sql.DB
 	sales     *sales.Service
 	purch     *purchasing.Service
@@ -69,6 +71,13 @@ func (s *Server) WithBackupDir(dir string) *Server {
 	if dir != "" {
 		s.backupDir = dir
 	}
+	return s
+}
+
+// WithWebDirFS رابط کاربری را از یک فایل‌سیستم جاسازی‌شده سرو می‌کند
+// (برای پوسته دسکتاپ که فایل‌ها داخل باینری هستند).
+func (s *Server) WithWebDirFS(fsys fs.FS) *Server {
+	s.webFS = fsys
 	return s
 }
 
@@ -139,6 +148,11 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc(method+" /api/", func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "مسیر API یافت نشد")
 		})
+	}
+
+	// رابط کاربری جاسازی‌شده (پوسته دسکتاپ)
+	if s.webFS != nil {
+		mux.Handle("GET /", spaHandlerFS(s.webFS))
 	}
 
 	// رابط کاربری ساخته‌شده (React) در صورت وجود
@@ -1028,6 +1042,27 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 // parseInt برای پارامترهای عددی اختیاری
 // spaHandler فایل‌های ثابت را سرو می‌کند و برای مسیرهای ناشناخته
 // index.html را برمی‌گرداند (رفتار SPA).
+// spaHandlerFS همان رفتار SPA را روی یک fs.FS اجرا می‌کند.
+func spaHandlerFS(fsys fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(fsys))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if clean != "" {
+			if st, err := fs.Stat(fsys, clean); err == nil && !st.IsDir() {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		index, err := fs.ReadFile(fsys, "index.html")
+		if err != nil {
+			http.Error(w, "رابط کاربری یافت نشد", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(index)
+	})
+}
+
 func spaHandler(dir string) http.Handler {
 	fs := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

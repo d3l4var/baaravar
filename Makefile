@@ -1,100 +1,81 @@
 # Makefile — بارآور
+#
+# جریان کاری روی میزبان (مخزن اصلی: ~/Projects/baaravar):
+#   make build          باینری سرور
+#   make serve          اجرای محلی روی http://127.0.0.1:8080
+#   make test           همه تست‌های Go
+#   make e2e            آزمون مرورگری Playwright (نیازمند سرور در حال اجرا)
+#   make release        بسته انتشار tar.gz
+#   make desktop        بسته دسکتاپ Wails
 
-.PHONY: all build build-windows build-linux build-frontend test test-accounting test-inventory lint fmt migrate-up migrate-status dev clean
+.PHONY: all build build-frontend serve test test-race e2e lint fmt migrate-up \
+        health backup release desktop clean
 
-# متغیرها
 GO_CMD = go
 FRONTEND_DIR = frontend
 BIN_DIR = bin
-BUILD_DIR = build
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-# پیش‌فرض
 all: build
 
 # --- Build ---
 
-## ساخت بک‌اند (Go)
 build:
-	$(GO_CMD) build -o $(BIN_DIR)/baravar cmd/baravar/main.go
+	$(GO_CMD) build -o $(BIN_DIR)/baravar ./cmd/baravar
 
-## ساخت برای ویندوز
-build-windows:
-	GOOS=windows GOARCH=amd64 $(GO_CMD) build -o $(BIN_DIR)/baravar.exe cmd/baravar/main.go
-
-## ساخت برای لینوکس
-build-linux:
-	GOOS=linux GOARCH=amd64 $(GO_CMD) build -o $(BIN_DIR)/baravar cmd/baravar/main.go
-
-## ساخت فرانت‌اند
 build-frontend:
 	cd $(FRONTEND_DIR) && npm run build
 
-## ساخت بسته دسکتاپ با Wails
-build-desktop:
-	wails build
+# --- Run ---
 
-# --- Development ---
+serve: build build-frontend
+	$(BIN_DIR)/baravar serve --port 8080 --host 127.0.0.1 --web frontend/dist
 
-## اجرای محیط توسعه با Wails
-dev:
-	wails dev
+# --- Test ---
 
-## اجرای بک‌اند
-run:
-	$(GO_CMD) run cmd/baravar/main.go
-
-# --- Database ---
-
-## اجرای Migration
-migrate-up:
-	$(GO_CMD) run cmd/baravar/main.go migrate up
-
-## بررسی وضعیت Migration
-migrate-status:
-	$(GO_CMD) run cmd/baravar/main.go migrate status
-
-## بازگردانی Migration
-migrate-down:
-	$(GO_CMD) run cmd/baravar/main.go migrate down --steps=1
-
-# --- Testing ---
-
-## اجرای تمام تست‌ها
 test:
 	$(GO_CMD) test ./...
 
-## تست حسابداری
-test-accounting:
-	$(GO_CMD) test ./tests/accounting/...
+test-race:
+	$(GO_CMD) test -race -count=1 ./...
 
-## تست موجودی
-test-inventory:
-	$(GO_CMD) test ./tests/inventory/...
+## آزمون مرورگری؛ سرور باید در حال اجرا باشد (make serve)
+e2e:
+	cd $(FRONTEND_DIR) && BASE_URL=http://127.0.0.1:8080 npx playwright test
 
-## تست سناریوی حیاتی فروش-منفی-خرید
-test-scenario:
-	$(GO_CMD) test ./tests/accounting/ -run TestNegativeInventoryScenario
+## بررسی تبدیل تاریخ شمسی
+test-jalali:
+	cd $(FRONTEND_DIR) && npm run check:jalali
 
-## بررسی پوشش تست
-coverage:
-	$(GO_CMD) test -coverprofile=coverage.out ./...
-	$(GO_CMD) tool cover -html=coverage.out
+# --- Quality ---
 
-# --- Code Quality ---
-
-## بررسی کد
 lint:
 	$(GO_CMD) vet ./...
-	golangci-lint run
+	@test -z "$$(gofmt -l .)" || (echo "فایل‌های بدون gofmt:"; gofmt -l .; exit 1)
 
-## فرمت کد
 fmt:
 	gofmt -w .
 	$(GO_CMD) mod tidy
 
-# --- Cleanup ---
+# --- Database / Ops ---
 
-## پاک‌سازی
+migrate-up:
+	$(GO_CMD) run ./cmd/baravar migrate up
+
+health:
+	$(GO_CMD) run ./cmd/baravar health-check
+
+backup:
+	$(GO_CMD) run ./cmd/baravar backup
+
+# --- Release ---
+
+release:
+	VERSION=$(VERSION) ./scripts/build-release.sh
+
+desktop:
+	./scripts/build-desktop.sh
+
 clean:
-	rm -rf $(BIN_DIR) $(BUILD_DIR) coverage.out
+	rm -rf $(BIN_DIR) dist coverage.out
 	rm -rf $(FRONTEND_DIR)/dist
