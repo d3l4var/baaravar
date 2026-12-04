@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/contacts"
@@ -32,31 +33,43 @@ import (
 
 // Server سرور API محلی
 type Server struct {
-	webDir string
-	db     *sql.DB
-	sales  *sales.Service
-	purch  *purchasing.Service
-	prod   *products.Service
-	cash   *cash.Service
-	report *reporting.Service
-	closer *closing.Service
-	cont   *contacts.Service
-	set    *settings.Service
+	webDir    string
+	db        *sql.DB
+	sales     *sales.Service
+	purch     *purchasing.Service
+	prod      *products.Service
+	cash      *cash.Service
+	report    *reporting.Service
+	closer    *closing.Service
+	cont      *contacts.Service
+	set       *settings.Service
+	bk        *backup.Service
+	backupDir string
 }
 
 // New ایجاد سرور
 func New(db *sql.DB) *Server {
 	return &Server{
-		db:     db,
-		sales:  sales.New(db),
-		purch:  purchasing.New(db),
-		prod:   products.New(db),
-		cash:   cash.New(db),
-		report: reporting.New(db),
-		closer: closing.New(db),
-		cont:   contacts.New(db),
-		set:    settings.New(db),
+		db:        db,
+		sales:     sales.New(db),
+		purch:     purchasing.New(db),
+		prod:      products.New(db),
+		cash:      cash.New(db),
+		report:    reporting.New(db),
+		closer:    closing.New(db),
+		cont:      contacts.New(db),
+		set:       settings.New(db),
+		bk:        backup.New(db, "api"),
+		backupDir: backup.DefaultDir(),
 	}
+}
+
+// WithBackupDir پوشه پشتیبان‌ها را تنظیم می‌کند (پیش‌فرض: backups).
+func (s *Server) WithBackupDir(dir string) *Server {
+	if dir != "" {
+		s.backupDir = dir
+	}
+	return s
 }
 
 // WithWebDir پوشه فایل‌های ساخته‌شده رابط کاربری را تنظیم می‌کند.
@@ -106,6 +119,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
+
+	mux.HandleFunc("GET /api/backup", s.handleListBackups)
+	mux.HandleFunc("POST /api/backup", s.handleCreateBackup)
 
 	mux.HandleFunc("GET /api/settings", s.handleSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSetting)
@@ -322,6 +338,24 @@ func (s *Server) handleSetPrice(w http.ResponseWriter, r *http.Request) {
 		"priceType": payload.PriceType,
 		"amount":    payload.Amount,
 	})
+}
+
+func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
+	list, err := s.bk.List(s.backupDir)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
+	info, err := s.bk.Create(r.Context(), s.backupDir, "")
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, info)
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {

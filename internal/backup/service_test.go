@@ -39,9 +39,16 @@ func TestCreateWritesSnapshotAndMetadata(t *testing.T) {
 		t.Fatalf("metadata file missing (%s): %v", meta, err)
 	}
 
-	// پشتیبان دوم با همان نام نباید بازنویسی شود
-	if _, err := svc.Create(context.Background(), dir, filepath.Base(info.Path)); err == nil {
-		t.Fatal("existing backup must not be overwritten")
+	// پشتیبان دوم با همان نام، فایل موجود را بازنویسی نمی‌کند و نام یکتا می‌گیرد
+	second, err := svc.Create(context.Background(), dir, filepath.Base(info.Path))
+	if err != nil {
+		t.Fatalf("second backup with same name failed: %v", err)
+	}
+	if second.Path == info.Path {
+		t.Fatal("second backup must not overwrite the first one")
+	}
+	if _, err := os.Stat(info.Path); err != nil {
+		t.Fatalf("first backup disappeared: %v", err)
 	}
 }
 

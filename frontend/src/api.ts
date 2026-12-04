@@ -158,6 +158,14 @@ export interface FiscalPeriod {
   isCurrent: boolean
 }
 
+export interface BackupInfo {
+  path: string
+  createdAt: string
+  sizeBytes: number
+  migrations?: number
+  integrityOk?: boolean
+}
+
 export interface Setting {
   category: string
   key: string
@@ -311,6 +319,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   units: () => request<Unit[]>('/api/units'),
+  backups: () => request<BackupInfo[]>('/api/backup'),
+  createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),
   closePeriod: (id: string, reason: string) =>
     request<{ netProfit: number; closedAccounts: number }>(`/api/periods/${id}/close`, {

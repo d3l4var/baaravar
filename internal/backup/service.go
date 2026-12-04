@@ -28,7 +28,7 @@ type Info struct {
 	CreatedAt    string `json:"createdAt"`
 	SizeBytes    int64  `json:"sizeBytes"`
 	Migrations   int    `json:"migrations"`
-	AppVersion   string `json:"appVersion"`
+	AppVersion   string `json:"appVersion,omitempty"`
 	IntegrityOK  bool   `json:"integrityOk"`
 	SchemaDigest string `json:"schemaDigest,omitempty"`
 }
@@ -68,10 +68,14 @@ func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
 	}
 	path := filepath.Join(dir, name)
 
-	// VACUUM INTO در صورت وجود فایل خطا می‌دهد؛ پشتیبان موجود بازنویسی نمی‌شود.
-	if _, err := os.Stat(path); err == nil {
-		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
-			"فایل پشتیبان از قبل وجود دارد", path)
+	// نام بر اساس ثانیه است؛ دو پشتیبان در یک ثانیه نباید به هم بخورند.
+	// نام موجود بازنویسی نمی‌شود؛ پسوند شماره اضافه می‌شود.
+	base := strings.TrimSuffix(path, ".db")
+	for i := 1; ; i++ {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			break
+		}
+		path = fmt.Sprintf("%s-%d.db", base, i)
 	}
 
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
@@ -149,11 +153,16 @@ func (s *Service) List(dir string) ([]Info, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, Info{
-			Path:      filepath.Join(dir, e.Name()),
-			CreatedAt: st.ModTime().UTC().Format(time.RFC3339),
-			SizeBytes: st.Size(),
-		})
+		full := filepath.Join(dir, e.Name())
+		// فهرست هم سلامت و تعداد Migration را نشان می‌دهد تا کاربر پشتیبان
+		// خراب را از سالم تشخیص دهد.
+		info, err := inspectFile(full)
+		if err != nil {
+			info = Info{Path: full, IntegrityOK: false}
+		}
+		info.CreatedAt = st.ModTime().UTC().Format(time.RFC3339)
+		info.SizeBytes = st.Size()
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
 	return out, nil

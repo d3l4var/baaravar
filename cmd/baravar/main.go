@@ -341,6 +341,9 @@ func handleServe() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// پشتیبان‌گیری خودکار (بر اساس تنظیمات backup/*)
+	go backup.NewScheduler(db, version, backup.DefaultDir()).Start(ctx)
+
 	webDir := flagValue("--web", "frontend/dist")
 	fmt.Printf("بارآور — سرور API محلی روی http://%s:%s (رابط کاربری: %s)\n", host, port, webDir)
 	if err := api.New(db).WithWebDir(webDir).ListenAndServe(ctx, host+":"+port); err != nil {

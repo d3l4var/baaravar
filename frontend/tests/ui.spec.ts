@@ -159,3 +159,15 @@ test('دوره مالی در تنظیمات دیده می‌شود و قابل �
   await expect(panel.locator('table tbody tr').first()).toBeVisible()
   await expect(panel.getByRole('button', { name: 'بستن دوره' })).toBeVisible()
 })
+
+test('پشتیبان‌گیری از رابط کاربری', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'تنظیمات' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'پشتیبان‌گیری' }).first()
+  await expect(panel).toBeVisible()
+
+  await panel.getByRole('button', { name: 'پشتیبان‌گیری اکنون' }).click()
+  await expect(panel.locator('.alert.ok')).toContainText('پشتیبان ساخته شد')
+  await expect(panel.locator('table tbody tr').first()).toBeVisible()
+})

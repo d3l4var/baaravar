@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type FiscalPeriod, type Setting } from '../api'
+import { api, rial, type BackupInfo, type FiscalPeriod, type Setting } from '../api'
 import { gregorianToJalali } from '../jalali'
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -26,6 +26,40 @@ export default function Settings() {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+
+  // پشتیبان‌ها
+  const [backups, setBackups] = useState<BackupInfo[]>([])
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupError, setBackupError] = useState<string | null>(null)
+  const [backupMessage, setBackupMessage] = useState<string | null>(null)
+
+  function loadBackups() {
+    api
+      .backups()
+      .then((list) => setBackups(Array.isArray(list) ? list : []))
+      .catch((e: Error) => setBackupError(e.message))
+  }
+
+  async function createBackup() {
+    setBackupBusy(true)
+    setBackupError(null)
+    setBackupMessage(null)
+    try {
+      const info = await api.createBackup()
+      setBackupMessage(`پشتیبان ساخته شد: ${info.path} (${humanSize(info.sizeBytes)})`)
+      loadBackups()
+    } catch (err) {
+      setBackupError((err as Error).message)
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  function humanSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} بایت`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} کیلوبایت`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} مگابایت`
+  }
 
   // دوره‌های مالی
   const [periods, setPeriods] = useState<FiscalPeriod[]>([])
@@ -94,6 +128,7 @@ export default function Settings() {
 
   useEffect(reload, [])
   useEffect(loadPeriods, [])
+  useEffect(loadBackups, [])
 
   async function save(s: Setting) {
     const id = `${s.category}/${s.key}`
@@ -118,6 +153,42 @@ export default function Settings() {
 
   return (
     <div className="stack">
+      <section className="panel">
+        <h2>پشتیبان‌گیری</h2>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <button className="primary" disabled={backupBusy} onClick={createBackup}>
+            {backupBusy ? 'در حال پشتیبان‌گیری…' : 'پشتیبان‌گیری اکنون'}
+          </button>
+          <span className="muted">
+            پشتیبان‌گیری خودکار بر اساس تنظیمات «پشتیبان‌گیری» انجام می‌شود.
+          </span>
+        </div>
+        {backupError && <div className="alert error">{backupError}</div>}
+        {backupMessage && <div className="alert ok">{backupMessage}</div>}
+        {backups.length === 0 ? (
+          <p className="muted">هنوز پشتیبانی ساخته نشده است.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>فایل</th>
+                <th>تاریخ</th>
+                <th>حجم</th>
+              </tr>
+            </thead>
+            <tbody>
+              {backups.map((b) => (
+                <tr key={b.path}>
+                  <td>{b.path}</td>
+                  <td>{b.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                  <td>{humanSize(b.sizeBytes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
       <section className="panel">
         <h2>دوره‌های مالی</h2>
         {periodError && <div className="alert error">{periodError}</div>}

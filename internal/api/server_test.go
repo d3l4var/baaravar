@@ -956,3 +956,35 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 		t.Fatalf("same-account transfer: expected 400, got %d", resp.StatusCode)
 	}
 }
+
+// API-019: فهرست و ساخت پشتیبان از طریق API
+func TestBackupEndpoints(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	dir := t.TempDir()
+	srv := httptest.NewServer(api.New(db).WithBackupDir(dir).Handler())
+	t.Cleanup(srv.Close)
+
+	resp, list := doJSONArray(t, srv.URL+"/api/backup")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("backup list: expected 200, got %d", resp.StatusCode)
+	}
+	if len(list) != 0 {
+		t.Fatalf("expected no backups initially, got %d", len(list))
+	}
+
+	resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/backup", nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create backup: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	if body["integrityOk"] != true {
+		t.Fatalf("backup must be healthy: %v", body)
+	}
+	if body["migrations"].(float64) == 0 {
+		t.Fatalf("backup must record migrations: %v", body)
+	}
+
+	resp, list = doJSONArray(t, srv.URL+"/api/backup")
+	if resp.StatusCode != http.StatusOK || len(list) != 1 {
+		t.Fatalf("expected 1 backup after create, got %d", len(list))
+	}
+}
