@@ -454,6 +454,11 @@ func amountFor(source string, factor int64, a Amounts) (int64, error) {
 		base = a.Discount
 	case "cost":
 		base = a.Cost
+	case "total":
+		base = a.Total
+		if base == 0 {
+			base = a.Subtotal - a.Discount + a.Tax
+		}
 	case "remainder":
 		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
 			"منبع مبلغ remainder هنوز پشتیبانی نمی‌شود")

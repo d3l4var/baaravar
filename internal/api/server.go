@@ -125,6 +125,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/ledger", s.handleAccountLedger)
 	mux.HandleFunc("GET /api/reports/profit-by-category", s.handleProfitByCategory)
 	mux.HandleFunc("GET /api/reports/monthly-sales", s.handleMonthlySales)
+	mux.HandleFunc("GET /api/reports/cash-flow", s.handleCashFlow)
 	mux.HandleFunc("GET /api/accounts", s.handleListAccounts)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
@@ -637,6 +638,16 @@ func (s *Server) handleProfitByCategory(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, rows)
 }
 
+func (s *Server) handleCashFlow(w http.ResponseWriter, r *http.Request) {
+	cf, err := s.report.CashFlow(r.Context(),
+		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cf)
+}
+
 func (s *Server) handleMonthlySales(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.report.MonthlySales(r.Context(),
 		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
@@ -800,6 +811,7 @@ type itemPayload struct {
 	Quantity     int64  `json:"quantity"`
 	UnitPrice    int64  `json:"unitPrice"`
 	LineDiscount int64  `json:"lineDiscount"`
+	Tax          int64  `json:"tax"`
 }
 
 type saleDraftPayload struct {
@@ -816,6 +828,7 @@ func toSaleItems(items []itemPayload) []sales.Item {
 		out = append(out, sales.Item{
 			ProductID: it.ProductID, ProductUnitID: it.UnitRowID,
 			Quantity: it.Quantity, UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount,
+			Tax: it.Tax,
 		})
 	}
 	return out
@@ -1018,6 +1031,7 @@ type purchaseDraftPayload struct {
 	SupplierID    string        `json:"supplierId"`
 	FinancialDate string        `json:"financialDate"`
 	Items         []itemPayload `json:"items"`
+	LandedCost    int64         `json:"landedCost"`
 	PaidTotal     int64         `json:"paidTotal"`
 	Notes         string        `json:"notes"`
 }
@@ -1030,13 +1044,14 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 	items := make([]purchasing.Item, 0, len(payload.Items))
 	for _, it := range payload.Items {
 		items = append(items, purchasing.Item{
-			ProductID: it.ProductID, Quantity: it.Quantity,
-			UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount,
+			ProductID: it.ProductID, ProductUnitID: it.UnitRowID, Quantity: it.Quantity,
+			UnitPrice: it.UnitPrice, LineDiscount: it.LineDiscount, Tax: it.Tax,
 		})
 	}
 	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
-		Items: items, PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+		Items: items, LandedCost: payload.LandedCost,
+		PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)

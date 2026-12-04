@@ -26,6 +26,7 @@ export default function Purchases() {
   const [barcode, setBarcode] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
   const [paid, setPaid] = useState(0)
+  const [landedCost, setLandedCost] = useState(0)
   const [date, setDate] = useState(todayISO())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,7 +44,9 @@ export default function Purchases() {
       .catch((e: Error) => setError(e.message))
   }, [])
 
-  const total = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  const goodsTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  // هزینه جانبی (حمل/بیمه) به جمع فاکتور اضافه می‌شود و در بهای تمام‌شده سرشکن می‌گردد
+  const total = goodsTotal + Math.max(landedCost, 0)
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
@@ -134,6 +137,7 @@ export default function Purchases() {
           unitPrice,
           lineDiscount,
         })),
+        landedCost: landedCost > 0 ? landedCost : 0,
         paidTotal: paid > 0 ? Math.min(paid, total) : 0,
       })
       draftId = draft.purchaseId
@@ -259,6 +263,17 @@ export default function Purchases() {
                   className="qty"
                   value={paid}
                   onChange={(e) => setPaid(Number(e.target.value))}
+                />
+              </label>
+              <label>
+                هزینه جانبی (حمل/بیمه):{' '}
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  className="qty"
+                  value={landedCost}
+                  onChange={(e) => setLandedCost(Number(e.target.value))}
                 />
               </label>
               <div className="muted">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>

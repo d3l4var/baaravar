@@ -1,167 +1,189 @@
 # بارآور | Baravar
 
-> نرم‌افزار هوشمند حسابداری و مدیریت فروشگاه — ویژه سوپرمارکت‌ها، خواربارفروشی‌ها و مغازه‌های کوچک ایرانی
+**نرم‌افزار حسابداری و مدیریت فروشگاه — تک‌کاربره، آفلاین، فارسی و راست‌به‌چپ**
 
-**تک‌کاربره · ماژولار · مخصوص بازار ایران · سبک و سریع · Local-First**
+حسابداری دوطرفه، انبارداری با بهای تمام‌شده، فروش و خرید، صندوق و بانک،
+مالیات، گزارش‌های مالی و پشتیبان‌گیری — همه در یک برنامهٔ محلی روی رایانهٔ
+خود فروشگاه. بدون سرور، بدون اینترنت، بدون اشتراک.
 
 [![CI](https://github.com/d3l4var/baaravar/actions/workflows/ci.yml/badge.svg)](https://github.com/d3l4var/baaravar/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/d3l4var/baaravar?label=release)](https://github.com/d3l4var/baaravar/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white)](go.mod)
+[![SQLite](https://img.shields.io/badge/SQLite-STRICT%20%2B%20WAL-003B57?logo=sqlite&logoColor=white)](migrations/)
 
 ---
 
-## معرفی
+## نگاه سریع
 
-بارآور یک نرم‌افزار حسابداری و مدیریت فروشگاه یکپارچه است که چرخه اقتصادی کامل یک فروشگاه — از خرید کالا تا انبارداری، فروش، حسابداری دوطرفه، مدیریت مالی و تحلیل سود و زیان — را در یک محیط آفلاین و قابل اعتماد مدیریت می‌کند.
-
-این مخزن شامل **مجموعه اسناد مهندسی، مستندات اجرایی و Runbook** پروژه بارآور است.
+| داشبورد | فروش |
+|---|---|
+| ![داشبورد](docs/screenshots/dashboard.png) | ![فروش](docs/screenshots/sales.png) |
+| **کالاها و انبار** | **گزارش‌ها** |
+| ![کالاها](docs/screenshots/products.png) | ![گزارش‌ها](docs/screenshots/reports.png) |
+| **صندوق و بانک** | **طرف حساب‌ها** |
+| ![صندوق](docs/screenshots/cash.png) | ![طرف حساب‌ها](docs/screenshots/contacts.png) |
 
 ---
 
-## وضعیت پروژه
+## چرا بارآور
 
-| بخش | وضعیت |
-|------|-------|
-| تحلیل محصول (P0) | تکمیل‌شده |
-| معماری و طراحی فنی (P1) | تکمیل‌شده (۷ ADR) |
-| بازبینی و رفع عیوب | تکمیل‌شده (۵۶+ عیب رفع شد) |
-| پیاده‌سازی هسته (P2) | تکمیل‌شده — ۱۸ ماژول، ۳۴ Migration |
-| رابط کاربری وب | تکمیل‌شده — ۱۰ صفحه، ۲۱ آزمون مرورگری |
-| پوسته دسکتاپ (Wails) | تکمیل‌شده — آزمون پنجره در CI با Xvfb |
-| CI | سه کار: Go (vet/gofmt/test -race)، رابط کاربری (Playwright)، دسکتاپ |
-| بسته‌بندی نصب (P3) | تکمیل‌شده — tar.gz/zip/deb در Release v0.2.0 |
+فروشگاه کوچک به نرم‌افزاری نیاز دارد که **عددهایش درست باشد**، نه به داشبورد
+شلوغ. بارآور با همین معیار ساخته شده:
 
-**وضعیت فعلی:** نرم‌افزار روی میزبان اجرا می‌شود (`baravar serve` یا پوسته
-دسکتاپ)، ۲۶ قابلیت PRD نسخه اول پیاده شده و آزمون‌های مالی (توازن دفتر کل،
-برابری ارزش انبار با حساب ۱۳۰۱، تغییرناپذیری گردش انبار) در هر اجرا بررسی
-می‌شوند. جزئیات: [FEATURE_AUDIT](docs/05-management/FEATURE_AUDIT.md) و
-[PROJECT_STATE](docs/05-management/PROJECT_STATE.md).
+- **هر سند مالی در یک تراکنش اتمیک** ثبت می‌شود؛ سند ناتوازن اصلاً ساخته نمی‌شود
+  (Triggerهای سطح دیتابیس، نه فقط کد).
+- **ارزش انبار همیشه برابر ماندهٔ حساب ۱۳۰۱** است و در هر اجرا بررسی می‌شود
+  (`baravar health-check`).
+- **گردش انبار تغییرناپذیر** است؛ UPDATE/DELETE روی `stock_movements` توسط
+  Trigger مسدود می‌شود.
+- **بهای تمام‌شده** با میانگین موزون متحرک و FIFO، شامل سرشکن هزینهٔ جانبی خرید.
+- **آفلاین واقعی**: تنها وابستگی دیتابیس `modernc.org/sqlite` است (خالص Go، بدون CGo).
 
-> معیار پیشرفت بارآور تعداد فایل‌ها و خطوط کد نیست؛ معیار، **صحت عملیات واقعی فروشگاه و قابل اعتماد بودن اعداد مالی** است.
+---
+
+## قابلیت‌ها
+
+### پیاده‌شده و آزمون‌شده
+
+| حوزه | قابلیت |
+|------|--------|
+| **کالا** | چند واحد با ضریب کسر، چند بارکد، دسته‌بندی، حداقل موجودی، تاریخچهٔ قیمت |
+| **خرید** | فاکتور خرید نقدی/نسیه، تخفیف سطری، **هزینهٔ جانبی (حمل/بیمه) با سرشکن به بهای تمام‌شده**، برگشت به تأمین‌کننده |
+| **فروش** | فروش نقدی/نسیه/ترکیبی، اسکن بارکد، چند واحد، برگشت جزئی و کامل، چاپ فاکتور |
+| **مالیات** | نرخ قابل تنظیم (پایهٔ یک‌ده‌هزارم)، محاسبهٔ خودکار یا مبلغ صریح سطر، حساب ۲۲۰۰ |
+| **انبار** | موجودی اولیه، اضافه‌شمارش، کسری، ضایعات، موجودی منفی با ارزش‌گذاری موقت |
+| **بهای تمام‌شده** | میانگین موزون متحرک + FIFO، بازیافت بهای برگشت، تسویهٔ کسری |
+| **حسابداری** | دفتر روزنامه/کل، تراز آزمایشی، ترازنامه، سود و زیان، **صورت جریان نقدی**، دفتر معین طرف حساب |
+| **صندوق و بانک** | دریافت/پرداخت، تخصیص به مطالبات/بدهی‌ها، پیش‌دریافت/پیش‌پرداخت، انتقال، تسویهٔ کارت‌خوان |
+| **هزینه‌ها** | ثبت هزینه با سند حسابداری و کسر از صندوق، شماره‌گذاری اتمیک |
+| **دوره مالی** | سال مالی شمسی (خودکار برای نصب تازه)، بستن/بازگشایی با سند اختتامیه |
+| **ممیزی** | `audit_logs` برای همهٔ عملیات مالی، رویداد تغییرناپذیر با idempotency |
+| **عملیات** | پشتیبان‌گیری خودکار/دستی، بازیابی، health-check، بستهٔ نصب tar.gz/zip/deb |
+
+### هنوز پیاده نشده (صادقانه)
+
+- مغایرت‌گیری صندوق/بانک (reconciliation)
+- ایمپورت دسته‌ای کالا (۱۰۰۰ کالا با بارکد)
+- تخفیف در سطح فاکتور (فقط تخفیف سطری)
+- رمزنگاری فایل SQLite
+- اجرای CI روی ویندوز (فعلاً فقط لینوکس)
+- نمایش سیستماتیک تومان (ذخیره و نمایش ریال است)
+- نقطهٔ سفارش مستقل از حداقل موجودی
+- سند اصلاحی مستقل (فعلاً فقط برگشت)
+
+فهرست کامل با شاهد آزمون: [FEATURE_AUDIT](docs/05-management/FEATURE_AUDIT.md)
 
 ---
 
 ## نصب
 
-بسته‌های آماده در [Releases](https://github.com/d3l4var/baaravar/releases) قرار می‌گیرند:
+بسته‌های آماده در [Releases](https://github.com/d3l4var/baaravar/releases):
 
 | سیستم | فایل | نصب |
 |-------|------|-----|
-| لینوکس (amd64/arm64) | `baaravar-<ver>-linux-<arch>.tar.gz` | استخراج و اجرای `./baravar migrate up` سپس `./baravar serve --web web` |
-| لینوکس Debian/Ubuntu | `baaravar_<ver>_amd64.deb` | `sudo dpkg -i baaravar_<ver>_amd64.deb` سپس `sudo systemctl enable --now baaravar` |
-| ویندوز | `baaravar-<ver>-windows-amd64.zip` | استخراج و اجرای `baravar.exe migrate up` سپس `baravar.exe serve --web web` |
+| لینوکس amd64/arm64 | `baaravar-<ver>-linux-<arch>.tar.gz` | `tar xzf ...` سپس `./baravar migrate up` و `./baravar serve --web web` |
+| Debian/Ubuntu | `baaravar_<ver>_amd64.deb` | `sudo dpkg -i ...` سپس `sudo systemctl enable --now baaravar` |
+| ویندوز | `baaravar-<ver>-windows-amd64.zip` | استخراج، `baravar.exe migrate up`، `baravar.exe serve --web web` |
 
-ساخت بسته از سورس: `VERSION=0.2.0 ./scripts/package.sh` (خروجی در `dist/`).
+سپس مرورگر را روی <http://127.0.0.1:8080> باز کنید. دورهٔ مالی سال جاری
+شمسی در نخستین اجرا خودکار ساخته می‌شود.
 
----
+### ساخت از سورس
 
-## ساختار مستندات
+```bash
+git clone https://github.com/d3l4var/baaravar.git
+cd baaravar
+cd frontend && npm ci && npm run build && cd ..
+go build -o bin/baravar ./cmd/baravar
+./bin/baravar migrate up
+./bin/baravar serve --web frontend/dist
+```
 
-این مستندات در پنج گروه سازمان‌دهی شده‌اند:
-
-### گروه A — اسناد محصول و کسب‌وکار
-[اسناد محصول](docs/01-product/)
-
-| سند | توضیح |
-|------|-------|
-| [PRODUCT_VISION.md](docs/01-product/PRODUCT_VISION.md) | چشم‌انداز و معرفی محصول |
-| [PRODUCT_REQUIREMENTS.md](docs/01-product/PRODUCT_REQUIREMENTS.md) | سند نیازمندی‌های محصول (PRD) |
-
-### گروه B — اسناد معماری و طراحی فنی
-[اسناد معماری](docs/02-architecture/)
-
-| سند | توضیح |
-|------|-------|
-| [ARCHITECTURE.md](docs/02-architecture/ARCHITECTURE.md) | سند معماری نرم‌افزار (SAD) |
-| [ERD.md](docs/02-architecture/ERD.md) | نمودار ارتباط موجودیت‌ها و مدل داده |
-| [ACCOUNTING_RULES.md](docs/02-architecture/ACCOUNTING_RULES.md) | قواعد حسابداری، کدینگ و موتور بهای تمام‌شده |
-| [MODULE_CONTRACTS.md](docs/02-architecture/MODULE_CONTRACTS.md) | قراردادهای ماژول‌ها و APIها |
-
-### گروه C — اسناد توسعه و مهندسی
-[اسناد مهندسی](docs/03-engineering/)
-
-| سند | توضیح |
-|------|-------|
-| [REPOSITORY_STRUCTURE.md](docs/03-engineering/REPOSITORY_STRUCTURE.md) | ساختار مخزن، استاندارد کد، استراتژی تست |
-| [SECURITY_AUDIT.md](docs/03-engineering/SECURITY_AUDIT.md) | امنیت، ممیزی و کیفیت داده |
-
-### گروه D — Runbook و عملیات
-[اسناد عملیاتی](docs/04-runbook/)
-
-| سند | توضیح |
-|------|-------|
-| [DEVELOPMENT_SETUP.md](docs/04-runbook/DEVELOPMENT_SETUP.md) | راه‌اندازی محیط توسعه |
-| [BUILD_MIGRATION_BACKUP.md](docs/04-runbook/BUILD_MIGRATION_BACKUP.md) | ساخت نسخه، Migration، پشتیبان‌گیری، عیب‌یابی |
-
-### گروه E — مدیریت و تحویل پروژه
-[اسناد مدیریت](docs/05-management/)
-
-| سند | توضیح |
-|------|-------|
-| [PROJECT_STATE.md](docs/05-management/PROJECT_STATE.md) | وضعیت فعلی پروژه و نقشه راه |
-| [ROADMAP_AND_RISKS.md](docs/05-management/ROADMAP_AND_RISKS.md) | نقشه راه تفصیلی و فهرست ریسک‌ها |
-| [adr/](docs/05-management/adr/) | تصمیمات معماری ثبت‌شده (ADR) |
-
-### سند بازبینی
-| سند | توضیح |
-|------|-------|
-| [REVIEW_AND_FIXES.md](docs/REVIEW_AND_FIXES.md) | بازبینی اصولی اسناد و رفع ۲۵ عیب شناسایی‌شده |
-
-### فهرست رسمی اسناد
-| سند | توضیح |
-|------|-------|
-| [DOCUMENT_REGISTER.md](docs/DOCUMENT_REGISTER.md) | فهرست رسمی تمام اسناد با شناسه، نسخه و وضعیت |
+ساخت بستهٔ نصب: `VERSION=0.2.7 ./scripts/package.sh` (خروجی در `dist/`).
 
 ---
 
-## اصول بنیادین بارآور
+## دستورهای خط فرمان
 
-پنج اصل باید در تمام مراحل توسعه رعایت شوند:
+```bash
+baravar migrate up|status|down     # اجرای Migrationها
+baravar serve --port 8080 --web web
+baravar health-check               # توازن دفتر، ارزش انبار، مانده صندوق‌ها
+baravar report --type pnl|balance-sheet|stock
+baravar period list|close|reopen
+baravar backup | restore
+baravar lookup --barcode 6260000000001
+```
+
+---
+
+## معماری
+
+**Modular Monolith، Local-First** (ADR-001) — یک باینری Go، یک فایل SQLite،
+یک رابط وب که با Wails هم به‌صورت پنجرهٔ دسکتاپ اجرا می‌شود.
+
+```
+cmd/baravar            نقطهٔ ورود CLI و سرور
+internal/
+  accounting           موتور ثبت سند دوطرفه (قواعد نسخه‌گذاری‌شده)
+  costing              میانگین موزون متحرک + FIFO
+  inventory            گردش انبار و مانده‌ها (تغییرناپذیر)
+  sales, purchasing    اسناد فروش و خرید (پیش‌نویس → قطعی)
+  cash, expenses       صندوق/بانک و هزینه‌ها
+  stockadj, categories موجودی اولیه، تعدیل، دسته‌بندی
+  tax                  نرخ مالیات و محاسبهٔ سطر
+  reporting            سود و زیان، ترازنامه، جریان نقدی، دفتر کل
+  closing, fiscal      دورهٔ مالی و بستن حساب‌ها
+  audit, core/events   ممیزی، رویداد ایدمپوتنت، پول و تاریخ جلالی
+adapters/database/sqlite   Migration runner با checksum SHA-256
+frontend/                  React + TypeScript (RTL، تقویم شمسی)
+migrations/                ۳۵ Migration (STRICT، WAL، Triggerهای یکپارچگی)
+tests/                     آزمون‌های سناریوی واقعی و مرور (REVIEW-xxx)
+```
+
+تصمیم‌های معماری در [ADRها](docs/05-management/adr/) ثبت شده‌اند.
+
+---
+
+## آزمون و کیفیت
+
+```bash
+go test -race -count=1 ./...      # ۲۱ پکیج، شامل آزمون‌های مرور و سناریو
+cd frontend && npx playwright test # ۳۰ آزمون مرورگری روی UI واقعی
+./bin/baravar health-check        # بررسی یکپارچگی داده روی دیتابیس
+```
+
+CI در هر push سه کار را اجرا می‌کند: Go (gofmt/vet/`-race`)، رابط کاربری
+(build + Playwright)، و پنجرهٔ دسکتاپ با Xvfb؛ به‌علاوه ساخت بستهٔ نصب.
+
+آزمون‌های کلیدی: سناریوی کامل چرخهٔ اقتصادی، نامتغیر «ارزش انبار = ۱۳۰۱» در
+هر گام، رد سند در دورهٔ بسته‌شده، تغییرناپذیری اسناد قطعی، و آزمون‌های
+REVIEW-001…079 که هر یافتهٔ ممیزی را به یک آزمون پایدار تبدیل کرده‌اند.
+
+---
+
+## مستندات
+
+| گروه | سند |
+|------|-----|
+| محصول | [چشم‌انداز](docs/01-product/PRODUCT_VISION.md) · [PRD](docs/01-product/PRODUCT_REQUIREMENTS.md) |
+| معماری | [SAD](docs/02-architecture/ARCHITECTURE.md) · [ERD](docs/02-architecture/ERD.md) · [قواعد حسابداری](docs/02-architecture/ACCOUNTING_RULES.md) · [قرارداد ماژول‌ها](docs/02-architecture/MODULE_CONTRACTS.md) |
+| مهندسی | [ساختار مخزن](docs/03-engineering/REPOSITORY_STRUCTURE.md) · [امنیت](docs/03-engineering/SECURITY_AUDIT.md) |
+| عملیات | [راه‌اندازی توسعه](docs/04-runbook/DEVELOPMENT_SETUP.md) · [ساخت و پشتیبان](docs/04-runbook/BUILD_MIGRATION_BACKUP.md) |
+| مدیریت | [وضعیت پروژه](docs/05-management/PROJECT_STATE.md) · [نقشه راه](docs/05-management/ROADMAP_AND_RISKS.md) · [ممیزی قابلیت‌ها](docs/05-management/FEATURE_AUDIT.md) · [گزارش عیب‌یابی](docs/DEBUG_REPORT.md) |
+
+---
+
+## اصول بنیادین
 
 | اصل | تعریف |
 |------|-------|
-| **Financial Integrity** | هیچ سند مالی قطعی بدون ثبت متوازن در دفتر حسابداری پذیرفته نمی‌شود |
-| **Inventory Traceability** | موجودی باید از گردش‌های ثبت‌شده قابل بازسازی باشد |
-| **Modular Architecture** | هیچ ماژولی نباید مستقیماً منطق داخلی ماژول دیگر را تغییر دهد |
-| **Local-First** | قطع اینترنت نباید عملیات اصلی فروشگاه را متوقف کند |
-| **Auditability** | تمام اصلاحات مهم باید قابل ردیابی باشند |
-
----
-
-## پشته فناوری
-
-| لایه | فناوری |
-|------|--------|
-| Backend | Go |
-| Frontend | React + TypeScript |
-| Database | SQLite 3.37+ (STRICT, WAL) |
-| Desktop | Wails (پیشنهاد اولیه، نیازمند نمونه فنی) |
-| API | REST |
-| Testing | Go Test + Playwright |
-| پلتفرم | Windows و Linux |
-
----
-
-## تعهد اجرایی پروژه
-
-| اصل | تعهد |
-|------|------|
-| اصل اول | هیچ قابلیت مالی بدون تعریف قاعده و تست محاسباتی وارد محصول نمی‌شود |
-| اصل دوم | هیچ تصمیم معماری مهمی بدون ثبت در ADR تغییر نمی‌کند |
-| اصل سوم | مستندات باید با واقعیت کد هماهنگ باشند |
-| اصل چهارم | تحویل نهایی شامل اسناد اولیه، نقشه معماری، راهنمای توسعه و Runbook عملیاتی خواهد بود |
-
-> بارآور بدون مجموعه اسناد مهندسی، مستندات اجرایی و Runbook تحویل‌شده، پروژه تکمیل‌شده محسوب نمی‌شود.
-
----
-
-## شروع سریع
-
-برای شروع توسعه، به این اسناد مراجعه کنید:
-
-1. [چشم‌انداز محصول](docs/01-product/PRODUCT_VISION.md) — درک هدف
-2. [PRD](docs/01-product/PRODUCT_REQUIREMENTS.md) — نیازمندی‌ها
-3. [معماری](docs/02-architecture/ARCHITECTURE.md) — طراحی فنی
-4. [بازبینی و رفع عیوب](docs/REVIEW_AND_FIXES.md) — نتایج بازبینی اصولی
-5. [راه‌اندازی محیط توسعه](docs/04-runbook/DEVELOPMENT_SETUP.md) — شروع کدنویسی
+| **Financial Integrity** | هیچ سند قطعی بدون ثبت متوازن پذیرفته نمی‌شود |
+| **Inventory Traceability** | موجودی از گردش‌های ثبت‌شده قابل بازسازی است |
+| **Modular Architecture** | مرز ماژول‌ها با قرارداد مشخص است |
+| **Local-First** | قطع اینترنت عملیات فروشگاه را متوقف نمی‌کند |
+| **Auditability** | هر اصلاح مهم قابل ردیابی است |
 
 ---
 

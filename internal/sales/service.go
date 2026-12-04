@@ -20,6 +20,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/tax"
 )
 
 // Item قلم فاکتور فروش
@@ -30,6 +31,8 @@ type Item struct {
 	Quantity      int64 // مقدار در واحد انتخابی
 	UnitPrice     int64 // قیمت یک واحد انتخابی (ریال)
 	LineDiscount  int64 // تخفیف سطر (ریال)
+	// Tax مالیات سطر (ریال). صفر = محاسبه خودکار از نرخ تنظیمات.
+	Tax int64
 }
 
 // SaleRequest درخواست ثبت یا پیش‌نویس فروش
@@ -134,7 +137,7 @@ func (r SaleRequest) validate() (saleTotals, error) {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"مقدار قلم فروش باید مثبت باشد", fmt.Sprintf("قلم %d", i+1))
 		}
-		if it.UnitPrice < 0 || it.LineDiscount < 0 {
+		if it.UnitPrice < 0 || it.LineDiscount < 0 || it.Tax < 0 {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
 		}
@@ -166,10 +169,13 @@ func (r SaleRequest) validate() (saleTotals, error) {
 				"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
 		}
 	}
+	// مالیات خودکار در این مرحله (بدون دسترسی به تنظیمات) قابل محاسبه نیست؛
+	// کنترل «پرداخت > مبلغ» و «نسیه نیازمند مشتری» در recomputeDraft انجام
+	// می‌شود که جمع نهایی با مالیات را می‌داند.
 	t.total = t.subtotal - t.discount
-	if r.PaidTotal < 0 || r.PaidTotal > t.total {
+	if r.PaidTotal < 0 {
 		return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", r.PaidTotal, t.total))
+			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
 	}
 	t.due = t.total - r.PaidTotal
 	if t.due > 0 && r.CustomerID == "" {
@@ -385,15 +391,24 @@ func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineTotal := lineGross - item.LineDiscount
+		lineNet := lineGross - item.LineDiscount
+		taxCfg, err := tax.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		lineTax, err := tax.LineTax(item.Tax, lineNet, taxCfg)
+		if err != nil {
+			return err
+		}
+		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
 			  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'pending', 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', 0, ?)`,
 			ids.New("si"), saleID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTotal,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTax, lineTotal,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert sale item: %w", err)
@@ -427,16 +442,16 @@ func (s *Service) RemoveItem(ctx context.Context, saleID, saleItemID string) err
 
 // recomputeDraft مبالغ پیش‌نویس را از اقلام بازمحاسبه می‌کند.
 func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string) error {
-	var subtotal, discount int64
+	var subtotal, discount, taxTotal int64
 	rows, err := tx.QueryContext(ctx,
-		`SELECT quantity, unit_price, line_discount FROM sale_items WHERE sale_id = ?`, saleID)
+		`SELECT quantity, unit_price, line_discount, line_tax FROM sale_items WHERE sale_id = ?`, saleID)
 	if err != nil {
 		return fmt.Errorf("cannot read draft items: %w", err)
 	}
-	var qty, price, lineDiscount int64
+	var qty, price, lineDiscount, lineTax int64
 	var count int
 	for rows.Next() {
-		if err := rows.Scan(&qty, &price, &lineDiscount); err != nil {
+		if err := rows.Scan(&qty, &price, &lineDiscount, &lineTax); err != nil {
 			rows.Close()
 			return fmt.Errorf("cannot scan draft item: %w", err)
 		}
@@ -446,6 +461,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 		}
 		subtotal += lineGross
 		discount += lineDiscount
+		taxTotal += lineTax
 		count++
 	}
 	if err := rows.Err(); err != nil {
@@ -458,7 +474,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 			"پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید")
 	}
 
-	total := subtotal - discount
+	total := subtotal - discount + taxTotal
 	var paid int64
 	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM sales WHERE id = ?`, saleID).Scan(&paid); err != nil {
 		return fmt.Errorf("cannot read draft: %w", err)
@@ -469,6 +485,17 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 			fmt.Sprintf("پرداخت: %d، مبلغ: %d", paid, total))
 	}
 	due := total - paid
+	if due > 0 {
+		var customer sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).
+			Scan(&customer); err != nil {
+			return fmt.Errorf("cannot read sale customer: %w", err)
+		}
+		if !customer.Valid || customer.String == "" {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"فروش نسیه (مانده پرداخت‌نشده) نیازمند مشتری است")
+		}
+	}
 	paymentStatus := "unpaid"
 	switch {
 	case due == 0:
@@ -478,10 +505,10 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE sales
-		    SET subtotal = ?, discount_total = ?, total = ?, due_total = ?,
+		    SET subtotal = ?, discount_total = ?, tax_total = ?, total = ?, due_total = ?,
 		        payment_status = ?, updated_at = ?
 		  WHERE id = ?`,
-		subtotal, discount, total, due, paymentStatus, time.Now().UTC().UnixMilli(), saleID); err != nil {
+		subtotal, discount, taxTotal, total, due, paymentStatus, time.Now().UTC().UnixMilli(), saleID); err != nil {
 		return fmt.Errorf("cannot update draft totals: %w", err)
 	}
 	return nil
@@ -561,6 +588,10 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
 	}
 
+	taxCfg, err := tax.Load(ctx, tx)
+	if err != nil {
+		return "", "", err
+	}
 	for i, it := range req.Items {
 		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
 		if err != nil {
@@ -574,18 +605,27 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		if err != nil {
 			return "", "", err
 		}
-		lineTotal := lineGross - it.LineDiscount
+		lineNet := lineGross - it.LineDiscount
+		lineTax, err := tax.LineTax(it.Tax, lineNet, taxCfg)
+		if err != nil {
+			return "", "", err
+		}
+		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
 			  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'pending', 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', 0, ?)`,
 			ids.New("si"), saleID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTotal, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTax, lineTotal, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert sale item: %w", err)
 		}
+	}
+	// بازمحاسبه جمع‌ها پس از درج اقلام تا مالیات خودکار در سرجمع بیاید.
+	if err := s.recomputeDraft(ctx, tx, saleID); err != nil {
+		return "", "", err
 	}
 	return saleID, docNo, nil
 }
@@ -598,6 +638,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		periodID   string
 		subtotal   int64
 		discount   int64
+		taxTotal   int64
 		total      int64
 		paid       int64
 		due        int64
@@ -605,9 +646,9 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 	)
 	err := tx.QueryRowContext(ctx,
 		`SELECT document_no, customer_id, financial_date, fiscal_period_id, subtotal, discount_total,
-		        total, paid_total, due_total, document_status
+		        tax_total, total, paid_total, due_total, document_status
 		   FROM sales WHERE id = ?`, saleID).
-		Scan(&docNo, &customerID, &date, &periodID, &subtotal, &discount, &total, &paid, &due, &status)
+		Scan(&docNo, &customerID, &date, &periodID, &subtotal, &discount, &taxTotal, &total, &paid, &due, &status)
 	if err == sql.ErrNoRows {
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور یافت نشد", saleID)
 	}
@@ -714,12 +755,15 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		saleEventType = "sale.credit_posted"
 	}
 	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-		EventID:            ev.EventID,
-		EventType:          saleEventType,
-		FinancialDate:      date,
-		PeriodID:           period.ID,
-		Description:        "فروش " + docNo,
-		Amounts:            accounting.Amounts{Subtotal: subtotal, Discount: discount, Total: total, Amount: total},
+		EventID:       ev.EventID,
+		EventType:     saleEventType,
+		FinancialDate: date,
+		PeriodID:      period.ID,
+		Description:   "فروش " + docNo,
+		Amounts: accounting.Amounts{
+			Subtotal: subtotal, Discount: discount, Tax: taxTotal,
+			Total: total, Amount: total,
+		},
 		SourceDocumentID:   saleID,
 		SourceDocumentType: "sale",
 	}); err != nil {

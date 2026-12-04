@@ -14,12 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
@@ -414,6 +416,14 @@ func handleServe() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// نصب تازه هیچ دوره مالی ندارد و بدون آن هیچ سندی ثبت نمی‌شود؛ دوره سال
+	// جاری (شمسی) در صورت نبود، خودکار ساخته می‌شود.
+	if p, err := fiscal.EnsureYearPeriod(ctx, db, time.Now().Format("2006-01-02")); err != nil {
+		fmt.Fprintf(os.Stderr, "هشدار: ساخت دوره مالی ناموفق بود: %v\n", err)
+	} else {
+		fmt.Printf("دوره مالی فعال: %s (%s تا %s)\n", p.Name, p.StartDate, p.EndDate)
+	}
 
 	// پشتیبان‌گیری خودکار (بر اساس تنظیمات backup/*)
 	go backup.NewScheduler(db, version, backup.DefaultDir()).Start(ctx)

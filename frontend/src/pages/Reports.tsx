@@ -7,6 +7,7 @@ import {
   type MonthRow,
   type AccountRef,
   type BalanceSheet,
+  type CashFlowReport,
   type PnL,
   type ProductSales,
   type SalesDaily,
@@ -27,6 +28,7 @@ export default function Reports() {
   const [accounts, setAccounts] = useState<AccountRef[]>([])
   const [ledgerAccount, setLedgerAccount] = useState('')
   const [ledger, setLedger] = useState<AccountLedger | null>(null)
+  const [cashFlow, setCashFlow] = useState<CashFlowReport | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -38,8 +40,9 @@ export default function Reports() {
       api.balanceSheet(),
       api.profitByCategory(),
       api.monthlySales(),
+      api.cashFlow(),
     ])
-      .then(([p, t, d, ps, b, pc, ms]) => {
+      .then(([p, t, d, ps, b, pc, ms, cf]) => {
         setPnl(p)
         setTb(t)
         setDaily(Array.isArray(d) ? d : [])
@@ -47,6 +50,7 @@ export default function Reports() {
         setBs(b)
         setByCategory(Array.isArray(pc) ? pc : [])
         setMonthly(Array.isArray(ms) ? ms : [])
+        setCashFlow(cf)
       })
       .catch((e: Error) => setError(e.message))
 
@@ -313,6 +317,55 @@ export default function Reports() {
             </tbody>
           </table>
           </>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>صورت جریان نقدی</h2>
+        {cashFlow ? (
+          <>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>بخش</th>
+                  <th>شرح</th>
+                  <th>مبلغ (ریال)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cashFlow.lines.map((l, i) => (
+                  <tr key={`${l.section}-${l.label}-${i}`}>
+                    <td>
+                      {l.section === 'operating'
+                        ? 'عملیاتی'
+                        : l.section === 'investing'
+                          ? 'سرمایه‌گذاری'
+                          : 'تأمین مالی'}
+                    </td>
+                    <td>{l.label}</td>
+                    <td>{rial(l.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="totals">
+              <div>
+                جریان خالص عملیاتی: <strong>{rial(cashFlow.operating)}</strong>
+              </div>
+              <div>
+                جریان خالص تأمین مالی: <strong>{rial(cashFlow.financing)}</strong>
+              </div>
+              <div>
+                تغییر خالص نقد: <strong>{rial(cashFlow.netChange)}</strong>
+              </div>
+              <div className="muted">
+                نقد ابتدای دوره: {rial(cashFlow.openingCash)} — نقد پایان دوره:{' '}
+                {rial(cashFlow.closingCash)}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="muted">در حال بارگذاری…</div>
         )}
       </section>
 

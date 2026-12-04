@@ -98,6 +98,151 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	return p, nil
 }
 
+// CashFlowLine یک ردیف صورت جریان نقدی
+type CashFlowLine struct {
+	Section string `json:"section"` // operating | investing | financing
+	Label   string `json:"label"`
+	Amount  int64  `json:"amount"` // مثبت = ورود نقد، منفی = خروج نقد
+}
+
+// CashFlow صورت جریان نقدی (روش مستقیم) در بازه
+type CashFlow struct {
+	From        string         `json:"from"`
+	To          string         `json:"to"`
+	Lines       []CashFlowLine `json:"lines"`
+	Operating   int64          `json:"operating"`
+	Investing   int64          `json:"investing"`
+	Financing   int64          `json:"financing"`
+	NetChange   int64          `json:"netChange"`
+	OpeningCash int64          `json:"openingCash"`
+	ClosingCash int64          `json:"closingCash"`
+}
+
+// cashAccounts حساب‌های نقدی (صندوق، وجوه در راه، بانک)
+var cashAccounts = []string{"1101", "1103", "1104"}
+
+// cashFlowLabels برچسب فارسی هر نوع رویداد و بخش آن
+var cashFlowLabels = map[string]struct {
+	Section string
+	Label   string
+}{
+	"sale.posted":             {"operating", "دریافت از فروش"},
+	"sale.cash_received":      {"operating", "دریافت از فروش"},
+	"customer.receipt":        {"operating", "دریافت از مشتریان"},
+	"customer.prepayment":     {"operating", "پیش‌دریافت مشتریان"},
+	"customer.credit_balance": {"operating", "برگشت وجه به مشتری"},
+	"purchase.posted":         {"operating", "پرداخت به تأمین‌کنندگان"},
+	"purchase.cash_paid":      {"operating", "پرداخت به تأمین‌کنندگان"},
+	"supplier.payment":        {"operating", "پرداخت به تأمین‌کنندگان"},
+	"supplier.prepayment":     {"operating", "پیش‌پرداخت تأمین‌کنندگان"},
+	"expense.recorded":        {"operating", "هزینه‌های عملیاتی"},
+	"stock.adjusted":          {"operating", "تعدیل موجودی (نقدی)"},
+	"capital.contributed":     {"financing", "آورده مالک"},
+	"owner.withdrawal":        {"financing", "برداشت مالک"},
+	"fiscal_period.closed":    {"", ""}, // انتقالی؛ در جریان نقدی نمی‌آید
+	"cash.transfer":           {"", ""}, // داخلی
+	"pos.settlement":          {"", ""}, // داخلی
+}
+
+// CashFlow صورت جریان نقدی را با روش مستقیم از حرکت حساب‌های نقدی می‌سازد.
+func (s *Service) CashFlow(ctx context.Context, from, to string) (CashFlow, error) {
+	from, to = normalizeRange(from, to)
+	cf := CashFlow{From: from, To: to, Lines: []CashFlowLine{}}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT je.source_event_type,
+		        COALESCE(SUM(CASE WHEN jl.account_code IN ('1101','1103','1104')
+		                          THEN jl.debit - jl.credit ELSE 0 END), 0)
+		   FROM journal_entries je
+		   JOIN journal_lines jl ON jl.journal_entry_id = je.id
+		  WHERE je.status = 'posted'
+		    AND je.financial_date >= ? AND je.financial_date <= ?
+		  GROUP BY je.source_event_type
+		  ORDER BY je.source_event_type`, from, to)
+	if err != nil {
+		return CashFlow{}, fmt.Errorf("cannot compute cash flow: %w", err)
+	}
+	defer rows.Close()
+
+	byLabel := map[string]*CashFlowLine{}
+	order := []string{}
+	for rows.Next() {
+		var eventType string
+		var net int64
+		if err := rows.Scan(&eventType, &net); err != nil {
+			return CashFlow{}, fmt.Errorf("cannot scan cash flow: %w", err)
+		}
+		if net == 0 {
+			continue
+		}
+		meta, ok := cashFlowLabels[eventType]
+		if !ok || meta.Section == "" {
+			// رویداد ناشناخته با اثر نقدی: به بخش عملیاتی با برچسب عمومی
+			meta = struct {
+				Section string
+				Label   string
+			}{"operating", "سایر (" + eventType + ")"}
+		}
+		key := meta.Section + "|" + meta.Label
+		line, ok := byLabel[key]
+		if !ok {
+			line = &CashFlowLine{Section: meta.Section, Label: meta.Label}
+			byLabel[key] = line
+			order = append(order, key)
+		}
+		line.Amount += net
+	}
+	if err := rows.Err(); err != nil {
+		return CashFlow{}, err
+	}
+
+	for _, key := range order {
+		line := byLabel[key]
+		if line.Amount == 0 {
+			continue
+		}
+		cf.Lines = append(cf.Lines, *line)
+		switch line.Section {
+		case "operating":
+			cf.Operating += line.Amount
+		case "investing":
+			cf.Investing += line.Amount
+		case "financing":
+			cf.Financing += line.Amount
+		}
+	}
+	cf.NetChange = cf.Operating + cf.Investing + cf.Financing
+
+	// مانده نقد ابتدا و انتهای بازه از دفتر کل (نه از تراکنش‌ها)
+	if cf.OpeningCash, err = s.cashBalanceAsOf(ctx, from, true); err != nil {
+		return CashFlow{}, err
+	}
+	if cf.ClosingCash, err = s.cashBalanceAsOf(ctx, to, false); err != nil {
+		return CashFlow{}, err
+	}
+	return cf, nil
+}
+
+// cashBalanceAsOf مانده حساب‌های نقدی تا تاریخ مشخص را برمی‌گرداند.
+// exclusive=true یعنی «پیش از» آن تاریخ.
+func (s *Service) cashBalanceAsOf(ctx context.Context, date string, exclusive bool) (int64, error) {
+	op := "<="
+	if exclusive {
+		op = "<"
+	}
+	var bal int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE je.status = 'posted'
+		    AND jl.account_code IN ('1101','1103','1104')
+		    AND je.financial_date `+op+` ?`, date).Scan(&bal); err != nil {
+		return 0, fmt.Errorf("cannot compute cash balance: %w", err)
+	}
+	return bal, nil
+}
+
 // AccountBalance مانده یک حساب در تراز آزمایشی
 type AccountBalance struct {
 	Code    string `json:"code"`

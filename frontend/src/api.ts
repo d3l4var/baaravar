@@ -381,6 +381,7 @@ export interface SaleItemInput {
   quantity: number
   unitPrice: number
   lineDiscount: number
+  tax?: number
 }
 
 const REQUEST_TIMEOUT_MS = 20_000
@@ -664,10 +665,15 @@ export const api = {
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>
     request<ContactBalance>(`/api/contacts/${id}/balance`),
+  cashFlow: (from?: string, to?: string) =>
+    request<CashFlowReport>(
+      `/api/reports/cash-flow?from=${from ?? ''}&to=${to ?? ''}`,
+    ),
   createPurchaseDraft: (payload: {
     supplierId: string
     financialDate: string
     items: SaleItemInput[]
+    landedCost?: number
     paidTotal: number
     notes?: string
   }) =>
@@ -686,4 +692,22 @@ export function rial(value: number): string {
   const digits = Math.abs(value).toString()
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
   return `${sign}${grouped} ریال`
+}
+
+export interface CashFlowLine {
+  section: 'operating' | 'investing' | 'financing'
+  label: string
+  amount: number
+}
+
+export interface CashFlowReport {
+  from: string
+  to: string
+  lines: CashFlowLine[]
+  operating: number
+  investing: number
+  financing: number
+  netChange: number
+  openingCash: number
+  closingCash: number
 }

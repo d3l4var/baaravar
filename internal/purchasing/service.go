@@ -19,6 +19,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/tax"
 )
 
 // Item قلم فاکتور خرید
@@ -29,13 +30,18 @@ type Item struct {
 	Quantity      int64 // مقدار در واحد انتخابی
 	UnitPrice     int64 // قیمت یک واحد انتخابی
 	LineDiscount  int64
+	// Tax مالیات سطر (ریال). صفر = محاسبه خودکار از نرخ تنظیمات.
+	Tax int64
 }
 
 // PurchaseRequest درخواست ثبت یا پیش‌نویس خرید
 type PurchaseRequest struct {
-	SupplierID     string
-	FinancialDate  string
-	Items          []Item
+	SupplierID    string
+	FinancialDate string
+	Items         []Item
+	// LandedCost هزینه‌های جانبی خرید (حمل، بیمه، عوارض) که به بهای تمام‌شده
+	// اقلام سرشکن می‌شود.
+	LandedCost     int64
 	PaidTotal      int64
 	Notes          string
 	IdempotencyKey string
@@ -84,6 +90,10 @@ type purchaseItemRow struct {
 }
 
 func (r PurchaseRequest) validate() (purchaseTotals, error) {
+	if r.LandedCost < 0 {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"هزینه جانبی خرید نمی‌تواند منفی باشد")
+	}
 	if len(r.Items) == 0 {
 		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور خرید بدون قلم مجاز نیست")
 	}
@@ -621,16 +631,25 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineTotal := lineGross - item.LineDiscount
+		lineNet := lineGross - item.LineDiscount
+		taxCfg, err := tax.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		lineTax, err := tax.LineTax(item.Tax, lineNet, taxCfg)
+		if err != nil {
+			return err
+		}
+		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
 			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTotal,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTax, lineTotal,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert purchase item: %w", err)
@@ -663,16 +682,16 @@ func (s *Service) RemoveItem(ctx context.Context, purchaseID, purchaseItemID str
 }
 
 func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID string) error {
-	var subtotal, discount int64
+	var subtotal, discount, taxTotal int64
 	rows, err := tx.QueryContext(ctx,
-		`SELECT quantity, unit_price, line_discount FROM purchase_items WHERE purchase_id = ?`, purchaseID)
+		`SELECT quantity, unit_price, line_discount, line_tax FROM purchase_items WHERE purchase_id = ?`, purchaseID)
 	if err != nil {
 		return fmt.Errorf("cannot read draft items: %w", err)
 	}
-	var qty, price, lineDiscount int64
+	var qty, price, lineDiscount, lineTax int64
 	var count int
 	for rows.Next() {
-		if err := rows.Scan(&qty, &price, &lineDiscount); err != nil {
+		if err := rows.Scan(&qty, &price, &lineDiscount, &lineTax); err != nil {
 			rows.Close()
 			return fmt.Errorf("cannot scan draft item: %w", err)
 		}
@@ -682,6 +701,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 		}
 		subtotal += lineGross
 		discount += lineDiscount
+		taxTotal += lineTax
 		count++
 	}
 	if err := rows.Err(); err != nil {
@@ -694,7 +714,16 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 			"پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید")
 	}
 
-	total := subtotal - discount
+	var landedTotal int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(landed_cost_total, 0) FROM purchases WHERE id = ?`, purchaseID).
+		Scan(&landedTotal); err != nil {
+		return fmt.Errorf("cannot read landed cost: %w", err)
+	}
+	if err := allocateLandedCost(ctx, tx, purchaseID, landedTotal); err != nil {
+		return err
+	}
+	total := subtotal - discount + taxTotal + landedTotal
 	var paid int64
 	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM purchases WHERE id = ?`, purchaseID).Scan(&paid); err != nil {
 		return fmt.Errorf("cannot read draft: %w", err)
@@ -714,11 +743,69 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE purchases
-		    SET subtotal = ?, discount_total = ?, total = ?, due_total = ?,
+		    SET subtotal = ?, discount_total = ?, tax_deductible = ?, total = ?, due_total = ?,
 		        payment_status = ?, updated_at = ?
 		  WHERE id = ?`,
-		subtotal, discount, total, due, paymentStatus, time.Now().UTC().UnixMilli(), purchaseID); err != nil {
+		subtotal, discount, taxTotal, total, due, paymentStatus, time.Now().UTC().UnixMilli(), purchaseID); err != nil {
 		return fmt.Errorf("cannot update draft totals: %w", err)
+	}
+	return nil
+}
+
+// allocateLandedCost هزینه‌های جانبی خرید را به نسبت ارزش هر قلم سرشکن
+// می‌کند؛ باقیمانده گردکردن به آخرین قلم می‌رود تا جمع دقیقاً برابر باشد.
+func allocateLandedCost(ctx context.Context, tx *sql.Tx, purchaseID string, landedTotal int64) error {
+	type line struct {
+		id    string
+		value int64
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, line_total - COALESCE(line_tax, 0) FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
+	if err != nil {
+		return fmt.Errorf("cannot load items for landed cost: %w", err)
+	}
+	var lines []line
+	var sum int64
+	for rows.Next() {
+		var l line
+		if err := rows.Scan(&l.id, &l.value); err != nil {
+			rows.Close()
+			return fmt.Errorf("cannot scan item for landed cost: %w", err)
+		}
+		lines = append(lines, l)
+		sum += l.value
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if len(lines) == 0 {
+		return nil
+	}
+	if landedTotal <= 0 || sum <= 0 {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE purchase_items SET landed_cost_allocated = 0 WHERE purchase_id = ?`, purchaseID)
+		return err
+	}
+
+	var allocated int64
+	for i, l := range lines {
+		var share int64
+		if i == len(lines)-1 {
+			share = landedTotal - allocated // باقیمانده گردکردن
+		} else {
+			share, err = money.MulDiv(landedTotal, l.value, sum)
+			if err != nil {
+				return err
+			}
+		}
+		allocated += share
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE purchase_items SET landed_cost_allocated = ? WHERE id = ?`, share, l.id); err != nil {
+			return fmt.Errorf("cannot store landed cost share: %w", err)
+		}
 	}
 	return nil
 }
@@ -789,14 +876,18 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
 		  landed_cost_total, total, paid_total, due_total, invoice_status, receipt_status,
 		  payment_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, 0, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
+		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
 		purchaseID, docNo, req.SupplierID, req.FinancialDate, period.ID,
-		totals.subtotal, totals.discount, totals.total, req.PaidTotal, totals.due,
+		totals.subtotal, totals.discount, req.LandedCost, totals.total, req.PaidTotal, totals.due,
 		paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
 	}
 
+	taxCfg, err := tax.Load(ctx, tx)
+	if err != nil {
+		return "", "", err
+	}
 	for i, it := range req.Items {
 		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
 		if err != nil {
@@ -810,41 +901,53 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		if err != nil {
 			return "", "", err
 		}
-		lineTotal := lineGross - it.LineDiscount
+		lineNet := lineGross - it.LineDiscount
+		lineTax, err := tax.LineTax(it.Tax, lineNet, taxCfg)
+		if err != nil {
+			return "", "", err
+		}
+		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
 			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTotal, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTax, lineTotal, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert purchase item: %w", err)
 		}
+	}
+	// بازمحاسبه جمع‌ها و سرشکن هزینه جانبی پس از درج اقلام
+	if err := s.recomputeDraft(ctx, tx, purchaseID); err != nil {
+		return "", "", err
 	}
 	return purchaseID, docNo, nil
 }
 
 func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey string) (Result, error) {
 	var (
-		docNo      string
-		supplierID string
-		date       string
-		periodID   string
-		subtotal   int64
-		discount   int64
-		total      int64
-		paid       int64
-		due        int64
-		status     string
+		docNo       string
+		supplierID  string
+		date        string
+		periodID    string
+		subtotal    int64
+		discount    int64
+		taxTotal    int64
+		landedTotal int64
+		total       int64
+		paid        int64
+		due         int64
+		status      string
 	)
 	err := tx.QueryRowContext(ctx,
 		`SELECT document_no, supplier_id, financial_date, fiscal_period_id, subtotal, discount_total,
-		        total, paid_total, due_total, invoice_status
+		        tax_deductible, landed_cost_total, total, paid_total, due_total, invoice_status
 		   FROM purchases WHERE id = ?`, purchaseID).
-		Scan(&docNo, &supplierID, &date, &periodID, &subtotal, &discount, &total, &paid, &due, &status)
+		Scan(&docNo, &supplierID, &date, &periodID, &subtotal, &discount, &taxTotal,
+			&landedTotal, &total, &paid, &due, &status)
 	if err == sql.ErrNoRows {
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور خرید یافت نشد", purchaseID)
 	}
@@ -932,12 +1035,15 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 	}
 
 	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-		EventID:            ev.EventID,
-		EventType:          "purchase.posted",
-		FinancialDate:      date,
-		PeriodID:           period.ID,
-		Description:        "خرید " + docNo,
-		Amounts:            accounting.Amounts{Subtotal: subtotal, Discount: discount, Total: total, Amount: total},
+		EventID:       ev.EventID,
+		EventType:     "purchase.posted",
+		FinancialDate: date,
+		PeriodID:      period.ID,
+		Description:   "خرید " + docNo,
+		Amounts: accounting.Amounts{
+			Subtotal: subtotal, Discount: discount, Tax: taxTotal,
+			Total: total, Amount: subtotal - discount + landedTotal,
+		},
 		SourceDocumentID:   purchaseID,
 		SourceDocumentType: "purchase",
 	}); err != nil {
@@ -1011,7 +1117,8 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 
 func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) ([]purchaseItemRow, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, product_id, quantity, quantity_base, unit_price, line_discount, line_total
+		`SELECT id, product_id, quantity, quantity_base, unit_price, line_discount, line_total,
+		        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0)
 		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load purchase items: %w", err)
@@ -1020,17 +1127,17 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 	var out []purchaseItemRow
 	for rows.Next() {
 		var it purchaseItemRow
-		var unitPrice, lineDiscount, lineTotal int64
+		var unitPrice, lineDiscount, lineTotal, lineTax, landedShare int64
 		if err := rows.Scan(&it.id, &it.product, &it.quantity, &it.quantityBase,
-			&unitPrice, &lineDiscount, &lineTotal); err != nil {
+			&unitPrice, &lineDiscount, &lineTotal, &lineTax, &landedShare); err != nil {
 			return nil, fmt.Errorf("cannot scan purchase item: %w", err)
 		}
-		// ارزش کل قلم (پس از تخفیف سطر) مبنای لایه ارزش‌گذاری است؛ بهای واحد
-		// فقط برای تسویه کسری و گزارش استفاده می‌شود.
-		it.totalValue = lineTotal
+		// ارزش کل قلم = مبلغ خالص کالا (بدون مالیات) + سهم هزینه جانبی.
+		// مالیات ورودی به ۲۲۰۰ می‌رود و نباید بهای تمام‌شده انبار را بالا ببرد.
+		it.totalValue = lineTotal - lineTax + landedShare
 		it.unitCost = unitPrice
-		if lineDiscount > 0 {
-			it.unitCost = lineTotal / it.quantity
+		if lineDiscount > 0 || landedShare > 0 {
+			it.unitCost = it.totalValue / it.quantity
 		}
 		out = append(out, it)
 	}

@@ -8,8 +8,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/jalali"
 )
 
 // Period دوره مالی
@@ -59,6 +62,56 @@ func RequireOpen(ctx context.Context, q Querier, date string) (Period, error) {
 	}
 	if !p.IsOpen() {
 		return Period{}, domainerrors.ErrPeriodClosed(p.ID)
+	}
+	return p, nil
+}
+
+// EnsureYearPeriod اگر هیچ دوره مالی فعالی برای تاریخ داده‌شده وجود نداشته
+// باشد، دوره سال شمسی آن تاریخ را می‌سازد. نصب تازه بدون این کار هیچ سندی
+// قابل ثبت نیست («هیچ دوره مالی تعریف نشده است»).
+func EnsureYearPeriod(ctx context.Context, db *sql.DB, today string) (Period, error) {
+	if p, err := ForDate(ctx, db, today); err == nil {
+		// اطمینان از اینکه دقیقاً یک دوره «جاری» علامت خورده است؛ در غیر این
+		// صورت رابط کاربری هیچ دوره جاری نشان نمی‌دهد.
+		if _, err := db.ExecContext(ctx,
+			`UPDATE fiscal_periods SET is_current = CASE WHEN id = ? THEN 1 ELSE 0 END`, p.ID); err != nil {
+			return Period{}, fmt.Errorf("cannot mark current period: %w", err)
+		}
+		return p, nil
+	} else if !domainerrors.Is(err, domainerrors.CodePeriodClosed) {
+		return Period{}, err
+	}
+
+	jy, _, _, err := jalali.FromGregorian(today)
+	if err != nil {
+		return Period{}, err
+	}
+	start, err := jalali.ToGregorian(jy, 1, 1)
+	if err != nil {
+		return Period{}, err
+	}
+	end, err := jalali.ToGregorian(jy, 12, 29)
+	if err != nil {
+		return Period{}, err
+	}
+
+	now := time.Now().UTC().UnixMilli()
+	p := Period{
+		ID:        ids.New("fp"),
+		Name:      fmt.Sprintf("سال مالی %d", jy),
+		StartDate: start,
+		EndDate:   end,
+		Status:    "open",
+	}
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO fiscal_periods (id, name, start_date, end_date, status, is_current, created_at)
+		 VALUES (?, ?, ?, ?, 'open', 1, ?)`,
+		p.ID, p.Name, p.StartDate, p.EndDate, now); err != nil {
+		return Period{}, fmt.Errorf("cannot create fiscal period: %w", err)
+	}
+	if _, err := db.ExecContext(ctx,
+		`UPDATE fiscal_periods SET is_current = CASE WHEN id = ? THEN 1 ELSE 0 END`, p.ID); err != nil {
+		return Period{}, fmt.Errorf("cannot mark current period: %w", err)
 	}
 	return p, nil
 }
