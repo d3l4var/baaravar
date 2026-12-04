@@ -10,10 +10,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
+	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -48,9 +51,9 @@ func main() {
 	case "period":
 		handlePeriod()
 	case "backup":
-		fmt.Println("[baravar] پشتیبان‌گیری — هنوز پیاده‌سازی نشده")
+		handleBackup()
 	case "restore":
-		fmt.Println("[baravar] بازیابی — هنوز پیاده‌سازی نشده")
+		handleRestore()
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -330,6 +333,11 @@ func handleServe() {
 	}
 	defer db.Close()
 
+	if err := writeLockFile(); err != nil {
+		fmt.Fprintf(os.Stderr, "هشدار: نوشتن فایل قفل ناموفق بود: %v\n", err)
+	}
+	defer removeLockFile()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -454,6 +462,153 @@ func handleReport() {
 		fmt.Fprintf(os.Stderr, "گزارش ناشناخته: %s\n", os.Args[2])
 		os.Exit(1)
 	}
+}
+
+// lockFilePath مسیر فایل قفل اجرای سرور
+func lockFilePath() string { return filepath.Join(filepath.Dir(dbPath), "baravar.lock") }
+
+// writeLockFile نشانه اجرای سرور را می‌نویسد.
+func writeLockFile() error {
+	path := lockFilePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o644)
+}
+
+// removeLockFile نشانه اجرا را پاک می‌کند.
+func removeLockFile() { _ = os.Remove(lockFilePath()) }
+
+// serverRunning بررسی می‌کند آیا نمونه‌ای از سرور در حال اجراست.
+func serverRunning() bool {
+	payload, err := os.ReadFile(lockFilePath())
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(payload)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	// سیگنال صفر فقط وجود پروسه را بررسی می‌کند
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return proc.Signal(syscall.Signal(0)) == nil
+}
+
+// handleBackup پشتیبان اتمیک می‌سازد و نسخه‌های قدیمی را هرس می‌کند.
+func handleBackup() {
+	ctx := context.Background()
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	dir := flagValue("--dir", backup.DefaultDir())
+	name := ""
+	if output := flagValue("--output", ""); output != "" {
+		dir = filepath.Dir(output)
+		name = filepath.Base(output)
+	}
+
+	svc := backup.New(db, version)
+	info, err := svc.Create(ctx, dir, name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در پشتیبان‌گیری: %v\n", err)
+		os.Exit(1)
+	}
+	keep := 7
+	if v := flagValue("--keep", ""); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			keep = n
+		}
+	}
+	removed, err := svc.Prune(dir, keep)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "هشدار در هرس پشتیبان‌های قدیمی: %v\n", err)
+	}
+
+	fmt.Printf("پشتیبان ساخته شد: %s\n", info.Path)
+	fmt.Printf("  حجم: %s — Migration: %d — سلامت: %v\n", humanSize(info.SizeBytes), info.Migrations, info.IntegrityOK)
+	if removed > 0 {
+		fmt.Printf("  نسخه‌های قدیمی حذف‌شده: %d\n", removed)
+	}
+}
+
+// handleRestore پشتیبان را جایگزین پایگاه‌داده جاری می‌کند.
+func handleRestore() {
+	ctx := context.Background()
+	input := flagValue("--input", "")
+	if input == "" {
+		fmt.Fprintln(os.Stderr, "مسیر پشتیبان لازم است: baravar restore --input <file>")
+		os.Exit(1)
+	}
+	if serverRunning() {
+		fmt.Fprintln(os.Stderr, "برنامه در حال اجراست؛ ابتدا آن را ببندید (Ctrl+C) و سپس بازیابی کنید.")
+		os.Exit(1)
+	}
+
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	svc := backup.New(db, version)
+	// پشتیبان احتیاطی از وضعیت فعلی، سپس بستن اتصال و جایگزینی فایل
+	safety, err := svc.CreateSafety(ctx, dbPath)
+	if err != nil {
+		db.Close()
+		fmt.Fprintf(os.Stderr, "خطا در پشتیبان احتیاطی: %v\n", err)
+		os.Exit(1)
+	}
+	db.Close()
+	if safety != "" {
+		fmt.Printf("پشتیبان احتیاطی: %s\n", safety)
+	}
+	info, err := backup.Replace(input, dbPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در بازیابی: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("بازیابی انجام شد از: %s\n", info.Path)
+	fmt.Printf("  Migration پشتیبان: %d — سلامت: %v\n", info.Migrations, info.IntegrityOK)
+
+	// پس از بازیابی، Migrationهای جدید (در صورت وجود) اجرا می‌شوند
+	migrateConnector := sqlite.NewConnector(dbPath)
+	mdb, err := migrateConnector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال پس از بازیابی: %v\n", err)
+		os.Exit(1)
+	}
+	defer mdb.Close()
+	migDir := migrationsDir
+	if abs, err := filepath.Abs(migrationsDir); err == nil {
+		migDir = abs
+	}
+	if err := sqlite.NewMigrator(mdb, migDir).Up(); err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در Migration پس از بازیابی: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Migrationها به‌روز شدند؛ بررسی سلامت را اجرا کنید: baravar health-check")
+}
+
+func humanSize(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
 // flagValue مقدار یک فلگ ساده (--name value) را برمی‌گرداند.

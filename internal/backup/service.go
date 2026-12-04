@@ -1,0 +1,280 @@
+// Package backup — پشتیبان‌گیری و بازیابی پایگاه‌داده
+//
+// قواعد (RUNBOOK بخش سوم):
+//   - پشتیبان با SQLite Backup API گرفته می‌شود، نه کپی ساده فایل
+//     (در این پیاده‌سازی VACUUM INTO که همان اسنپ‌شات اتمیک است)
+//   - نام‌گذاری baravar_backup_YYYYMMDD_HHMMSS.db
+//   - متاداده در فایل کنار آن (.json): نسخه، تاریخ، حجم، تعداد Migration
+//   - نگهداری حداقل ۷ نسخه اخیر
+package backup
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+)
+
+// Info متاداده یک پشتیبان
+type Info struct {
+	Path         string `json:"path"`
+	CreatedAt    string `json:"createdAt"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	Migrations   int    `json:"migrations"`
+	AppVersion   string `json:"appVersion"`
+	IntegrityOK  bool   `json:"integrityOk"`
+	SchemaDigest string `json:"schemaDigest,omitempty"`
+}
+
+// Service سرویس پشتیبان‌گیری
+type Service struct {
+	db      *sql.DB
+	version string
+}
+
+// New ایجاد سرویس
+func New(db *sql.DB, appVersion string) *Service {
+	return &Service{db: db, version: appVersion}
+}
+
+// DefaultDir پوشه پیش‌فرض پشتیبان‌ها
+func DefaultDir() string { return "backups" }
+
+// DefaultName نام فایل پشتیبان بر اساس زمان
+func DefaultName(t time.Time) string {
+	return fmt.Sprintf("baravar_backup_%s.db", t.Format("20060102_150405"))
+}
+
+// Create پشتیبان اتمیک می‌سازد و متاداده را کنار آن می‌نویسد.
+func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
+	if dir == "" {
+		dir = DefaultDir()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Info{}, fmt.Errorf("cannot create backup directory: %w", err)
+	}
+	if name == "" {
+		name = DefaultName(time.Now())
+	}
+	if !strings.HasSuffix(name, ".db") {
+		name += ".db"
+	}
+	path := filepath.Join(dir, name)
+
+	// VACUUM INTO در صورت وجود فایل خطا می‌دهد؛ پشتیبان موجود بازنویسی نمی‌شود.
+	if _, err := os.Stat(path); err == nil {
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"فایل پشتیبان از قبل وجود دارد", path)
+	}
+
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return Info{}, fmt.Errorf("cannot create backup: %w", err)
+	}
+
+	info, err := inspectFile(path)
+	if err != nil {
+		return Info{}, err
+	}
+	if err := writeMetadata(path, info); err != nil {
+		return Info{}, err
+	}
+	return info, nil
+}
+
+// inspectFile فایل پشتیبان را باز می‌کند، سلامت و تعداد Migration را می‌خواند.
+func inspectFile(path string) (Info, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return Info{}, fmt.Errorf("cannot stat backup: %w", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return Info{}, fmt.Errorf("cannot open backup: %w", err)
+	}
+	defer db.Close()
+
+	var integrity string
+	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil {
+		return Info{}, fmt.Errorf("cannot run integrity check: %w", err)
+	}
+	var migrations int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migrations); err != nil {
+		return Info{}, fmt.Errorf("cannot count migrations in backup: %w", err)
+	}
+	return Info{
+		Path:        path,
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		SizeBytes:   st.Size(),
+		Migrations:  migrations,
+		IntegrityOK: strings.EqualFold(integrity, "ok"),
+	}, nil
+}
+
+func writeMetadata(path string, info Info) error {
+	payload, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		return fmt.Errorf("cannot encode metadata: %w", err)
+	}
+	if err := os.WriteFile(strings.TrimSuffix(path, ".db")+".json", payload, 0o644); err != nil {
+		return fmt.Errorf("cannot write metadata: %w", err)
+	}
+	return nil
+}
+
+// List پشتیبان‌های موجود در پوشه را از جدید به قدیم برمی‌گرداند.
+func (s *Service) List(dir string) ([]Info, error) {
+	if dir == "" {
+		dir = DefaultDir()
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []Info{}, nil
+		}
+		return nil, fmt.Errorf("cannot read backup directory: %w", err)
+	}
+	out := []Info{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".db") {
+			continue
+		}
+		st, err := e.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, Info{
+			Path:      filepath.Join(dir, e.Name()),
+			CreatedAt: st.ModTime().UTC().Format(time.RFC3339),
+			SizeBytes: st.Size(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out, nil
+}
+
+// Prune همه پشتیبان‌ها به‌جز keep نسخه اخیر را حذف می‌کند.
+func (s *Service) Prune(dir string, keep int) (int, error) {
+	if keep <= 0 {
+		keep = 7
+	}
+	list, err := s.List(dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for i, info := range list {
+		if i < keep {
+			continue
+		}
+		if err := os.Remove(info.Path); err != nil {
+			return removed, fmt.Errorf("cannot remove old backup: %w", err)
+		}
+		_ = os.Remove(strings.TrimSuffix(info.Path, ".db") + ".json")
+		removed++
+	}
+	return removed, nil
+}
+
+// CreateSafety از وضعیت فعلی پایگاه‌داده یک پشتیبان احتیاطی می‌سازد.
+// باید پیش از بستن اتصال و جایگزینی فایل اجرا شود.
+func (s *Service) CreateSafety(ctx context.Context, dbPath string) (string, error) {
+	if _, err := os.Stat(dbPath); err != nil {
+		return "", nil // پایگاه‌داده‌ای وجود ندارد؛ چیزی برای احتیاط نیست
+	}
+	safety := filepath.Join(filepath.Dir(dbPath),
+		"baravar_pre_restore_"+time.Now().Format("20060102_150405")+".db")
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, safety); err != nil {
+		return "", fmt.Errorf("cannot create safety backup: %w", err)
+	}
+	return safety, nil
+}
+
+// Replace فایل پشتیبان را جایگزین فایل پایگاه‌داده می‌کند.
+// هیچ اتصال بازی نباید به پایگاه‌داده جاری وجود داشته باشد (فایل‌های WAL
+// قدیمی حذف می‌شوند و قفل باز مانده باعث SQLITE_BUSY می‌شود).
+func Replace(backupPath, dbPath string) (Info, error) {
+	if backupPath == "" || dbPath == "" {
+		return Info{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مسیر پشتیبان و پایگاه‌داده الزامی است")
+	}
+	info, err := inspectFile(backupPath)
+	if err != nil {
+		return Info{}, err
+	}
+	if !info.IntegrityOK {
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"فایل پشتیبان سالم نیست", backupPath)
+	}
+
+	// اگر برنامه در حال اجراست، جایگزینی فایل پایگاه‌داده آن را خراب می‌کند
+	// (WAL باز و نوشتن هم‌زمان). با گرفتن قفل انحصاری، اجرای هم‌زمان تشخیص
+	// داده می‌شود و بازیابی متوقف می‌شود.
+	if err := ensureNotInUse(dbPath); err != nil {
+		return Info{}, err
+	}
+
+	payload, err := os.ReadFile(backupPath)
+	if err != nil {
+		return Info{}, fmt.Errorf("cannot read backup file: %w", err)
+	}
+	if err := os.WriteFile(dbPath, payload, 0o644); err != nil {
+		return Info{}, fmt.Errorf("cannot write database file: %w", err)
+	}
+	// فایل‌های جانبی WAL/SHM متعلق به پایگاه‌داده قبلی‌اند
+	for _, suffix := range []string{"-wal", "-shm"} {
+		_ = os.Remove(dbPath + suffix)
+	}
+	return info, nil
+}
+
+// ensureNotInUse بررسی می‌کند که هیچ اتصال دیگری به پایگاه‌داده باز نیست.
+// در حالت WAL، BEGIN IMMEDIATE با اتصال بی‌کار تداخل نمی‌کند؛ بنابراین
+// locking_mode=EXCLUSIVE گرفته می‌شود که بدون بسته بودن همه اتصال‌ها
+// با SQLITE_BUSY شکست می‌خورد.
+func ensureNotInUse(dbPath string) error {
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil // فایلی نیست؛ جایگزینی بی‌خطر است
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(0)")
+	if err != nil {
+		return fmt.Errorf("cannot open database for lock check: %w", err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot acquire connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, `PRAGMA locking_mode = EXCLUSIVE`); err != nil {
+		return fmt.Errorf("cannot set exclusive locking: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		_, _ = conn.ExecContext(ctx, `PRAGMA locking_mode = NORMAL`)
+		return domainerrors.New(domainerrors.CodeConflict,
+			"پایگاه‌داده در حال استفاده است؛ ابتدا برنامه (serve) را ببندید و سپس بازیابی کنید")
+	}
+	_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+	_, _ = conn.ExecContext(ctx, `PRAGMA locking_mode = NORMAL`)
+	return nil
+}
+
+// Restore پشتیبان را جایگزین پایگاه‌داده جاری می‌کند (برای مصرف API).
+// در CLI از CreateSafety + Replace استفاده می‌شود تا اتصال پیش از جایگزینی
+// بسته شود.
+func (s *Service) Restore(ctx context.Context, backupPath, dbPath string) (Info, error) {
+	if _, err := s.CreateSafety(ctx, dbPath); err != nil {
+		return Info{}, err
+	}
+	return Replace(backupPath, dbPath)
+}
