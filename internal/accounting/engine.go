@@ -453,7 +453,7 @@ func amountFor(source string, factor int64, a Amounts) (int64, error) {
 		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 			"منبع مبلغ نامعتبر است", source)
 	}
-	return money.MulDiv(base, factor, 100), nil
+	return money.MulDiv(base, factor, 100)
 }
 
 // Balance مانده یک حساب را تا تاریخ مشخص برمی‌گرداند (بدهکار − بستانکار).

@@ -25,7 +25,8 @@ function today(): string {
 export default function Sales() {
   const [barcode, setBarcode] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
-  const [paid, setPaid] = useState(0)
+  // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
+  const [paid, setPaid] = useState<number | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [lastSale, setLastSale] = useState<SaleResult | null>(null)
@@ -104,6 +105,9 @@ export default function Sales() {
     setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
 
+  // مبلغ دریافتی مؤثر: اگر کاربر مقداری وارد نکرده باشد، کل مبلغ نقد فرض می‌شود.
+  const effectivePaid = paid === null ? total : Math.min(paid, total)
+
   async function finish() {
     if (cart.length === 0) return
     setBusy(true)
@@ -120,13 +124,13 @@ export default function Sales() {
           unitPrice,
           lineDiscount,
         })),
-        paidTotal: paid > 0 ? Math.min(paid, total) : total,
+        paidTotal: Math.min(effectivePaid, total),
       })
       draftId = draft.saleId
       const result = await api.postSale(draft.saleId)
       setLastSale(result)
       setCart([])
-      setPaid(0)
+      setPaid(null)
       setMessage(`فاکتور ${result.documentNo} ثبت شد — ${rial(result.total)}`)
     } catch (err) {
       setError((err as Error).message)
@@ -228,11 +232,14 @@ export default function Sales() {
                   min={0}
                   max={total}
                   className="qty"
-                  value={paid}
+                  value={effectivePaid}
                   onChange={(e) => setPaid(Number(e.target.value))}
                 />
               </label>
-              <div className="muted">مانده (نسیه): {rial(Math.max(total - paid, 0))}</div>
+              <div className="muted">
+                مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
+                {paid === null && ' — پیش‌فرض: نقدی کامل'}
+              </div>
               <button className="primary" disabled={busy} onClick={finish}>
                 {busy ? 'در حال ثبت…' : 'ثبت فاکتور'}
               </button>

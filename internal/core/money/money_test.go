@@ -51,15 +51,22 @@ func TestMoneyTomanConversion(t *testing.T) {
 
 func TestMulDivIsExactAndOverflowSafe(t *testing.T) {
 	// ۱٬۷۰۰٬۰۰۰ × ۱۲ ÷ ۲۰ = ۱٬۰۲۰٬۰۰۰
-	if got := money.MulDiv(1700000, 12, 20); got != 1020000 {
-		t.Fatalf("expected 1020000, got %d", got)
+	got, err := money.MulDiv(1700000, 12, 20)
+	if err != nil || got != 1020000 {
+		t.Fatalf("expected 1020000, got %d (%v)", got, err)
 	}
-	// ضرب دو عدد بزرگ نباید سرریز کند
-	if got := money.MulDiv(1<<62, 4, 4); got != 1<<62 {
-		t.Fatalf("expected %d, got %d", int64(1<<62), got)
+	// ضرب دو عدد بزرگ نباید سرریز کند (نتیجه در بازه int64)
+	got, err = money.MulDiv(1<<62, 4, 4)
+	if err != nil || got != 1<<62 {
+		t.Fatalf("expected %d, got %d (%v)", int64(1<<62), got, err)
 	}
-	if got := money.MulDiv(10, 10, 0); got != 0 {
-		t.Fatalf("division by zero must yield 0, got %d", got)
+	// تقسیم بر صفر باید خطا بدهد، نه صفر خاموش
+	if _, err := money.MulDiv(10, 10, 0); err == nil {
+		t.Fatal("division by zero must return an error")
+	}
+	// نتیجه‌ای که در int64 نمی‌گنجد باید خطا بدهد، نه قطع خاموش
+	if _, err := money.MulDiv(math.MaxInt64, 4, 1); err == nil {
+		t.Fatal("overflowing MulDiv must return an error instead of truncating")
 	}
 }
 

@@ -224,7 +224,11 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 
 	var cost int64
 	if q > 0 && real > 0 {
-		cost = money.MulDiv(v, real, q)
+		c, err := money.MulDiv(v, real, q)
+		if err != nil {
+			return Result{}, err
+		}
+		cost = c
 	}
 
 	newQty := q - req.Quantity
@@ -333,7 +337,11 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		// انبار را از دفتر کل جدا می‌کرد.
 		allocCost := l.value
 		if take < l.remaining {
-			allocCost = money.MulDiv(l.value, take, l.remaining)
+			c, err := money.MulDiv(l.value, take, l.remaining)
+			if err != nil {
+				return Result{}, err
+			}
+			allocCost = c
 		}
 		// ابتدا تخصیص ثبت می‌شود (Trigger باقی‌مانده لایه را کنترل می‌کند)، سپس لایه کاهش می‌یابد.
 		if _, err := tx.ExecContext(ctx,
@@ -469,7 +477,10 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 			take = remaining
 		}
 		// تخصیص متناسب ارزش کل قلم به مقدار تسویه‌شده (بدون خطای گردکردن)
-		actualTotal := money.MulDiv(totalValue, take, r.Quantity)
+		actualTotal, err := money.MulDiv(totalValue, take, r.Quantity)
+		if err != nil {
+			return Settlement{}, err
+		}
 		provisionalPortion := take * s.provUnit
 		adjustment := actualTotal - provisionalPortion
 

@@ -267,7 +267,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
-			returnAmount := money.MulDiv(lineTotal, ri.Quantity, quantity)
+			returnAmount, err := money.MulDiv(lineTotal, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
@@ -308,26 +311,47 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot update return total: %w", err)
 		}
 
-		// بدهی تأمین‌کننده به اندازه ارزش برگشتی کاهش می‌یابد
+		// بدهی تأمین‌کننده به اندازه ارزش برگشتی کاهش می‌یابد؛ اگر ارزش برگشت
+		// از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان پیش‌پرداخت
+		// نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود تا دفتر معین با دفتر کل هم‌خوان بماند.
+		applied := int64(0)
 		if dueTotal > 0 {
-			applied, err := s.applyReturnToPayable(ctx, tx, req.PurchaseID, removedTotal)
+			var err error
+			applied, err = s.applyReturnToPayable(ctx, tx, req.PurchaseID, removedTotal)
 			if err != nil {
 				return err
 			}
-			_ = applied
 		}
+		excess := removedTotal - applied
 
-		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-			EventID:            ev.EventID,
-			EventType:          "purchase.returned",
-			FinancialDate:      req.FinancialDate,
-			PeriodID:           period.ID,
-			Description:        "برگشت به تأمین‌کننده " + docNo,
-			Amounts:            accounting.Amounts{Amount: removedTotal},
-			SourceDocumentID:   returnID,
-			SourceDocumentType: "purchase",
-		}); err != nil {
-			return err
+		if applied > 0 {
+			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+				EventID:            ev.EventID,
+				EventType:          "purchase.returned",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "برگشت به تأمین‌کننده " + docNo,
+				Amounts:            accounting.Amounts{Amount: applied},
+				SourceDocumentID:   returnID,
+				SourceDocumentType: "purchase",
+			}); err != nil {
+				return err
+			}
+		}
+		if excess > 0 {
+			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+				EventID:            ev.EventID,
+				EventType:          "purchase.returned",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
+				Amounts:            accounting.Amounts{Amount: excess},
+				Override:           map[string]string{"2101": "1401"},
+				SourceDocumentID:   returnID,
+				SourceDocumentType: "purchase",
+			}); err != nil {
+				return err
+			}
 		}
 
 		result = ReturnResult{
@@ -551,7 +575,11 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
 	}
-	if item.Quantity*item.UnitPrice-item.LineDiscount < 0 {
+	lineGross, err := money.MulInt64(item.Quantity, item.UnitPrice)
+	if err != nil {
+		return err
+	}
+	if lineGross-item.LineDiscount < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف سطر از مبلغ سطر بیشتر است")
 	}
 	return s.withTx(ctx, func(tx *sql.Tx) error {
@@ -572,7 +600,7 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineTotal := item.Quantity*item.UnitPrice - item.LineDiscount
+		lineTotal := lineGross - item.LineDiscount
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
@@ -753,7 +781,11 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		if err != nil {
 			return "", "", err
 		}
-		lineTotal := it.Quantity*it.UnitPrice - it.LineDiscount
+		lineGross, err := money.MulInt64(it.Quantity, it.UnitPrice)
+		if err != nil {
+			return "", "", err
+		}
+		lineTotal := lineGross - it.LineDiscount
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,

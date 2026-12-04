@@ -360,7 +360,11 @@ func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
 	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
 	}
-	if item.Quantity*item.UnitPrice-item.LineDiscount < 0 {
+	lineGross, err := money.MulInt64(item.Quantity, item.UnitPrice)
+	if err != nil {
+		return err
+	}
+	if lineGross-item.LineDiscount < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف سطر از مبلغ سطر بیشتر است")
 	}
 	return s.withTx(ctx, func(tx *sql.Tx) error {
@@ -381,7 +385,7 @@ func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineTotal := item.Quantity*item.UnitPrice - item.LineDiscount
+		lineTotal := lineGross - item.LineDiscount
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
@@ -562,7 +566,11 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		if err != nil {
 			return "", "", err
 		}
-		lineTotal := it.Quantity*it.UnitPrice - it.LineDiscount
+		lineGross, err := money.MulInt64(it.Quantity, it.UnitPrice)
+		if err != nil {
+			return "", "", err
+		}
+		lineTotal := lineGross - it.LineDiscount
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
@@ -863,8 +871,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
-			returnAmount := money.MulDiv(orig.lineTotal, ri.Quantity, orig.quantity)
-			recoveredCost := money.MulDiv(orig.costAmount, ri.Quantity, orig.quantity)
+			returnAmount, err := money.MulDiv(orig.lineTotal, ri.Quantity, orig.quantity)
+			if err != nil {
+				return err
+			}
+			recoveredCost, err := money.MulDiv(orig.costAmount, ri.Quantity, orig.quantity)
+			if err != nil {
+				return err
+			}
 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sales_return_items

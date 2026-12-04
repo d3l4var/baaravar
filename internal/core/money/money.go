@@ -153,13 +153,17 @@ func AddInt64(a, b int64) (int64, error) {
 	return v, nil
 }
 
-// MulDiv محاسبه دقیق a×b÷c با big.Int — بدون سرریز و بدون خطای گردکردن میانی.
+// MulDiv محاسبه دقیق a×b÷c با big.Int — بدون سرریز میانی و بدون خطای گردکردن.
 // در محاسبات بهای تمام‌شده (ارزش × مقدار ÷ موجودی) استفاده می‌شود.
-func MulDiv(a, b, c int64) int64 {
+// اگر نتیجه در بازه int64 نگنجد خطا برمی‌گرداند (به‌جای قطع خاموش).
+func MulDiv(a, b, c int64) (int64, error) {
 	if c == 0 {
-		return 0
+		return 0, fmt.Errorf("money: division by zero in MulDiv(%d, %d, 0)", a, b)
 	}
 	r := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
 	r.Quo(r, big.NewInt(c))
-	return r.Int64()
+	if !r.IsInt64() {
+		return 0, fmt.Errorf("money overflow: %d * %d / %d does not fit in int64", a, b, c)
+	}
+	return r.Int64(), nil
 }
