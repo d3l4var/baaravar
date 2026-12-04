@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
 
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
+	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
 
 	mux.HandleFunc("GET /api/settings", s.handleSettings)
@@ -773,6 +774,33 @@ func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+type createContactPayload struct {
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	Roles      []string `json:"roles"`
+	Phone      string   `json:"phone"`
+	Mobile     string   `json:"mobile"`
+	NationalID string   `json:"nationalId"`
+	Address    string   `json:"address"`
+}
+
+func (s *Server) handleCreateContact(w http.ResponseWriter, r *http.Request) {
+	var payload createContactPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.cont.Create(r.Context(), contacts.CreateRequest{
+		Name: payload.Name, Type: payload.Type, Roles: payload.Roles,
+		Phone: payload.Phone, Mobile: payload.Mobile,
+		NationalID: payload.NationalID, Address: payload.Address,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
 func (s *Server) handleContactBalance(w http.ResponseWriter, r *http.Request) {
 	bal, err := s.cont.GetBalance(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -800,7 +828,7 @@ func (s *Server) handlePeriods(w http.ResponseWriter, r *http.Request) {
 		Status    string `json:"status"`
 		IsCurrent bool   `json:"isCurrent"`
 	}
-	var out []period
+	out := []period{}
 	for rows.Next() {
 		var p period
 		var isCurrent int

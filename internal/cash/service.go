@@ -563,7 +563,7 @@ func (s *Service) Accounts(ctx context.Context) ([]Account, error) {
 	}
 	defer rows.Close()
 
-	var out []Account
+	out := []Account{}
 	for rows.Next() {
 		var a Account
 		var active int

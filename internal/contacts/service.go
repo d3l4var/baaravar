@@ -8,8 +8,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
+	"time"
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/core/ids"
 )
 
 // Contact شخص طرف حساب
@@ -20,6 +23,17 @@ type Contact struct {
 	Phone  string   `json:"phone,omitempty"`
 	Mobile string   `json:"mobile,omitempty"`
 	Roles  []string `json:"roles"`
+}
+
+// CreateRequest درخواست ایجاد شخص
+type CreateRequest struct {
+	Name       string
+	Type       string // individual | organization
+	Roles      []string
+	Phone      string
+	Mobile     string
+	NationalID string
+	Address    string
 }
 
 // Balance مانده مالی شخص
@@ -57,7 +71,7 @@ func (s *Service) List(ctx context.Context, role string) ([]Contact, error) {
 	}
 	defer rows.Close()
 
-	var out []Contact
+	out := []Contact{}
 	for rows.Next() {
 		var c Contact
 		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.Phone, &c.Mobile); err != nil {
@@ -95,6 +109,77 @@ func (s *Service) List(ctx context.Context, role string) ([]Contact, error) {
 		}
 	}
 	return out, nil
+}
+
+// Create شخص جدید را با نقش‌هایش در یک تراکنش ایجاد می‌کند.
+func (s *Service) Create(ctx context.Context, req CreateRequest) (Contact, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return Contact{}, domainerrors.New(domainerrors.CodeValidationFailed, "نام طرف حساب الزامی است")
+	}
+	if req.Type == "" {
+		req.Type = "individual"
+	}
+	if req.Type != "individual" && req.Type != "organization" {
+		return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"نوع شخص نامعتبر است", req.Type)
+	}
+	if len(req.Roles) == 0 {
+		return Contact{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"حداقل یک نقش برای طرف حساب لازم است")
+	}
+	valid := map[string]bool{"customer": true, "supplier": true, "employee": true, "other": true}
+	seen := map[string]bool{}
+	for _, role := range req.Roles {
+		if !valid[role] {
+			return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"نقش نامعتبر است", role)
+		}
+		if seen[role] {
+			return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"نقش تکراری است", role)
+		}
+		seen[role] = true
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Contact{}, fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC().UnixMilli()
+	id := ids.New("cnt")
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO contacts (id, name, contact_type, national_id, phone, mobile, address,
+		                       is_active, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		id, name, req.Type, nullIfEmpty(req.NationalID), nullIfEmpty(req.Phone),
+		nullIfEmpty(req.Mobile), nullIfEmpty(req.Address), now, now); err != nil {
+		return Contact{}, fmt.Errorf("cannot insert contact: %w", err)
+	}
+	for i, role := range req.Roles {
+		primary := 0
+		if i == 0 {
+			primary = 1
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO contact_roles (id, contact_id, role_type, is_primary, assigned_at)
+			 VALUES (?, ?, ?, ?, ?)`, ids.New("cr"), id, role, primary, now); err != nil {
+			return Contact{}, fmt.Errorf("cannot insert contact role: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Contact{}, fmt.Errorf("cannot commit contact: %w", err)
+	}
+	return Contact{ID: id, Name: name, Type: req.Type, Phone: req.Phone, Mobile: req.Mobile, Roles: req.Roles}, nil
+}
+
+func nullIfEmpty(v string) any {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	return strings.TrimSpace(v)
 }
 
 // GetBalance مانده مطالبات و بدهی‌های شخص را برمی‌گرداند.

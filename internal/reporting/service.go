@@ -101,7 +101,7 @@ func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalan
 	}
 	defer rows.Close()
 
-	var out []AccountBalance
+	out := []AccountBalance{}
 	for rows.Next() {
 		var b AccountBalance
 		if err := rows.Scan(&b.Code, &b.Name, &b.Debit, &b.Credit); err != nil {
@@ -178,7 +178,7 @@ func (s *Service) LowStock(ctx context.Context) ([]StockRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	var low []StockRow
+	low := []StockRow{}
 	for _, r := range all {
 		if r.BelowMin {
 			low = append(low, r)
@@ -261,7 +261,7 @@ func (s *Service) DailySales(ctx context.Context, from, to string) ([]SalesDaily
 		return nil, fmt.Errorf("cannot aggregate daily sales: %w", err)
 	}
 	defer rows.Close()
-	var out []SalesDaily
+	out := []SalesDaily{}
 	for rows.Next() {
 		var d SalesDaily
 		if err := rows.Scan(&d.Date, &d.Count, &d.Total); err != nil {

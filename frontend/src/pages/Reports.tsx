@@ -13,7 +13,7 @@ export default function Reports() {
       .then(([p, t, d]) => {
         setPnl(p)
         setTb(t)
-        setDaily(d)
+        setDaily(Array.isArray(d) ? d : [])
       })
       .catch((e: Error) => setError(e.message))
   }, [])

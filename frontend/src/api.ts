@@ -327,6 +327,19 @@ export const api = {
     const suffix = query.toString()
     return request<SalesDaily[]>(`/api/reports/daily-sales${suffix ? `?${suffix}` : ''}`)
   },
+  createContact: (payload: {
+    name: string
+    type: string
+    roles: string[]
+    phone?: string
+    mobile?: string
+    nationalId?: string
+    address?: string
+  }) =>
+    request<{ id: string; name: string; roles: string[] }>('/api/contacts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   contacts: (role?: string) =>
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>

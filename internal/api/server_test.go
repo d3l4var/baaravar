@@ -786,3 +786,94 @@ func TestPurchaseListAndDetail(t *testing.T) {
 		t.Fatalf("unknown purchase: expected 404, got %d", resp.StatusCode)
 	}
 }
+
+// API-016: ایجاد طرف حساب با نقش‌ها و اعتبارسنجی ورودی
+func TestCreateContactEndpoint(t *testing.T) {
+	f := newFixture(t)
+
+	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/contacts", map[string]any{
+		"name": "فروشگاه همکار", "type": "organization",
+		"roles": []string{"customer", "supplier"}, "phone": "02112345678",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create contact: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	id, _ := body["id"].(string)
+	if id == "" {
+		t.Fatalf("created contact must have id: %v", body)
+	}
+	roles, _ := body["roles"].([]any)
+	if len(roles) != 2 {
+		t.Fatalf("expected 2 roles, got %v", body["roles"])
+	}
+
+	// در فهرست مشتریان دیده می‌شود
+	resp, customers := doJSONArray(t, f.srv.URL+"/api/contacts?role=customer")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("contacts: %d", resp.StatusCode)
+	}
+	found := false
+	for _, c := range customers {
+		if c["id"] == id {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("new contact missing from customer list")
+	}
+
+	// ورودی نامعتبر
+	cases := []map[string]any{
+		{"name": "", "roles": []string{"customer"}},
+		{"name": "بی‌نقش", "roles": []string{}},
+		{"name": "نقش بد", "roles": []string{"owner"}},
+		{"name": "نوع بد", "type": "robot", "roles": []string{"customer"}},
+	}
+	for _, c := range cases {
+		resp, payload := doJSON(t, http.MethodPost, f.srv.URL+"/api/contacts", c)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid contact %v: expected 400, got %d (%v)", c, resp.StatusCode, payload)
+		}
+	}
+
+	// نقش‌ها در پایگاه‌داده ثبت شده‌اند
+	var roleCount int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM contact_roles WHERE contact_id = ?`, id).Scan(&roleCount); err != nil {
+		t.Fatalf("cannot count roles: %v", err)
+	}
+	if roleCount != 2 {
+		t.Fatalf("expected 2 persisted roles, got %d", roleCount)
+	}
+}
+
+// API-017: فهرست‌های خالی باید [] برگردانند، نه null.
+// null باعث می‌شد کلاینت روی .length بشکند و صفحه سفید شود (BUG-039).
+func TestEmptyListsSerializeAsArrays(t *testing.T) {
+	f := newFixture(t)
+
+	endpoints := []string{
+		"/api/reports/low-stock",
+		"/api/contacts?role=employee",
+		"/api/sales?from=2030-01-01&to=2030-12-31",
+		"/api/purchases?from=2030-01-01&to=2030-12-31",
+		"/api/reports/daily-sales?from=2030-01-01&to=2030-12-31",
+	}
+	for _, path := range endpoints {
+		resp, err := http.Get(f.srv.URL + path)
+		if err != nil {
+			t.Fatalf("%s: request failed: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d (%s)", path, resp.StatusCode, body)
+		}
+		trimmed := strings.TrimSpace(string(body))
+		if trimmed == "null" {
+			t.Fatalf("%s: empty list must serialize as [], got null", path)
+		}
+		if !strings.HasPrefix(trimmed, "[") {
+			t.Fatalf("%s: expected JSON array, got %s", path, trimmed)
+		}
+	}
+}

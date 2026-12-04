@@ -56,3 +56,9 @@ build/bin/
 # رابط کاربری
 frontend/node_modules/
 frontend/dist/
+
+# آزمون مرورگری
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/.playwright/

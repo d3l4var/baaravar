@@ -31,7 +31,7 @@ export default function Cash() {
     api
       .cashAccounts()
       .then((list) => {
-        setAccounts(list)
+        setAccounts(Array.isArray(list) ? list : [])
         if (list.length > 0) setAccountId((prev) => prev || list[0].id)
       })
       .catch((e: Error) => setError(e.message))
@@ -41,7 +41,7 @@ export default function Cash() {
     reload()
     api
       .contacts()
-      .then(setContacts)
+      .then((list) => setContacts(Array.isArray(list) ? list : []))
       .catch(() => setContacts([]))
   }, [])
 

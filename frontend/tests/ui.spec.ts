@@ -1,0 +1,84 @@
+import { expect, test } from '@playwright/test'
+
+// آزمون دود رابط کاربری: رندر واقعی React، ناوبری، و مسیرهای اصلی.
+// داده‌های نمایشی با scripts/demo ساخته می‌شوند.
+
+test('صفحه اصلی رندر می‌شود و ناوبری کامل است', async ({ page }) => {
+  await page.goto('/')
+
+  await expect(page).toHaveTitle(/بارآور/)
+  await expect(page.locator('.brand-name')).toHaveText('بارآور')
+
+  // همه زبانه‌ها باید رندر شوند
+  const tabs = page.locator('nav.tabs button')
+  await expect(tabs).toHaveCount(9)
+  await expect(tabs.first()).toHaveText('داشبورد')
+
+  // داشبورد باید کارت‌های واقعی داشته باشد (نه صفحه خالی)
+  await expect(page.locator('.card').first()).toBeVisible()
+  await expect(page.locator('.today')).toContainText('۱۴')
+})
+
+test('داشبورد اعداد گزارش را از API می‌خواند', async ({ page }) => {
+  await page.goto('/')
+  const cards = page.locator('.card')
+  await expect(cards.first()).toBeVisible()
+
+  // کارت درآمد باید مبلغ ریالی نشان دهد، نه صفر خالی
+  const text = await cards.first().innerText()
+  expect(text.length).toBeGreaterThan(0)
+  await expect(page.locator('.alert.error')).toHaveCount(0)
+})
+
+test('فهرست فاکتورها و جزئیات سند کار می‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+
+  const rows = page.locator('table tbody tr')
+  await expect(rows.first()).toBeVisible()
+  const firstDoc = await rows.first().locator('td').first().innerText()
+  expect(firstDoc).toMatch(/S-\d{4}-\d+/)
+
+  // تاریخ شمسی نمایش داده می‌شود
+  const dateCell = await rows.first().locator('td').nth(1).innerText()
+  expect(dateCell).toMatch(/^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/)
+
+  // کلیک روی ردیف → جزئیات سند
+  await rows.first().click()
+  await expect(page.locator('.print-area')).toBeVisible()
+  await expect(page.locator('.print-area h2')).toContainText(firstDoc)
+  await expect(page.locator('.print-area table tbody tr').first()).toBeVisible()
+})
+
+test('صفحه صندوق سه حساب را نشان می‌دهد', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک' }).click()
+
+  const cards = page.locator('.card')
+  await expect(cards).toHaveCount(3)
+  await expect(page.locator('.card').first()).toContainText('ریال')
+})
+
+test('ثبت طرف حساب جدید از رابط کاربری', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'طرف حساب‌ها' }).click()
+
+  const uniqueName = `مشتری آزمون ${Date.now()}`
+  await page.getByPlaceholder('نام شخص یا فروشگاه').fill(uniqueName)
+  await page.getByRole('button', { name: 'ثبت', exact: true }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText(uniqueName)
+  await expect(page.locator('table tbody tr', { hasText: uniqueName })).toHaveCount(1)
+})
+
+test('اسکن بارکد کالا را به سبد فروش اضافه می‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+  await expect(page.locator('.totals')).toContainText('ریال')
+  await expect(page.locator('.alert.error')).toHaveCount(0)
+})

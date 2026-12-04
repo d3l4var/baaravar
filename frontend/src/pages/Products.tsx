@@ -20,8 +20,8 @@ export default function Products() {
   const [priceDraft, setPriceDraft] = useState<Record<string, number>>({})
 
   function reload() {
-    api.stock().then(setRows).catch((e: Error) => setError(e.message))
-    api.productList().then(setProducts).catch(() => setProducts([]))
+    api.stock().then((list) => setRows(Array.isArray(list) ? list : [])).catch((e: Error) => setError(e.message))
+    api.productList().then((list) => setProducts(Array.isArray(list) ? list : [])).catch(() => setProducts([]))
   }
 
   useEffect(() => {

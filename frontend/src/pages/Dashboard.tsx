@@ -11,7 +11,8 @@ export default function Dashboard() {
     Promise.all([api.pnl(), api.lowStock(), api.trialBalance()])
       .then(([p, l, tb]) => {
         setPnl(p)
-        setLow(l)
+        // API ممکن است null بدهد؛ آرایه خالی جایگزین می‌شود تا رندر نشکند
+        setLow(Array.isArray(l) ? l : [])
         setBalanced(tb.balanced)
       })
       .catch((e: Error) => setError(e.message))

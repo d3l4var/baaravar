@@ -179,7 +179,7 @@ func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, e
 	}
 	defer rows.Close()
 
-	var out []ListItem
+	out := []ListItem{}
 	for rows.Next() {
 		var it ListItem
 		var active int

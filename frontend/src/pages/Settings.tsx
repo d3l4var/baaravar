@@ -30,7 +30,7 @@ export default function Settings() {
     api
       .settings()
       .then((list) => {
-        setRows(list)
+        setRows(Array.isArray(list) ? list : [])
         const next: Record<string, string> = {}
         for (const s of list) next[`${s.category}/${s.key}`] = s.value
         setDraft(next)
