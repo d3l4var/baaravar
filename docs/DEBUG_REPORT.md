@@ -1387,3 +1387,35 @@ CI). سه Issue باز P2 (#1..#3) که پیاده‌سازی‌شان کامل 
 - `go test -race -count=1 ./...` → ۲۰ پکیج ok
 - Playwright: ۲۴ از ۲۴ پاس (آزمون جدید اسکن بدون فوکوس)
 - Migrationها: ۲۹ از ۲۹ (اجرای از صفر)
+
+---
+
+## دور سی‌وهشتم — مرور تازه و بسته‌بندی نصب
+
+### مرور تازه (پیش از توسعه)
+- بررسی تعامل اسکن سراسری با فرم بارکد: خطر افزودن دوباره قلم وجود داشت
+  (فرم و شنونده سراسری هر دو Enter را می‌دیدند). BUG-058: با شرط «اگر همان
+  بارکد داخل فیلد گرفته شده باشد، شنونده سراسری دخالت نکند» رفع شد و آزمون
+  E2E «اسکن با فوکوس فقط یک قلم اضافه می‌کند» اضافه شد.
+- بسته ساخته‌شده به‌صورت مستقل آزموده شد: استخراج tar.gz، اجرای
+  `migrate up` (۲۹ Migration) و `health-check` سبز، و سرو کردن UI و API با
+  کد ۲۰۰ از داخل پوشه بسته.
+
+### بسته‌بندی نصب
+- `scripts/package.sh`: بیلد cross-platform با `CGO_ENABLED=0`، ساخت
+  tar.gz (لینوکس) یا zip (ویندوز)، و بسته deb (وقتی `dpkg-deb` موجود باشد)
+  شامل `/usr/bin/baaravar`، `/usr/share/baaravar/{web,migrations}` و
+  `baaravar.service` برای systemd.
+- `LICENSE` (MIT) اضافه شد — ممیزی درست می‌گفت بدون مجوز، نرم‌افزار حق
+  استفاده ندارد.
+- CI: کار چهارم «بسته نصب» که tar.gz و deb می‌سازد، بسته را استخراج و
+  migrate/health-check را روی همان بسته اجرا می‌کند و artifact می‌گذارد.
+- `.github/workflows/release.yml`: با push تگ `v*` سه بسته
+  (linux/amd64، linux/arm64، windows/amd64) ساخته و در GitHub Release
+  پیوست می‌شود.
+- README: بخش «نصب» با جدول بسته‌ها و دستور نصب deb/systemd.
+
+### تأیید
+- `VERSION=0.2.0 ./scripts/package.sh` → tar.gz ۴.۸MB و zip ویندوز ۴.۹MB
+- اجرای مستقل بسته: version، migrate (۲۹)، health-check، UI/API ۲۰۰
+- Playwright: ۲۵ از ۲۵ پاس

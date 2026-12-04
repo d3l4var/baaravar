@@ -106,3 +106,40 @@ jobs:
           path: /tmp/baaravar-desktop.png
           retention-days: 7
           if-no-files-found: ignore
+
+  package:
+    name: بسته نصب — linux/amd64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: نصب وابستگی‌ها و build رابط کاربری
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: ساخت بسته (tar.gz + deb)
+        env:
+          VERSION: 0.0.0-ci
+        run: ./scripts/package.sh
+      - name: آزمون بسته — اجرای مستقل
+        run: |
+          mkdir -p /tmp/pkg && tar -xzf dist/baaravar-0.0.0-ci-linux-amd64.tar.gz -C /tmp/pkg
+          cd /tmp/pkg/baaravar-0.0.0-ci-linux-amd64
+          ./baravar migrate up --db /tmp/pkg/test.db
+          ./baravar health-check --db /tmp/pkg/test.db
+      - name: بارگذاری بسته‌ها
+        uses: actions/upload-artifact@v4
+        with:
+          name: baaravar-packages
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.sha256
+          retention-days: 14

@@ -39,6 +39,20 @@
 
 ---
 
+## نصب
+
+بسته‌های آماده در [Releases](https://github.com/d3l4var/baaravar/releases) قرار می‌گیرند:
+
+| سیستم | فایل | نصب |
+|-------|------|-----|
+| لینوکس (amd64/arm64) | `baaravar-<ver>-linux-<arch>.tar.gz` | استخراج و اجرای `./baravar migrate up` سپس `./baravar serve --web web` |
+| لینوکس Debian/Ubuntu | `baaravar_<ver>_amd64.deb` | `sudo dpkg -i baaravar_<ver>_amd64.deb` سپس `sudo systemctl enable --now baaravar` |
+| ویندوز | `baaravar-<ver>-windows-amd64.zip` | استخراج و اجرای `baravar.exe migrate up` سپس `baravar.exe serve --web web` |
+
+ساخت بسته از سورس: `VERSION=0.2.0 ./scripts/package.sh` (خروجی در `dist/`).
+
+---
+
 ## ساختار مستندات
 
 این مستندات در پنج گروه سازمان‌دهی شده‌اند:

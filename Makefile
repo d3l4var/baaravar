@@ -9,7 +9,7 @@
 #   make desktop        بسته دسکتاپ Wails
 
 .PHONY: all build build-frontend serve test test-race e2e lint fmt migrate-up \
-        health backup release desktop test-desktop clean
+        health backup release package desktop test-desktop clean
 
 GO_CMD = go
 FRONTEND_DIR = frontend
@@ -75,6 +75,10 @@ release:
 
 desktop:
 	./scripts/build-desktop.sh
+
+## ساخت بسته نصب (tar.gz/zip/deb) — VERSION=0.2.0 make package
+package:
+	./scripts/package.sh
 
 ## آزمون پنجره دسکتاپ در Xvfb (نیازمند Xvfb/xdotool/imagemagick)
 test-desktop:

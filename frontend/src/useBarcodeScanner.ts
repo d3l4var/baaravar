@@ -24,7 +24,14 @@ export function useBarcodeScanner(onScan: (code: string) => void, enabled = true
       if (e.key === 'Enter') {
         const elapsed = now - startedAt
         const avg = buffer.length > 0 ? elapsed / buffer.length : Number.POSITIVE_INFINITY
-        if (buffer.length >= 6 && avg < 40) {
+        // اگر همان بارکد داخل یک فیلد گرفته شده باشد، همان فیلد (فرم) آن را
+        // پردازش می‌کند؛ پردازش دوباره اینجا باعث افزودن تکراری می‌شد.
+        const target = e.target as HTMLInputElement | null
+        const capturedByField =
+          !!target &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') &&
+          target.value.trim() === buffer
+        if (buffer.length >= 6 && avg < 40 && !capturedByField) {
           e.preventDefault()
           handlerRef.current(buffer)
         }

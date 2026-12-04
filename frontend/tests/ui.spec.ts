@@ -372,3 +372,18 @@ test('اسکن بارکد بدون فوکوس روی فیلد', async ({ page })
   await expect(cart.locator('tbody tr').first()).toBeVisible({ timeout: 10000 })
   await expect(cart).toContainText('شکر بسته')
 })
+
+test('اسکن با فوکوس روی فیلد بارکد فقط یک قلم اضافه می‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  const field = page.locator('input[placeholder*="بارکد"]')
+  await field.click()
+  await page.keyboard.type('6260102345674', { delay: 5 })
+  await page.keyboard.press('Enter')
+
+  const panel = page.locator('section.panel', { hasText: 'اقلام فاکتور' })
+  await expect(panel.locator('tbody tr').first()).toBeVisible({ timeout: 10000 })
+  const qty = await panel.locator('tbody tr').first().locator('input[type="number"]').first().inputValue()
+  expect(qty).toBe('1')
+})
