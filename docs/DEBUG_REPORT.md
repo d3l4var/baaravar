@@ -1419,3 +1419,13 @@ CI). سه Issue باز P2 (#1..#3) که پیاده‌سازی‌شان کامل 
 - `VERSION=0.2.0 ./scripts/package.sh` → tar.gz ۴.۸MB و zip ویندوز ۴.۹MB
 - اجرای مستقل بسته: version، migrate (۲۹)، health-check، UI/API ۲۰۰
 - Playwright: ۲۵ از ۲۵ پاس
+- CI (run 47328032788): چهار کار سبز — Go، رابط کاربری، دسکتاپ، بسته نصب
+
+### انتشار واقعی v0.2.0
+تگ `v0.2.0` زده شد و گردش‌کار Release اجرا و کامل شد (run 47329610123):
+- `baaravar-0.2.0-linux-amd64.tar.gz` (۴٬۳۳۵٬۰۰۶ بایت) + sha256
+- `baaravar-0.2.0-linux-arm64.tar.gz` (۳٬۹۹۹٬۴۸۹ بایت) + sha256
+- `baaravar-0.2.0-windows-amd64.zip` (۴٬۴۶۶٬۰۷۳ بایت) + sha256
+- `baaravar_0.2.0_amd64.deb` (۳٬۶۳۲٬۳۰۸ بایت)
+بازبینی واقعی: دانلود بسته‌ها از Release، تأیید `sha256sum -c` و بررسی
+ساختار deb (systemd service، `/usr/bin/baaravar`، `/usr/share/baaravar`).
