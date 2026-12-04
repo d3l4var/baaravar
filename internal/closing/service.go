@@ -34,10 +34,10 @@ func New(db *sql.DB) *Service { return &Service{db: db, acc: accounting.New(db)}
 
 // CloseResult نتیجه بستن دوره
 type CloseResult struct {
-	PeriodID       string
-	EntryID        string
-	NetProfit      int64 // مثبت = سود، منفی = زیان
-	ClosedAccounts int
+	PeriodID       string `json:"periodId"`
+	EntryID        string `json:"entryId"`
+	NetProfit      int64  `json:"netProfit"` // مثبت = سود، منفی = زیان
+	ClosedAccounts int    `json:"closedAccounts"`
 }
 
 // Close دوره را می‌بندد: کنترل‌های پیش‌نیاز، سند اختتامیه و تغییر وضعیت.

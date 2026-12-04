@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, type Setting } from '../api'
+import { api, rial, type FiscalPeriod, type Setting } from '../api'
+import { gregorianToJalali } from '../jalali'
 
 const CATEGORY_LABEL: Record<string, string> = {
   general: 'عمومی',
@@ -26,6 +27,59 @@ export default function Settings() {
   const [message, setMessage] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
+  // دوره‌های مالی
+  const [periods, setPeriods] = useState<FiscalPeriod[]>([])
+  const [periodBusy, setPeriodBusy] = useState<string | null>(null)
+  const [periodError, setPeriodError] = useState<string | null>(null)
+  const [periodMessage, setPeriodMessage] = useState<string | null>(null)
+
+  function loadPeriods() {
+    api
+      .periods()
+      .then((list) => setPeriods(Array.isArray(list) ? list : []))
+      .catch((e: Error) => setPeriodError(e.message))
+  }
+
+  async function closePeriod(p: FiscalPeriod) {
+    const reason = window.prompt('دلیل بستن دوره:', 'پایان دوره مالی')
+    if (reason === null) return
+    setPeriodBusy(p.id)
+    setPeriodError(null)
+    setPeriodMessage(null)
+    try {
+      const res = await api.closePeriod(p.id, reason)
+      setPeriodMessage(
+        `دوره «${p.name}» بسته شد — سود خالص ${rial(res.netProfit)} در ${res.closedAccounts} حساب`,
+      )
+      loadPeriods()
+    } catch (err) {
+      setPeriodError((err as Error).message)
+    } finally {
+      setPeriodBusy(null)
+    }
+  }
+
+  async function reopenPeriod(p: FiscalPeriod) {
+    const reason = window.prompt('دلیل بازگشایی دوره (الزامی):', '')
+    if (reason === null) return
+    if (!reason.trim()) {
+      setPeriodError('برای بازگشایی، دلیل الزامی است')
+      return
+    }
+    setPeriodBusy(p.id)
+    setPeriodError(null)
+    setPeriodMessage(null)
+    try {
+      await api.reopenPeriod(p.id, reason)
+      setPeriodMessage(`دوره «${p.name}» بازگشایی شد`)
+      loadPeriods()
+    } catch (err) {
+      setPeriodError((err as Error).message)
+    } finally {
+      setPeriodBusy(null)
+    }
+  }
+
   function reload() {
     api
       .settings()
@@ -39,6 +93,7 @@ export default function Settings() {
   }
 
   useEffect(reload, [])
+  useEffect(loadPeriods, [])
 
   async function save(s: Setting) {
     const id = `${s.category}/${s.key}`
@@ -63,6 +118,67 @@ export default function Settings() {
 
   return (
     <div className="stack">
+      <section className="panel">
+        <h2>دوره‌های مالی</h2>
+        {periodError && <div className="alert error">{periodError}</div>}
+        {periodMessage && <div className="alert ok">{periodMessage}</div>}
+        {periods.length === 0 ? (
+          <p className="muted">دوره‌ای ثبت نشده است.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>دوره</th>
+                <th>از</th>
+                <th>تا</th>
+                <th>وضعیت</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {periods.map((p) => (
+                <tr key={p.id}>
+                  <td>
+                    {p.name}
+                    {p.isCurrent && <span className="badge ok" style={{ marginInlineStart: 6 }}>جاری</span>}
+                  </td>
+                  <td title={p.startDate}>{gregorianToJalali(p.startDate)}</td>
+                  <td title={p.endDate}>{gregorianToJalali(p.endDate)}</td>
+                  <td>
+                    <span className={p.status === 'open' ? 'badge ok' : 'badge warn'}>
+                      {p.status === 'open' ? 'باز' : 'بسته'}
+                    </span>
+                  </td>
+                  <td>
+                    {p.status === 'open' ? (
+                      <button
+                        className="ghost"
+                        disabled={periodBusy === p.id}
+                        onClick={() => closePeriod(p)}
+                      >
+                        {periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}
+                      </button>
+                    ) : (
+                      <button
+                        className="ghost"
+                        disabled={periodBusy === p.id}
+                        onClick={() => reopenPeriod(p)}
+                      >
+                        {periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="muted">
+          بستن دوره سند اختتامیه می‌زند و سود/زیان را به حساب سود انباشته منتقل می‌کند؛
+          تا تعیین تکلیف ارزش‌گذاری معلق مجاز نیست.
+        </p>
+      </section>
+
       {error && <div className="alert error">{error}</div>}
       {message && <div className="alert ok">{message}</div>}
       {Object.entries(grouped).map(([category, items]) => (

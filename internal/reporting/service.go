@@ -166,7 +166,8 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 			return nil, err
 		}
 		rr.row.Value = value
-		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity <= rr.row.MinStock
+		// «زیر حداقل» یعنی کمتر از حداقل؛ برابر بودن با حداقل هشدار نیست
+		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
 		out = append(out, rr.row)
 	}
 	return out, nil

@@ -118,3 +118,44 @@ test('انتقال بین صندوق و بانک از رابط کاربری', as
   await expect(movePanel.locator('.alert.ok')).toContainText('انتقال')
   await expect(movePanel.locator('.alert.error')).toHaveCount(0)
 })
+
+test('ثبت فاکتور خرید با قیمت دستی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'خرید' }).click()
+
+  await page.getByPlaceholder('بارکد کالا را اسکن کنید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  // قیمت خرید را وارد کن (پیش‌فرض صفر است و سرور صفر را رد می‌کند)
+  const priceInput = page.locator('table tbody tr input[type="number"]').nth(1)
+  await priceInput.fill('95000')
+
+  await page.getByRole('button', { name: 'ثبت خرید' }).click()
+  const ok = page.locator('.alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('P-')
+})
+
+test('صفحه گزارش‌ها سود و زیان و فروش روزانه را نشان می‌دهد', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  await expect(page.getByRole('heading', { name: 'صورت سود و زیان' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'تراز آزمایشی' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'فروش روزانه' })).toBeVisible()
+
+  // تاریخ فروش روزانه شمسی است
+  const daily = page.locator('section.panel', { hasText: 'فروش روزانه' })
+  const firstDate = await daily.locator('table tbody tr td').first().innerText()
+  expect(firstDate).toMatch(/^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/)
+})
+
+test('دوره مالی در تنظیمات دیده می‌شود و قابل بستن است', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'تنظیمات' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'دوره‌های مالی' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('table tbody tr').first()).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'بستن دوره' })).toBeVisible()
+})

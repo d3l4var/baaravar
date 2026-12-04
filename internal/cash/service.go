@@ -56,10 +56,11 @@ type Service struct {
 func New(db *sql.DB) *Service { return &Service{db: db, acc: accounting.New(db)} }
 
 type cashAccount struct {
-	ID          string
-	AccountType string
-	AccountCode string
-	IsActive    int
+	ID             string
+	AccountType    string
+	AccountCode    string
+	IsActive       int
+	CurrentBalance int64
 }
 
 // Receive دریافت وجه از مشتری (با تخصیص به مطالبات).
@@ -454,6 +455,13 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 	if from.IsActive == 0 || to.IsActive == 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "یکی از حساب‌ها غیرفعال است")
 	}
+	// صندوق نقدی و کارت‌خوان نمی‌توانند منفی شوند؛ حساب بانکی می‌تواند
+	// (اضافه‌برداشت) و در گزارش بانک دیده می‌شود.
+	if from.AccountType != "bank" && from.CurrentBalance < req.moveAmount {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"موجودی حساب مبدأ برای این عملیات کافی نیست",
+			fmt.Sprintf("موجودی: %d، مبلغ: %d", from.CurrentBalance, req.moveAmount))
+	}
 	if req.fromType != "" && from.AccountType != req.fromType {
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 			"نوع حساب مبدأ با این عملیات هم‌خوانی ندارد", from.AccountType)
@@ -604,8 +612,9 @@ func (s *Service) RebuildBalances(ctx context.Context, tx *sql.Tx) (int, error) 
 func loadCashAccount(ctx context.Context, tx *sql.Tx, id string) (cashAccount, error) {
 	var a cashAccount
 	err := tx.QueryRowContext(ctx,
-		`SELECT id, account_type, account_code, is_active FROM cash_accounts WHERE id = ?`, id).
-		Scan(&a.ID, &a.AccountType, &a.AccountCode, &a.IsActive)
+		`SELECT id, account_type, account_code, is_active, current_balance
+		   FROM cash_accounts WHERE id = ?`, id).
+		Scan(&a.ID, &a.AccountType, &a.AccountCode, &a.IsActive, &a.CurrentBalance)
 	if err == sql.ErrNoRows {
 		return cashAccount{}, domainerrors.NewWithDetail(domainerrors.CodeCashAccountNotFound,
 			"حساب صندوق یافت نشد", id)

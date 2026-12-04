@@ -1031,18 +1031,24 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, saleID string) ([]s
 
 // productSnapshot مشخصات کالا و واحد پایه را برای Snapshot فاکتور می‌خواند.
 func (s *Service) productSnapshot(ctx context.Context, tx *sql.Tx, productID string) (name, sku, unitID, unitName string, err error) {
+	var active int
 	err = tx.QueryRowContext(ctx,
-		`SELECT p.name, p.sku, pu.id, u.name
+		`SELECT p.name, p.sku, pu.id, u.name, p.is_active
 		   FROM products p
 		   JOIN product_units pu ON pu.product_id = p.id AND pu.is_base = 1
 		   JOIN units u ON u.id = pu.unit_id
-		  WHERE p.id = ?`, productID).Scan(&name, &sku, &unitID, &unitName)
+		  WHERE p.id = ?`, productID).Scan(&name, &sku, &unitID, &unitName, &active)
 	if err == sql.ErrNoRows {
 		return "", "", "", "", domainerrors.NewWithDetail(domainerrors.CodeProductNotFound,
 			"کالا یا واحد پایه آن یافت نشد", productID)
 	}
 	if err != nil {
 		return "", "", "", "", fmt.Errorf("cannot load product snapshot: %w", err)
+	}
+	// کالای غیرفعال (متوقف‌شده) نباید در سند جدید بیاید
+	if active == 0 {
+		return "", "", "", "", domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"کالا غیرفعال است و در سند جدید قابل استفاده نیست", sku)
 	}
 	return name, sku, unitID, unitName, nil
 }

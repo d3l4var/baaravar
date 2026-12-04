@@ -149,6 +149,15 @@ export interface SalesDaily {
   total: number
 }
 
+export interface FiscalPeriod {
+  id: string
+  name: string
+  startDate: string
+  endDate: string
+  status: string
+  isCurrent: boolean
+}
+
 export interface Setting {
   category: string
   key: string
@@ -302,6 +311,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   units: () => request<Unit[]>('/api/units'),
+  periods: () => request<FiscalPeriod[]>('/api/periods'),
+  closePeriod: (id: string, reason: string) =>
+    request<{ netProfit: number; closedAccounts: number }>(`/api/periods/${id}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  reopenPeriod: (id: string, reason: string) =>
+    request<unknown>(`/api/periods/${id}/reopen`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
   settings: () => request<Setting[]>('/api/settings'),
   updateSetting: (payload: { category: string; key: string; value: string }) =>
     request<{ category: string; key: string; value: string }>('/api/settings', {
