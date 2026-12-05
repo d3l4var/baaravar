@@ -187,6 +187,165 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Contact, error
 	return Contact{ID: id, Name: name, Type: req.Type, Phone: req.Phone, Mobile: req.Mobile, Roles: req.Roles}, nil
 }
 
+// UpdateRequest فیلدهای قابل ویرایش طرف حساب (nil = بدون تغییر)
+type UpdateRequest struct {
+	Name       *string
+	Type       *string
+	Phone      *string
+	Mobile     *string
+	NationalID *string
+	Address    *string
+	Roles      []string
+}
+
+// Update اطلاعات طرف حساب را ویرایش می‌کند. اگر نقش‌ها ارسال شوند، جایگزین
+// نقش‌های قبلی می‌شوند (حداقل یکی لازم است).
+func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Contact, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Contact{}, fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM contacts WHERE id = ? AND is_active = 1`, id).
+		Scan(&exists); err != nil {
+		return Contact{}, fmt.Errorf("cannot check contact: %w", err)
+	}
+	if exists == 0 {
+		return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "طرف حساب یافت نشد", id)
+	}
+
+	sets := []string{}
+	args := []any{}
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" {
+			return Contact{}, domainerrors.New(domainerrors.CodeValidationFailed, "نام طرف حساب الزامی است")
+		}
+		sets = append(sets, "name = ?")
+		args = append(args, name)
+	}
+	if req.Type != nil {
+		if *req.Type != "individual" && *req.Type != "organization" {
+			return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"نوع شخص نامعتبر است", *req.Type)
+		}
+		sets = append(sets, "contact_type = ?")
+		args = append(args, *req.Type)
+	}
+	for _, f := range []struct {
+		col string
+		val *string
+	}{
+		{"phone", req.Phone}, {"mobile", req.Mobile},
+		{"national_id", req.NationalID}, {"address", req.Address},
+	} {
+		if f.val != nil {
+			sets = append(sets, f.col+" = ?")
+			args = append(args, nullIfEmpty(*f.val))
+		}
+	}
+	now := time.Now().UTC().UnixMilli()
+	if len(sets) > 0 {
+		sets = append(sets, "updated_at = ?")
+		args = append(args, now, id)
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE contacts SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
+			return Contact{}, fmt.Errorf("cannot update contact: %w", err)
+		}
+	}
+
+	if req.Roles != nil {
+		if len(req.Roles) == 0 {
+			return Contact{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"حداقل یک نقش برای طرف حساب لازم است")
+		}
+		valid := map[string]bool{"customer": true, "supplier": true, "employee": true, "other": true}
+		seen := map[string]bool{}
+		for _, role := range req.Roles {
+			if !valid[role] {
+				return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+					"نقش نامعتبر است", role)
+			}
+			if seen[role] {
+				return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+					"نقش تکراری است", role)
+			}
+			seen[role] = true
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM contact_roles WHERE contact_id = ?`, id); err != nil {
+			return Contact{}, fmt.Errorf("cannot clear contact roles: %w", err)
+		}
+		for i, role := range req.Roles {
+			primary := 0
+			if i == 0 {
+				primary = 1
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO contact_roles (id, contact_id, role_type, is_primary, assigned_at)
+				 VALUES (?, ?, ?, ?, ?)`, ids.New("cr"), id, role, primary, now); err != nil {
+				return Contact{}, fmt.Errorf("cannot insert contact role: %w", err)
+			}
+		}
+	}
+
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "update", EntityType: "contact", EntityID: id,
+	}); err != nil {
+		return Contact{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Contact{}, fmt.Errorf("cannot commit contact update: %w", err)
+	}
+	return s.Get(ctx, id)
+}
+
+// Delete طرف حساب را غیرفعال می‌کند. اسناد مالی گذشته دست‌نخورده می‌مانند.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE contacts SET is_active = 0, updated_at = ? WHERE id = ? AND is_active = 1`,
+		time.Now().UTC().UnixMilli(), id)
+	if err != nil {
+		return fmt.Errorf("cannot delete contact: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domainerrors.NewWithDetail(domainerrors.CodeNotFound, "طرف حساب یافت نشد", id)
+	}
+	return nil
+}
+
+// Get یک طرف حساب را با نقش‌هایش برمی‌گرداند.
+func (s *Service) Get(ctx context.Context, id string) (Contact, error) {
+	var c Contact
+	var phone, mobile, nationalID, address sql.NullString
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, contact_type, phone, mobile, national_id, address
+		   FROM contacts WHERE id = ? AND is_active = 1`, id).
+		Scan(&c.ID, &c.Name, &c.Type, &phone, &mobile, &nationalID, &address); err != nil {
+		if err == sql.ErrNoRows {
+			return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "طرف حساب یافت نشد", id)
+		}
+		return Contact{}, fmt.Errorf("cannot load contact: %w", err)
+	}
+	c.Phone, c.Mobile, c.NationalID, c.Address = phone.String, mobile.String, nationalID.String, address.String
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT role_type FROM contact_roles WHERE contact_id = ? ORDER BY is_primary DESC, assigned_at`, id)
+	if err != nil {
+		return Contact{}, fmt.Errorf("cannot load contact roles: %w", err)
+	}
+	defer rows.Close()
+	c.Roles = []string{}
+	for rows.Next() {
+		var r string
+		if err := rows.Scan(&r); err != nil {
+			return Contact{}, fmt.Errorf("cannot scan contact role: %w", err)
+		}
+		c.Roles = append(c.Roles, r)
+	}
+	return c, rows.Err()
+}
+
 func nullIfEmpty(v string) any {
 	if strings.TrimSpace(v) == "" {
 		return nil

@@ -168,6 +168,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/contacts", s.handleContacts)
 	mux.HandleFunc("POST /api/contacts", s.handleCreateContact)
 	mux.HandleFunc("GET /api/contacts/{id}/balance", s.handleContactBalance)
+	mux.HandleFunc("GET /api/contacts/{id}", s.handleContactDetail)
+	mux.HandleFunc("PATCH /api/contacts/{id}", s.handleUpdateContact)
+	mux.HandleFunc("DELETE /api/contacts/{id}", s.handleDeleteContact)
 
 	mux.HandleFunc("GET /api/alerts/low-stock", s.handleListAlerts)
 	mux.HandleFunc("POST /api/alerts/low-stock/sync", s.handleSyncAlerts)
@@ -1526,6 +1529,48 @@ func (s *Server) handleCreateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleContactDetail(w http.ResponseWriter, r *http.Request) {
+	c, err := s.cont.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Name       *string  `json:"name"`
+		Type       *string  `json:"type"`
+		Phone      *string  `json:"phone"`
+		Mobile     *string  `json:"mobile"`
+		NationalID *string  `json:"nationalId"`
+		Address    *string  `json:"address"`
+		Roles      []string `json:"roles"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.cont.Update(r.Context(), r.PathValue("id"), contacts.UpdateRequest{
+		Name: payload.Name, Type: payload.Type, Phone: payload.Phone,
+		Mobile: payload.Mobile, NationalID: payload.NationalID,
+		Address: payload.Address, Roles: payload.Roles,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleDeleteContact(w http.ResponseWriter, r *http.Request) {
+	if err := s.cont.Delete(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleContactBalance(w http.ResponseWriter, r *http.Request) {

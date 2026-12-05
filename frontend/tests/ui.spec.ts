@@ -583,22 +583,40 @@ test('میان‌برهای کیبورد صندوق', async ({ page }) => {
 
 test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی', async ({ page }) => {
   await page.goto('/')
+
+  // پیش‌نیاز: موجودی با بهای مشخص، وگرنه قطعی‌سازی مغایرت بهای ندارد
+  await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
+  const adj = page.locator('section.panel', { hasText: 'موجودی اولیه و تعدیل انبار' })
+  await adj.locator('select').nth(1).selectOption({ index: 1 })
+  await adj.locator('input[type="number"]').nth(0).fill('5')
+  await adj.locator('input[type="number"]').nth(1).fill('10000')
+  await adj.locator('input[placeholder*="دلیل"]').fill('موجودی پایه انبارگردانی')
+  await adj.getByRole('button', { name: 'ثبت تعدیل' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('تعدیل انبار ثبت شد')
+
   await page.getByRole('button', { name: 'انبارگردانی' }).click()
 
   await page.getByRole('button', { name: 'شمارش جدید' }).click()
   await expect(page.locator('.alert.ok')).toContainText('سند شمارش', { timeout: 15000 })
 
   const detail = page.locator('section.panel', { hasText: 'قطعی‌سازی و صدور سند' })
-  const firstCount = detail.locator('tbody tr').first().locator('input.qty')
-  await expect(firstCount).toBeVisible()
+  const rows = detail.locator('tbody tr')
+  await expect(rows.first()).toBeVisible()
 
-  // کاهش (یا افزایش، اگر موجودی صفر است) شمارش اولین کالا → مغایرت
-  const current = Number(await firstCount.inputValue())
-  const next = current > 0 ? current - 1 : current + 1
-  const expectedDiff = current > 0 ? '-1' : '+1'
-  await firstCount.fill(String(next))
-  await firstCount.blur()
-  await expect(detail.locator('tbody tr').first()).toContainText(expectedDiff, { timeout: 10000 })
+  // کالایی که موجودی دارد (۵) را یک واحد کم می‌شماریم تا مغایرت منفی بسازیم
+  let target = -1
+  for (let i = 0; i < (await rows.count()); i++) {
+    const v = Number(await rows.nth(i).locator('input.qty').inputValue())
+    if (v > 0) {
+      target = i
+      break
+    }
+  }
+  expect(target).toBeGreaterThanOrEqual(0)
+  const countInput = rows.nth(target).locator('input.qty')
+  await countInput.fill(String(Number(await countInput.inputValue()) - 1))
+  await countInput.blur()
+  await expect(rows.nth(target)).toContainText('-1', { timeout: 10000 })
 
   await page.getByRole('button', { name: 'قطعی‌سازی و صدور سند' }).click()
   await expect(page.locator('.alert.ok')).toContainText('شمارش قطعی شد', { timeout: 20000 })
@@ -807,4 +825,69 @@ test('ورود اقلام خرید از صفحه‌گسترده', async ({ page 
   const row = page.locator('table tbody tr', { hasText: 'شکر' }).first()
   await expect(row).toBeVisible()
   await expect(row.locator('input[type="number"]').first()).toHaveValue('2')
+})
+
+test('فروش نسیه: ثبت سریع مشتری با شماره همراه', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  // پرداختی صفر → فروش نسیه
+  const paid = page.locator('label', { hasText: 'دریافتی:' }).locator('input')
+  await paid.fill('0')
+
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+  await expect(page.locator('.alert.error')).toContainText('مشتری')
+
+  // فرم سریع مشتری باز می‌شود
+  const quick = page.locator('.quick-customer')
+  await expect(quick).toBeVisible()
+  const name = `مشتری نسیه ${Date.now()}`
+  await quick.getByPlaceholder('نام مشتری').fill(name)
+  await quick.getByPlaceholder('شماره همراه').fill('09121234567')
+  await quick.getByRole('button', { name: 'ثبت و انتخاب' }).click()
+  await expect(page.locator('.alert.ok')).toContainText(name)
+
+  // حالا ثبت فاکتور موفق است
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+  const ok = page.locator('.alert.ok')
+  await expect(ok).toContainText('S-', { timeout: 15000 })
+})
+
+test('طرف حساب‌ها: گروه‌بندی، ویرایش و حذف', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'طرف حساب‌ها', exact: true }).click()
+
+  // گروه‌بندی بر اساس نقش
+  const chips = page.locator('.chips .chip')
+  await expect(chips.first()).toContainText('همه')
+  await chips.filter({ hasText: 'مشتری' }).first().click()
+  await expect(page.locator('.chips .chip.active')).toContainText('مشتری')
+
+  // ثبت طرف حساب جدید
+  const name = `طرف حساب آزمون ${Date.now()}`
+  await page.getByPlaceholder('نام شخص یا فروشگاه').fill(name)
+  await page.getByPlaceholder('همراه (برای اعلان کمبود موجودی)').fill('09350000000')
+  await page.getByRole('button', { name: 'ثبت', exact: true }).click()
+  await expect(page.locator('.alert.ok')).toContainText(name)
+
+  // کلیک روی ردیف → پنل ویرایش
+  await page.locator('.chips .chip', { hasText: 'همه' }).click()
+  await page.locator('tbody tr', { hasText: name }).click()
+  const panel = page.locator('section.panel', { hasText: 'ویرایش طرف حساب' })
+  await expect(panel).toBeVisible()
+
+  // ویرایش نام
+  await panel.getByPlaceholder('نام').fill(`${name} ویرایش`)
+  await panel.getByRole('button', { name: 'ذخیره تغییرات' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('به‌روز شد')
+  await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toBeVisible()
+
+  // حذف
+  page.once('dialog', (d) => void d.accept())
+  await panel.getByRole('button', { name: 'حذف طرف حساب' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('حذف شد')
+  await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toHaveCount(0)
 })

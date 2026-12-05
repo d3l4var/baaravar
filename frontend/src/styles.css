@@ -821,3 +821,22 @@ table.inner td {
 .form-grid .form-row > label.inline-label > input {
   min-width: 130px;
 }
+
+/* ثبت سریع مشتری در صندوق فروش */
+.quick-customer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+}
+
+.quick-customer input {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   api,
   rial,
+  type Contact,
   type ProductMatch,
   type ProductUnit,
   type SaleItemInput,
@@ -33,6 +34,48 @@ export default function Sales() {
   const inputRef = useRef<HTMLInputElement>(null)
 
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
+  // مشتری برای فروش نسیه/جزئی؛ امکان ثبت سریع با شماره همراه
+  const [customers, setCustomers] = useState<Contact[]>([])
+  const [customerId, setCustomerId] = useState('')
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [quickName, setQuickName] = useState('')
+  const [quickMobile, setQuickMobile] = useState('')
+  const [quickBusy, setQuickBusy] = useState(false)
+
+  useEffect(() => {
+    api
+      .contacts('customer')
+      .then((list) => setCustomers(Array.isArray(list) ? list : []))
+      .catch(() => setCustomers([]))
+  }, [])
+
+  async function createQuickCustomer() {
+    if (!quickName.trim()) {
+      setError('نام مشتری را وارد کنید')
+      return
+    }
+    setQuickBusy(true)
+    setError(null)
+    try {
+      const c = await api.createContact({
+        name: quickName.trim(),
+        type: 'individual',
+        roles: ['customer'],
+        mobile: quickMobile.trim() || undefined,
+      })
+      setCustomers((prev) => [...prev, { ...c, type: 'individual', roles: ['customer'] } as Contact])
+      setCustomerId(c.id)
+      setQuickOpen(false)
+      setQuickName('')
+      setQuickMobile('')
+      setMessage(`مشتری «${c.name}» ثبت و انتخاب شد`)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setQuickBusy(false)
+    }
+  }
+
   const [taxCfg, setTaxCfg] = useState({ enabled: false, rateBP: 0 })
   useEffect(() => {
     api
@@ -255,12 +298,20 @@ export default function Sales() {
 
   async function finish() {
     if (cart.length === 0) return
+    // فروش نسیه (مانده > ۰) بدون مشتری ثبت نمی‌شود؛ به‌جای خطای سرور،
+    // فرم سریع مشتری باز می‌شود.
+    if (effectivePaid < total && !customerId) {
+      setError('برای فروش نسیه یا پرداخت جزئی، مشتری را انتخاب یا ثبت کنید')
+      setQuickOpen(true)
+      return
+    }
     setBusy(true)
     setError(null)
     setMessage(null)
     let draftId: string | null = null
     try {
       const draft = await api.createSaleDraft({
+        customerId: customerId || undefined,
         financialDate: date,
         items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
           productId,
@@ -439,6 +490,49 @@ export default function Sales() {
                   onChange={(e) => setPaid(Number(e.target.value))}
                 />
               </label>
+              <label>
+                مشتری:{' '}
+                <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                  <option value="">— بدون مشتری (فقط نقدی) —</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.mobile ? ` — ${c.mobile}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="ghost"
+                title="ثبت سریع مشتری با نام و شماره همراه"
+                onClick={() => setQuickOpen((v) => !v)}
+              >
+                مشتری جدید
+              </button>
+              {quickOpen && (
+                <div className="quick-customer">
+                  <input
+                    placeholder="نام مشتری"
+                    value={quickName}
+                    onChange={(e) => setQuickName(e.target.value)}
+                  />
+                  <input
+                    placeholder="شماره همراه"
+                    inputMode="tel"
+                    value={quickMobile}
+                    onChange={(e) => setQuickMobile(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={quickBusy}
+                    onClick={() => void createQuickCustomer()}
+                  >
+                    {quickBusy ? 'در حال ثبت…' : 'ثبت و انتخاب'}
+                  </button>
+                </div>
+              )}
               <div className="muted">
                 مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
                 {paid === null && ' — پیش‌فرض: نقدی کامل'}

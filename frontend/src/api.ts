@@ -388,6 +388,10 @@ export interface Contact {
   name: string
   type: string
   roles: string[]
+  phone?: string
+  mobile?: string
+  nationalId?: string
+  address?: string
 }
 
 export interface ContactBalance {
@@ -710,6 +714,25 @@ export const api = {
     }),
   contacts: (role?: string) =>
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
+  contact: (id: string) => request<Contact>(`/api/contacts/${id}`),
+  updateContact: (
+    id: string,
+    payload: {
+      name?: string
+      type?: string
+      phone?: string
+      mobile?: string
+      nationalId?: string
+      address?: string
+      roles?: string[]
+    },
+  ) =>
+    request<Contact>(`/api/contacts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteContact: (id: string) =>
+    request<void>(`/api/contacts/${id}`, { method: 'DELETE' }),
   contactBalance: (id: string) =>
     request<ContactBalance>(`/api/contacts/${id}/balance`),
   cheques: (params: { direction?: string; status?: string } = {}) => {
