@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   api,
   rial,
@@ -20,6 +20,7 @@ interface CartLine extends SaleItemInput {
 export default function Sales() {
   const [barcode, setBarcode] = useState('')
   const [cart, setCart] = useState<CartLine[]>([])
+  const [selected, setSelected] = useState(-1)
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
   const [paid, setPaid] = useState<number | null>(null)
   const [date, setDate] = useState(todayISO())
@@ -129,6 +130,64 @@ export default function Sales() {
     setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
 
+  function adjustQty(index: number, delta: number) {
+    setCart((prev) =>
+      prev.map((l, i) =>
+        i === index ? { ...l, quantity: Math.max(1, l.quantity + delta) } : l,
+      ),
+    )
+  }
+
+  // میان‌برهای صندوق: F2 اسکن، F9 ثبت، Esc پاک‌سازی، +/- مقدار، Delete حذف
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const el = e.target as HTMLElement | null
+      const inField =
+        !!el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)
+
+      if (e.key === 'F2') {
+        e.preventDefault()
+        inputRef.current?.focus()
+        inputRef.current?.select()
+        return
+      }
+      if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) {
+        e.preventDefault()
+        void finish()
+        return
+      }
+      if (e.key === 'Escape') {
+        if (inField) {
+          ;(el as HTMLInputElement).blur()
+          return
+        }
+        e.preventDefault()
+        if (cart.length > 0) {
+          setCart([])
+          setSelected(-1)
+          setMessage('سبد پاک شد')
+        }
+        return
+      }
+      if (inField) return
+      const idx = selected >= 0 ? selected : cart.length - 1
+      if (idx < 0) return
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        adjustQty(idx, 1)
+      } else if (e.key === '-') {
+        e.preventDefault()
+        adjustQty(idx, -1)
+      } else if (e.key === 'Delete') {
+        e.preventDefault()
+        setCart((prev) => prev.filter((_, i) => i !== idx))
+        setSelected(-1)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [cart, selected])
+
   // مبلغ دریافتی مؤثر: اگر کاربر مقداری وارد نکرده باشد، کل مبلغ نقد فرض می‌شود.
   const effectivePaid = paid === null ? total : Math.min(paid, total)
 
@@ -186,6 +245,9 @@ export default function Sales() {
           />
           <button type="submit">افزودن</button>
         </form>
+        <div className="muted no-print">
+          میان‌بر: F2 اسکن · F9 ثبت فاکتور · Esc پاک‌سازی · +/− مقدار سطر · Delete حذف سطر
+        </div>
         {error && <div className="alert error">{error}</div>}
         {message && <div className="alert ok">{message}</div>}
       </section>
@@ -208,7 +270,11 @@ export default function Sales() {
               </thead>
               <tbody>
                 {cart.map((l) => (
-                  <tr key={l.productId}>
+                  <tr
+                    key={l.productId}
+                    className={selected === cart.indexOf(l) ? 'selected' : undefined}
+                    onClick={() => setSelected(cart.indexOf(l))}
+                  >
                     <td>{l.name}</td>
                     <td>
                       <input

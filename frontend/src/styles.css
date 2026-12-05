@@ -402,3 +402,9 @@ tr.clickable:hover {
   size: A5 landscape;
   margin: 8mm;
 }
+
+/* سطر انتخاب‌شده در سبد فروش (میان‌برهای POS) */
+tr.selected {
+  background: rgba(20, 184, 166, 0.12);
+  outline: 1px solid rgba(20, 184, 166, 0.35);
+}

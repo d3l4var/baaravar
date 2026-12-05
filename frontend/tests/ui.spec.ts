@@ -520,3 +520,44 @@ test('لیست سفارش تأمین‌کننده در گزارش‌ها', async
   await expect(panel).toBeVisible()
   await expect(panel.locator('table, p.muted').first()).toBeVisible()
 })
+
+test('میان‌برهای کیبورد صندوق', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+
+  const barcode = page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید')
+
+  // F2 فوکوس را به فیلد بارکد برمی‌گرداند
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('F2')
+  await expect(barcode).toBeFocused()
+
+  // افزودن یک قلم
+  await barcode.fill('6260102345674')
+  await barcode.press('Enter')
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  // + مقدار را زیاد می‌کند
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  const qty = page.locator('table tbody tr').first().locator('input.qty').first()
+  const before = Number(await qty.inputValue())
+  await page.keyboard.press('+')
+  await expect(qty).toHaveValue(String(before + 1))
+
+  // - مقدار را کم می‌کند
+  await page.keyboard.press('-')
+  await expect(qty).toHaveValue(String(before))
+
+  // Delete سطر را حذف می‌کند
+  await page.keyboard.press('Delete')
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+
+  // Esc سبد را پاک می‌کند
+  await barcode.fill('6260102345674')
+  await barcode.press('Enter')
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Escape')
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+  await expect(page.locator('.alert.ok')).toContainText('سبد پاک شد')
+})
