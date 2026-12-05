@@ -4,6 +4,7 @@ import Sales from './pages/Sales'
 import Invoices from './pages/Invoices'
 import Purchases from './pages/Purchases'
 import Products from './pages/Products'
+import Stocktake from './pages/Stocktake'
 import Contacts from './pages/Contacts'
 import Cash from './pages/Cash'
 import Expenses from './pages/Expenses'
@@ -18,6 +19,7 @@ type Tab =
   | 'invoices'
   | 'purchases'
   | 'products'
+  | 'stocktake'
   | 'contacts'
   | 'cash'
   | 'expenses'
@@ -30,6 +32,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'invoices', label: 'فاکتورها' },
   { id: 'purchases', label: 'خرید' },
   { id: 'products', label: 'کالاها و انبار' },
+  { id: 'stocktake', label: 'انبارگردانی' },
   { id: 'contacts', label: 'طرف حساب‌ها' },
   { id: 'cash', label: 'صندوق و بانک' },
   { id: 'expenses', label: 'هزینه‌ها' },
@@ -70,6 +73,7 @@ export default function App() {
         {tab === 'invoices' && <Invoices />}
         {tab === 'purchases' && <Purchases />}
         {tab === 'products' && <Products />}
+        {tab === 'stocktake' && <Stocktake />}
         {tab === 'contacts' && <Contacts />}
         {tab === 'cash' && <Cash />}
         {tab === 'expenses' && <Expenses />}

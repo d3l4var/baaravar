@@ -97,6 +97,25 @@ func docType(k Kind) (string, error) {
 
 // Create تعدیل را ثبت می‌کند: سند انبار + ارزش‌گذاری + سند حسابداری، اتمیک.
 func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := s.CreateTx(ctx, tx, req)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Result{}, fmt.Errorf("cannot commit adjustment: %w", err)
+	}
+	return res, nil
+}
+
+// CreateTx نسخهٔ تراکنشی Create برای اسناد مرکب (مثل انبارگردانی) که باید
+// چند تعدیل را در یک تراکنش ثبت کنند.
+func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result, error) {
 	stockType, err := docType(req.Kind)
 	if err != nil {
 		return Result{}, err
@@ -118,12 +137,6 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	if location == "" {
 		location = "loc-main"
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
-	}
-	defer tx.Rollback()
 
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 	if err != nil {
@@ -227,9 +240,6 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return Result{}, fmt.Errorf("cannot commit adjustment: %w", err)
-	}
 	return Result{
 		StockDocumentID: stockDocID,
 		Kind:            string(req.Kind),

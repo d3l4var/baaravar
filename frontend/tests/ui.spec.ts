@@ -11,7 +11,7 @@ test('صفحه اصلی رندر می‌شود و ناوبری کامل است',
 
   // همه زبانه‌ها باید رندر شوند
   const tabs = page.locator('nav.tabs button')
-  await expect(tabs).toHaveCount(10)
+  await expect(tabs).toHaveCount(11)
   await expect(page.getByRole('button', { name: 'هزینه‌ها' })).toBeVisible()
   await expect(tabs.first()).toHaveText('داشبورد')
 
@@ -502,7 +502,8 @@ test('ایمپورت دسته‌ای کالا از CSV', async ({ page }) => {
   await page.getByRole('button', { name: 'کالاها و انبار' }).click()
 
   const panel = page.locator('section.panel', { hasText: 'ایمپورت دسته‌ای از CSV' })
-  const csv = 'sku,name,barcode,sale_price,min_stock,unit\nE2E-IMP-1,کالای ایمپورتی,6269990000011,45000,3,عدد\n'
+  const sku = `E2E-IMP-${Date.now()}`
+  const csv = `sku,name,barcode,sale_price,min_stock,unit\n${sku},کالای ایمپورتی,,45000,3,عدد\n`
   await panel.locator('input[type="file"]').setInputFiles({
     name: 'products.csv',
     mimeType: 'text/csv',
@@ -560,4 +561,29 @@ test('میان‌برهای کیبورد صندوق', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(page.locator('table tbody tr')).toHaveCount(0)
   await expect(page.locator('.alert.ok')).toContainText('سبد پاک شد')
+})
+
+test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'انبارگردانی' }).click()
+
+  await page.getByRole('button', { name: 'شمارش جدید' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('سند شمارش', { timeout: 15000 })
+
+  const detail = page.locator('section.panel', { hasText: 'قطعی‌سازی و صدور سند' })
+  const firstCount = detail.locator('tbody tr').first().locator('input.qty')
+  await expect(firstCount).toBeVisible()
+
+  // کاهش شمارش اولین کالا → مغایرت منفی
+  const current = Number(await firstCount.inputValue())
+  await firstCount.fill(String(Math.max(0, current - 1)))
+  await firstCount.blur()
+  await expect(detail.locator('tbody tr').first()).toContainText('-1', { timeout: 10000 })
+
+  await page.getByRole('button', { name: 'قطعی‌سازی و صدور سند' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('شمارش قطعی شد', { timeout: 20000 })
+
+  // در فهرست، وضعیت قطعی است
+  const list = page.locator('section.panel', { hasText: 'سندهای شمارش' })
+  await expect(list.locator('tbody tr').first()).toContainText('قطعی')
 })

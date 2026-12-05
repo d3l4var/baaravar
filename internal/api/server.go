@@ -34,6 +34,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/sales"
 	"github.com/d3l4var/baaravar/internal/settings"
 	"github.com/d3l4var/baaravar/internal/stockadj"
+	"github.com/d3l4var/baaravar/internal/stocktake"
 )
 
 // Server سرور API محلی
@@ -52,6 +53,7 @@ type Server struct {
 	bk        *backup.Service
 	exp       *expenses.Service
 	adj       *stockadj.Service
+	take      *stocktake.Service
 	alerts    *alerts.Service
 	cat       *categories.Service
 	backupDir string
@@ -72,6 +74,7 @@ func New(db *sql.DB) *Server {
 		bk:        backup.New(db, "api"),
 		exp:       expenses.New(db),
 		adj:       stockadj.New(db),
+		take:      stocktake.New(db),
 		alerts:    alerts.New(db),
 		cat:       categories.New(db),
 		backupDir: backup.DefaultDir(),
@@ -162,6 +165,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts/{id}/dismiss", s.handleDismissAlert)
 
 	mux.HandleFunc("GET /api/stock-adjustments", s.handleListAdjustments)
+	mux.HandleFunc("GET /api/stocktakes", s.handleListStocktakes)
+	mux.HandleFunc("POST /api/stocktakes", s.handleCreateStocktake)
+	mux.HandleFunc("GET /api/stocktakes/{id}", s.handleStocktakeDetail)
+	mux.HandleFunc("PUT /api/stocktakes/{id}/items", s.handleSetCount)
+	mux.HandleFunc("POST /api/stocktakes/{id}/post", s.handlePostStocktake)
 	mux.HandleFunc("POST /api/stock-adjustments", s.handleCreateAdjustment)
 
 	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
@@ -433,6 +441,77 @@ func (s *Server) handleDismissAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "dismissed"})
+}
+
+func (s *Server) handleListStocktakes(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.take.List(r.Context(), 20)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleCreateStocktake(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		FinancialDate string `json:"financialDate"`
+		Notes         string `json:"notes"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	d, err := s.take.Create(r.Context(), payload.FinancialDate, payload.Notes)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, d)
+}
+
+func (s *Server) handleStocktakeDetail(w http.ResponseWriter, r *http.Request) {
+	d, err := s.take.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleSetCount(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		ProductID string `json:"productId"`
+		Counted   int64  `json:"counted"`
+		UnitCost  int64  `json:"unitCost"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	if err := s.take.SetCount(r.Context(), r.PathValue("id"), payload.ProductID, payload.Counted); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if payload.UnitCost > 0 {
+		if err := s.take.SetUnitCost(r.Context(), r.PathValue("id"), payload.ProductID, payload.UnitCost); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+	}
+	d, err := s.take.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handlePostStocktake(w http.ResponseWriter, r *http.Request) {
+	d, err := s.take.Post(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	s.syncAlerts(r.Context())
+	writeJSON(w, http.StatusOK, d)
 }
 
 func (s *Server) handleListAdjustments(w http.ResponseWriter, r *http.Request) {

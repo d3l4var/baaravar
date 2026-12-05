@@ -665,6 +665,20 @@ export const api = {
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>
     request<ContactBalance>(`/api/contacts/${id}/balance`),
+  stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
+  stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
+  createStocktake: (payload: { financialDate: string; notes?: string }) =>
+    request<StocktakeDetail>('/api/stocktakes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  setStocktakeCount: (id: string, payload: { productId: string; counted: number; unitCost?: number }) =>
+    request<StocktakeDetail>(`/api/stocktakes/${id}/items`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  postStocktake: (id: string) =>
+    request<StocktakeDetail>(`/api/stocktakes/${id}/post`, { method: 'POST' }),
   importProducts: (csv: string) =>
     request<ImportResult>('/api/products/import', {
       method: 'POST',
@@ -760,4 +774,30 @@ export interface PurchaseSuggestion {
   supplierId?: string
   supplierName?: string
   supplierPhone?: string
+}
+
+export interface StocktakeHeader {
+  id: string
+  documentNo: string
+  financialDate: string
+  status: 'draft' | 'posted'
+  notes?: string
+  itemCount: number
+  diffCount: number
+  createdAt: number
+}
+
+export interface StocktakeItem {
+  productId: string
+  sku: string
+  name: string
+  expectedQty: number
+  countedQty: number
+  difference: number
+  unitCost: number
+}
+
+export interface StocktakeDetail {
+  header: StocktakeHeader
+  items: StocktakeItem[]
 }

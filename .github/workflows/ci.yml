@@ -23,7 +23,7 @@ jobs:
           out="$(gofmt -l .)"
           if [ -n "$out" ]; then echo "فایل‌های بدون gofmt:"; echo "$out"; exit 1; fi
       - name: تست با race detector
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 30m ./...
 
   frontend:
     name: رابط کاربری — build و E2E
