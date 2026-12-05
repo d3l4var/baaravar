@@ -81,6 +81,26 @@ export default function Sales() {
     }
   }
 
+  async function savePrice(l: CartLine) {
+    if (l.unitPrice <= 0) return
+    try {
+      await api.setPrice(l.productId, {
+        unitRowId: l.unitRowId,
+        priceType: 'sale',
+        amount: l.unitPrice,
+      })
+      setMessage(`قیمت «${l.name}» به ${rial(l.unitPrice)} به‌روز شد`)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  function setPrice(productId: string, price: number) {
+    setCart((prev) =>
+      prev.map((l) => (l.productId === productId ? { ...l, unitPrice: price } : l)),
+    )
+  }
+
   function setQty(productId: string, quantity: number) {
     setCart((prev) =>
       prev
@@ -213,7 +233,23 @@ export default function Sales() {
                         <span className="muted"> {l.unitName}</span>
                       )}
                     </td>
-                    <td>{rial(l.unitPrice)}</td>
+                    <td>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        className="qty"
+                        value={l.unitPrice}
+                        onChange={(e) => setPrice(l.productId, Number(e.target.value))}
+                      />
+                      <button
+                        className="ghost"
+                        title="ثبت این مبلغ به‌عنوان قیمت فروش کالا"
+                        onClick={() => savePrice(l)}
+                      >
+                        ثبت قیمت
+                      </button>
+                    </td>
                     <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>
                     <td>
                       <button className="ghost" onClick={() => remove(l.productId)}>

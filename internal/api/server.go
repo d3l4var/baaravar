@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/products", s.handleListProducts)
 	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
+	mux.HandleFunc("POST /api/products/import", s.handleImportProducts)
 	mux.HandleFunc("GET /api/products/{id}/units", s.handleProductUnits)
 	mux.HandleFunc("GET /api/products/{id}/movements", s.handleStockCardex)
 	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
@@ -127,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/monthly-sales", s.handleMonthlySales)
 	mux.HandleFunc("GET /api/reports/cash-flow", s.handleCashFlow)
 	mux.HandleFunc("GET /api/reports/z-report", s.handleZReport)
+	mux.HandleFunc("GET /api/reports/purchase-suggestions", s.handlePurchaseSuggestions)
 	mux.HandleFunc("GET /api/accounts", s.handleListAccounts)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
@@ -323,6 +325,21 @@ type createProductPayload struct {
 	BarcodeTyp string `json:"barcodeType"`
 	CategoryID string `json:"categoryId"`
 	SupplierID string `json:"defaultSupplierId"`
+}
+
+func (s *Server) handleImportProducts(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		CSV string `json:"csv"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.prod.ImportCSV(r.Context(), payload.CSV)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
@@ -633,6 +650,15 @@ func (s *Server) handleStockCardex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleProfitByCategory(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.report.ProfitByCategory(r.Context(),
 		r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handlePurchaseSuggestions(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.report.PurchaseSuggestions(r.Context())
 	if err != nil {
 		writeDomainError(w, err)
 		return

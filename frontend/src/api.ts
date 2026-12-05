@@ -665,6 +665,13 @@ export const api = {
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>
     request<ContactBalance>(`/api/contacts/${id}/balance`),
+  importProducts: (csv: string) =>
+    request<ImportResult>('/api/products/import', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+  purchaseSuggestions: () =>
+    request<PurchaseSuggestion[]>('/api/reports/purchase-suggestions'),
   zReport: (date?: string) =>
     request<ZReport>(`/api/reports/z-report?date=${date ?? ''}`),
   cashFlow: (from?: string, to?: string) =>
@@ -729,4 +736,28 @@ export interface ZReport {
   netProfit: number
   cashBalance: number
   lowStock: number
+}
+
+export interface ImportRowError {
+  line: number
+  message: string
+}
+
+export interface ImportResult {
+  created: number
+  skipped: number
+  errors: ImportRowError[]
+}
+
+export interface PurchaseSuggestion {
+  productId: string
+  sku: string
+  name: string
+  onHand: number
+  minStock: number
+  suggestedQty: number
+  lastPrice: number
+  supplierId?: string
+  supplierName?: string
+  supplierPhone?: string
 }

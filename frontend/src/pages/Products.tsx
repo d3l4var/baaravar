@@ -9,6 +9,7 @@ import {
   type StockCardex,
   type StockRow,
   type Unit,
+  type ImportResult,
 } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
@@ -18,6 +19,8 @@ export default function Products() {
   const [products, setProducts] = useState<ProductListItem[]>([])
   const [units, setUnits] = useState<Unit[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const [importBusy, setImportBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -194,8 +197,59 @@ export default function Products() {
     }
   }
 
+  async function importCSV(file: File) {
+    setImportBusy(true)
+    setError(null)
+    setImportResult(null)
+    try {
+      const text = await file.text()
+      const res = await api.importProducts(text)
+      setImportResult(res)
+      reload()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
   return (
     <div className="stack">
+      <section className="panel">
+        <h2>ایمپورت دسته‌ای از CSV</h2>
+        <p className="muted">
+          ستون‌ها: <code>sku,name,barcode,sale_price,min_stock,unit</code> — سطر
+          سربرگ اختیاری است. SKU تکراری نادیده گرفته می‌شود.
+        </p>
+        <div className="row">
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            disabled={importBusy}
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) importCSV(f)
+              e.target.value = ''
+            }}
+          />
+          {importBusy && <span className="muted">در حال ایمپورت…</span>}
+        </div>
+        {importResult && (
+          <div className="alert ok">
+            ساخته‌شده: {importResult.created} — رد‌شده (تکراری): {importResult.skipped}
+            {importResult.errors.length > 0 && (
+              <ul>
+                {importResult.errors.slice(0, 20).map((er) => (
+                  <li key={`${er.line}-${er.message}`}>
+                    سطر {er.line}: {er.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
+
       <section className="panel">
         <h2>کالای جدید</h2>
         <form onSubmit={createProduct} className="stack">

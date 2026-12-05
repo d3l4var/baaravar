@@ -8,6 +8,7 @@ import {
   type AccountRef,
   type BalanceSheet,
   type CashFlowReport,
+  type PurchaseSuggestion,
   type PnL,
   type ProductSales,
   type SalesDaily,
@@ -29,6 +30,7 @@ export default function Reports() {
   const [ledgerAccount, setLedgerAccount] = useState('')
   const [ledger, setLedger] = useState<AccountLedger | null>(null)
   const [cashFlow, setCashFlow] = useState<CashFlowReport | null>(null)
+  const [suggestions, setSuggestions] = useState<PurchaseSuggestion[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -41,8 +43,9 @@ export default function Reports() {
       api.profitByCategory(),
       api.monthlySales(),
       api.cashFlow(),
+      api.purchaseSuggestions(),
     ])
-      .then(([p, t, d, ps, b, pc, ms, cf]) => {
+      .then(([p, t, d, ps, b, pc, ms, cf, sg]) => {
         setPnl(p)
         setTb(t)
         setDaily(Array.isArray(d) ? d : [])
@@ -51,6 +54,7 @@ export default function Reports() {
         setByCategory(Array.isArray(pc) ? pc : [])
         setMonthly(Array.isArray(ms) ? ms : [])
         setCashFlow(cf)
+        setSuggestions(Array.isArray(sg) ? sg : [])
       })
       .catch((e: Error) => setError(e.message))
 
@@ -317,6 +321,50 @@ export default function Reports() {
             </tbody>
           </table>
           </>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="row no-print" style={{ justifyContent: 'space-between' }}>
+          <h2>لیست سفارش تأمین‌کننده</h2>
+          <button className="ghost no-print" onClick={() => window.print()}>
+            چاپ
+          </button>
+        </div>
+        {suggestions.length === 0 ? (
+          <p className="muted">هیچ کالایی زیر حداقل موجودی نیست.</p>
+        ) : (
+          <div className="print-area">
+            <table>
+              <thead>
+                <tr>
+                  <th>کد</th>
+                  <th>نام</th>
+                  <th>موجودی</th>
+                  <th>حداقل</th>
+                  <th>پیشنهاد سفارش</th>
+                  <th>آخرین قیمت خرید</th>
+                  <th>تأمین‌کننده</th>
+                </tr>
+              </thead>
+              <tbody>
+                {suggestions.map((r) => (
+                  <tr key={r.productId}>
+                    <td>{r.sku}</td>
+                    <td>{r.name}</td>
+                    <td>{r.onHand}</td>
+                    <td>{r.minStock}</td>
+                    <td>{r.suggestedQty}</td>
+                    <td>{r.lastPrice > 0 ? rial(r.lastPrice) : '—'}</td>
+                    <td>
+                      {r.supplierName || '—'}
+                      {r.supplierPhone ? ` (${r.supplierPhone})` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 

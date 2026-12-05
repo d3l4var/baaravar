@@ -496,3 +496,27 @@ test('گزارش پایان روز از داشبورد', async ({ page }) => {
   }
   await page.emulateMedia({ media: 'screen' })
 })
+
+test('ایمپورت دسته‌ای کالا از CSV', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها و انبار' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'ایمپورت دسته‌ای از CSV' })
+  const csv = 'sku,name,barcode,sale_price,min_stock,unit\nE2E-IMP-1,کالای ایمپورتی,6269990000011,45000,3,عدد\n'
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: 'products.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv, 'utf-8'),
+  })
+
+  await expect(panel.locator('.alert.ok')).toContainText('ساخته‌شده: 1', { timeout: 15000 })
+})
+
+test('لیست سفارش تأمین‌کننده در گزارش‌ها', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'لیست سفارش تأمین‌کننده' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('table, p.muted').first()).toBeVisible()
+})

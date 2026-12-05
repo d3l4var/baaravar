@@ -251,6 +251,55 @@ func (s *Service) cashBalanceAsOf(ctx context.Context, date string, exclusive bo
 	return bal, nil
 }
 
+// PurchaseSuggestion پیشنهاد سفارش یک کالای کم‌موجود
+type PurchaseSuggestion struct {
+	ProductID     string `json:"productId"`
+	SKU           string `json:"sku"`
+	Name          string `json:"name"`
+	OnHand        int64  `json:"onHand"`
+	MinStock      int64  `json:"minStock"`
+	SuggestedQty  int64  `json:"suggestedQty"`
+	LastPrice     int64  `json:"lastPrice"`
+	SupplierID    string `json:"supplierId,omitempty"`
+	SupplierName  string `json:"supplierName,omitempty"`
+	SupplierPhone string `json:"supplierPhone,omitempty"`
+}
+
+// PurchaseSuggestions لیست سفارش تأمین‌کننده: کالاهای زیر حداقل موجودی با
+// مقدار پیشنهادی (تا دو برابر حداقل) و تأمین‌کننده پیشنهادی.
+func (s *Service) PurchaseSuggestions(ctx context.Context) ([]PurchaseSuggestion, error) {
+	low, err := s.LowStock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PurchaseSuggestion, 0, len(low))
+	for _, r := range low {
+		// مقدار پیشنهادی: رساندن موجودی به دو برابر حداقل (حداقل یک عدد)
+		suggested := r.MinStock*2 - r.Quantity
+		if suggested < 1 {
+			suggested = 1
+		}
+		ps := PurchaseSuggestion{
+			ProductID: r.ProductID, SKU: r.SKU, Name: r.Name,
+			OnHand: r.Quantity, MinStock: r.MinStock, SuggestedQty: suggested,
+			SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+			SupplierPhone: r.SupplierPhone,
+		}
+		// آخرین قیمت خرید از قلم خریدهای قبلی
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT COALESCE(pi.unit_price, 0)
+			   FROM purchase_items pi
+			   JOIN purchases p ON p.id = pi.purchase_id
+			  WHERE pi.product_id = ? AND p.invoice_status = 'posted'
+			  ORDER BY p.financial_date DESC, p.created_at DESC
+			  LIMIT 1`, r.ProductID).Scan(&ps.LastPrice); err != nil && err != sql.ErrNoRows {
+			return nil, fmt.Errorf("cannot read last purchase price: %w", err)
+		}
+		out = append(out, ps)
+	}
+	return out, nil
+}
+
 // AccountBalance مانده یک حساب در تراز آزمایشی
 type AccountBalance struct {
 	Code    string `json:"code"`
