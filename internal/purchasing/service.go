@@ -1208,7 +1208,10 @@ func (s *Service) resolveUnit(ctx context.Context, tx *sql.Tx, productID, unitRo
 		return resolvedUnit{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"ضریب تبدیل واحد نامعتبر است")
 	}
-	scaled := quantity * numerator
+	scaled, err := money.MulInt64(quantity, numerator)
+	if err != nil {
+		return resolvedUnit{}, err
+	}
 	if scaled%denominator != 0 {
 		return resolvedUnit{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 			"مقدار با این واحد قابل تبدیل دقیق به واحد پایه نیست",

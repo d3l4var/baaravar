@@ -138,7 +138,7 @@ internal/
   audit, core/events   ممیزی، رویداد ایدمپوتنت، پول و تاریخ جلالی
 adapters/database/sqlite   Migration runner با checksum SHA-256
 frontend/                  React + TypeScript (RTL، تقویم شمسی)
-migrations/                ۳۶ Migration (STRICT، WAL، Triggerهای یکپارچگی)
+migrations/                ۳۷ Migration (STRICT، WAL، Triggerهای یکپارچگی)
 tests/                     آزمون‌های سناریوی واقعی و مرور (REVIEW-xxx)
 ```
 

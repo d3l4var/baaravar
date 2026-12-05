@@ -108,6 +108,7 @@ type saleItemRow struct {
 	quantityBase int64
 	unitPrice    int64
 	lineDiscount int64
+	lineTax      int64
 	lineTotal    int64
 	costAmount   int64
 	returned     int64
@@ -907,7 +908,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot insert sales return: %w", err)
 		}
 
-		var returnTotal, recoveredTotal int64
+		var returnTotal, recoveredTotal, returnTaxTotal int64
 		stockLines := make([]inventory.Line, 0, len(req.Items))
 		for _, ri := range req.Items {
 			orig, ok := byID[ri.SaleItemID]
@@ -968,6 +969,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    dest,
 				QuantityDelta: ri.Quantity,
 			})
+			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی
+			taxShare, err := money.MulDiv(orig.lineTax, ri.Quantity, orig.quantity)
+			if err != nil {
+				return err
+			}
+			returnTaxTotal += taxShare
 			returnTotal += returnAmount
 			recoveredTotal += recoveredCost
 		}
@@ -995,14 +1002,25 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// مالیات خروجی به همان نسبت بین بخش تخصیص‌یافته و بستانکاری تقسیم
+			// می‌شود تا ۲۲۰۰ دقیقاً به اندازه برگشت کاهش یابد.
+			appliedTax := int64(0)
+			if returnTotal > 0 {
+				appliedTax, err = money.MulDiv(returnTaxTotal, applied, returnTotal)
+				if err != nil {
+					return err
+				}
+			}
 			if applied > 0 {
 				if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-					EventID:            ev.EventID,
-					EventType:          "sale.returned_credit",
-					FinancialDate:      req.FinancialDate,
-					PeriodID:           period.ID,
-					Description:        "برگشت از فروش نسیه " + docNo,
-					Amounts:            accounting.Amounts{Amount: applied},
+					EventID:       ev.EventID,
+					EventType:     "sale.returned_credit",
+					FinancialDate: req.FinancialDate,
+					PeriodID:      period.ID,
+					Description:   "برگشت از فروش نسیه " + docNo,
+					Amounts: accounting.Amounts{
+						Amount: applied - appliedTax, Tax: appliedTax, Total: applied,
+					},
 					SourceDocumentID:   returnID,
 					SourceDocumentType: "sale",
 				}); err != nil {
@@ -1010,13 +1028,16 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				}
 			}
 			if remainder := returnTotal - applied; remainder > 0 {
+				remainderTax := returnTaxTotal - appliedTax
 				if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-					EventID:            ev.EventID,
-					EventType:          "customer.credit_balance",
-					FinancialDate:      req.FinancialDate,
-					PeriodID:           period.ID,
-					Description:        "بستانکاری مشتری از برگشت " + docNo,
-					Amounts:            accounting.Amounts{Amount: remainder},
+					EventID:       ev.EventID,
+					EventType:     "customer.credit_balance",
+					FinancialDate: req.FinancialDate,
+					PeriodID:      period.ID,
+					Description:   "بستانکاری مشتری از برگشت " + docNo,
+					Amounts: accounting.Amounts{
+						Amount: remainder - remainderTax, Tax: remainderTax, Total: remainder,
+					},
 					Dimensions:         map[string]string{"contact": saleCustomer.String},
 					SourceDocumentID:   returnID,
 					SourceDocumentType: "sale",
@@ -1026,12 +1047,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			}
 		} else {
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:            ev.EventID,
-				EventType:          "sale.returned",
-				FinancialDate:      req.FinancialDate,
-				PeriodID:           period.ID,
-				Description:        "برگشت از فروش " + docNo,
-				Amounts:            accounting.Amounts{Amount: returnTotal},
+				EventID:       ev.EventID,
+				EventType:     "sale.returned",
+				FinancialDate: req.FinancialDate,
+				PeriodID:      period.ID,
+				Description:   "برگشت از فروش " + docNo,
+				Amounts: accounting.Amounts{
+					Amount: returnTotal - returnTaxTotal, Tax: returnTaxTotal, Total: returnTotal,
+				},
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "sale",
 			}); err != nil {
@@ -1073,6 +1096,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			}
 		}
 
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Action: "reverse", EntityType: "sale_return", EntityID: returnID,
+			Reason: "برگشت از فروش " + docNo,
+		}); err != nil {
+			return err
+		}
 		result = ReturnResult{ReturnID: returnID, DocumentNo: docNo, ReturnTotal: returnTotal, RecoveredCost: recoveredTotal}
 		return nil
 	})
@@ -1120,7 +1149,8 @@ func (s *Service) applyReturnToReceivable(ctx context.Context, tx *sql.Tx, saleI
 func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, saleID string) ([]saleItemRow, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, product_id, product_unit_id, quantity, quantity_base, unit_price,
-		        line_discount, line_total, COALESCE(cost_amount, 0), returned_quantity
+		        line_discount, COALESCE(line_tax, 0), line_total,
+		        COALESCE(cost_amount, 0), returned_quantity
 		   FROM sale_items WHERE sale_id = ? ORDER BY line_order`, saleID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load sale items: %w", err)
@@ -1130,7 +1160,8 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, saleID string) ([]s
 	for rows.Next() {
 		var it saleItemRow
 		if err := rows.Scan(&it.id, &it.productID, &it.productUnit, &it.quantity, &it.quantityBase,
-			&it.unitPrice, &it.lineDiscount, &it.lineTotal, &it.costAmount, &it.returned); err != nil {
+			&it.unitPrice, &it.lineDiscount, &it.lineTax, &it.lineTotal,
+			&it.costAmount, &it.returned); err != nil {
 			return nil, fmt.Errorf("cannot scan sale item: %w", err)
 		}
 		out = append(out, it)
@@ -1177,7 +1208,10 @@ func (s *Service) resolveUnit(ctx context.Context, tx *sql.Tx, productID, unitRo
 		return resolvedUnit{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"ضریب تبدیل واحد نامعتبر است")
 	}
-	scaled := quantity * numerator
+	scaled, err := money.MulInt64(quantity, numerator)
+	if err != nil {
+		return resolvedUnit{}, err
+	}
 	if scaled%denominator != 0 {
 		return resolvedUnit{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 			"مقدار با این واحد قابل تبدیل دقیق به واحد پایه نیست",
