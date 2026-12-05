@@ -24,6 +24,8 @@ export default function Purchases() {
   const [suppliers, setSuppliers] = useState<Contact[]>([])
   const [supplierId, setSupplierId] = useState('')
   const [barcode, setBarcode] = useState('')
+  const [sugg, setSugg] = useState<ProductMatch[]>([])
+  const [suggOpen, setSuggOpen] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
   const [paid, setPaid] = useState(0)
   const [landedCost, setLandedCost] = useState(0)
@@ -58,10 +60,44 @@ export default function Purchases() {
     void addByCode(code)
   })
 
+  // پیشنهاد زنده: جست‌وجو با نام/کد/بارکد در همان ورودی
+  useEffect(() => {
+    const q = barcode.trim()
+    if (q.length < 2) {
+      setSugg([])
+      return
+    }
+    const t = setTimeout(() => {
+      api
+        .searchProducts(q)
+        .then((list) => {
+          setSugg(Array.isArray(list) ? list : [])
+          setSuggOpen(true)
+        })
+        .catch(() => setSugg([]))
+    }, 220)
+    return () => clearTimeout(t)
+  }, [barcode])
+
   async function addByCode(code: string) {
     if (!code) return
     try {
-      const m: ProductMatch = await api.lookup(code)
+      let m: ProductMatch
+      try {
+        m = await api.lookup(code)
+      } catch {
+        const list = sugg.length > 0 ? sugg : await api.searchProducts(code)
+        if (!list || list.length === 0) throw new Error('کالایی با این بارکد یا نام یافت نشد')
+        m = list[0]
+      }
+      await addByMatch(m)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  async function addByMatch(m: ProductMatch) {
+    try {
       const units = await api.productUnits(m.productId).catch(() => [] as ProductUnit[])
       const base = units.find((u) => u.id === m.productUnitRowId) ?? units.find((u) => u.isBase)
       setCart((prev) => {
@@ -88,6 +124,8 @@ export default function Purchases() {
       })
       setError(null)
       setBarcode('')
+      setSugg([])
+      setSuggOpen(false)
       inputRef.current?.focus()
     } catch (err) {
       setError((err as Error).message)
@@ -106,6 +144,10 @@ export default function Purchases() {
 
   function setPrice(productId: string, unitPrice: number) {
     setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, unitPrice } : l)))
+  }
+
+  function remove(productId: string) {
+    setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
 
   function setQty(productId: string, quantity: number) {
@@ -177,15 +219,36 @@ export default function Purchases() {
             </select>
           </label>
         </div>
-        <form onSubmit={scan} className="row" style={{ marginTop: 10 }}>
+        <form onSubmit={scan} className="row" style={{ marginTop: 10, position: 'relative' }}>
           <input
             ref={inputRef}
             className="grow"
-            placeholder="بارکد کالا را اسکن کنید"
+            placeholder="بارکد را اسکن کنید یا نام/کد کالا را بنویسید"
             value={barcode}
             onChange={(e) => setBarcode(e.target.value)}
+            onFocus={() => setSuggOpen(sugg.length > 0)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSuggOpen(false)
+                setBarcode('')
+              }
+            }}
           />
           <button type="submit">افزودن</button>
+          {suggOpen && sugg.length > 0 && (
+            <ul className="suggest" role="listbox">
+              {sugg.map((m) => (
+                <li key={m.productId}>
+                  <button type="button" onClick={() => void addByMatch(m)}>
+                    <span className="suggest-name">{m.name}</span>
+                    <span className="muted">
+                      {m.sku} · {m.unitName}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </form>
         {error && <div className="alert error">{error}</div>}
         {message && <div className="alert ok">{message}</div>}
@@ -204,6 +267,7 @@ export default function Purchases() {
                   <th>مقدار</th>
                   <th>قیمت خرید</th>
                   <th>جمع</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -244,6 +308,15 @@ export default function Purchases() {
                       />
                     </td>
                     <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>
+                    <td>
+                      <button
+                        className="ghost"
+                        title="حذف این قلم از فاکتور پیش‌نویس"
+                        onClick={() => remove(l.productId)}
+                      >
+                        حذف
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -88,7 +88,7 @@ test('اسکن بارکد کالا را به سبد فروش اضافه می‌�
   await page.goto('/')
   await page.getByRole('button', { name: 'فروش' }).click()
 
-  await page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید').fill('6260102345674')
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
   await page.getByRole('button', { name: 'افزودن' }).click()
 
   await expect(page.locator('table tbody tr').first()).toBeVisible()
@@ -100,7 +100,7 @@ test('جریان کامل فروش: اسکن، ثبت فاکتور و دیده�
   await page.goto('/')
   await page.getByRole('button', { name: 'فروش' }).click()
 
-  await page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید').fill('6260102345674')
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
   await page.getByRole('button', { name: 'افزودن' }).click()
 
   await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
@@ -136,7 +136,7 @@ test('ثبت فاکتور خرید با قیمت دستی', async ({ page }) => 
   await page.goto('/')
   await page.getByRole('button', { name: 'خرید' }).click()
 
-  await page.getByPlaceholder('بارکد کالا را اسکن کنید').fill('6260102345674')
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
   await page.getByRole('button', { name: 'افزودن' }).click()
 
   // قیمت خرید را وارد کن (پیش‌فرض صفر است و سرور صفر را رد می‌کند)
@@ -190,7 +190,7 @@ test('انتخاب واحد غیرپایه در فروش', async ({ page }) => {
   await page.getByRole('button', { name: 'فروش' }).click()
 
   // کالای «شکر فله» با واحد پایه گرم و بسته ۹۰۰ گرمی
-  await page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید').fill('6260102345681')
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345681')
   await page.getByRole('button', { name: 'افزودن' }).click()
 
   const row = page.locator('table tbody tr').first()
@@ -256,7 +256,11 @@ test('گردش کالا با مانده تجمعی', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها' }).click()
 
-  await page.getByRole('button', { name: 'گردش کالا' }).first().click()
+  // کارت کالا را باز می‌کنیم و از پنل جزئیات «گردش کالا» را می‌زنیم
+  await page.locator('.pcard').first().click()
+  await page.locator('section.panel', { hasText: 'جزئیات کالا' })
+    .getByRole('button', { name: 'گردش کالا' })
+    .click()
 
   const panel = page.locator('section.panel', { hasText: 'گردش کالا —' })
   await expect(panel).toBeVisible()
@@ -409,7 +413,9 @@ test('هشدار کمبود موجودی ستون تأمین‌کننده دار
   const form = page.locator('section.panel', { hasText: 'کالای جدید' })
   await form.locator('input[placeholder*="SKU"]').fill(sku)
   await form.locator('input[placeholder="نام کالا"]').fill('کالای کم‌موجود آزمون')
-  await form.locator('input[type="number"]').last().fill('1000')
+  const minField = form.locator('.numpad-field', { hasText: 'حداقل موجودی' })
+  await minField.locator('input').fill('1000')
+  await minField.locator('input').blur()
   await form.getByRole('button', { name: 'ثبت کالا' }).click()
   await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
 
@@ -538,7 +544,7 @@ test('میان‌برهای کیبورد صندوق', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'فروش', exact: true }).click()
 
-  const barcode = page.getByPlaceholder('بارکد را اسکن کنید یا وارد کنید و Enter بزنید')
+  const barcode = page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید')
 
   // F2 فوکوس را به فیلد بارکد برمی‌گرداند
   await page.locator('body').click({ position: { x: 5, y: 5 } })
@@ -652,4 +658,126 @@ test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({
   await row.getByRole('button', { name: 'وصول' }).click()
   await expect(page.getByText('وضعیت چک به‌روز شد')).toBeVisible()
   await expect(page.locator('tbody tr', { hasText: chequeNo })).toContainText('وصول‌شده')
+})
+
+test('تاریخ انقضای کالا ذخیره و در فهرست نمایش داده می‌شود', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
+
+  const sku = `SKU-EXP-${Date.now()}`
+  await page.getByPlaceholder('کد کالا (SKU)').fill(sku)
+  await page.getByPlaceholder('نام کالا').fill('کالای تاریخ‌دار آزمون')
+
+  // تاریخ شمسی سه روز آینده
+  const target = new Date(Date.now() + 3 * 86400000)
+  const jalali = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(target)
+  const expiryLabel = page.locator('label', { hasText: 'تاریخ انقضا' })
+  await expiryLabel.locator('input').fill(jalali)
+  await expiryLabel.locator('input').blur()
+
+  await page.getByRole('button', { name: 'ثبت کالا' }).click()
+  await expect(page.getByText(`کالای «کالای تاریخ‌دار آزمون» ثبت شد`)).toBeVisible()
+
+  // کارت کالا تاریخ انقضای شمسی را نشان می‌دهد
+  const card = page.locator('.pcard', { hasText: sku })
+  await expect(card).toBeVisible()
+  await expect(card).toContainText('۱۴۰۵')
+})
+
+test('جست‌وجوی کالا با نام در فروش و افزودن از پیشنهاد', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+
+  const input = page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید')
+  await input.fill('شکر')
+
+  const list = page.locator('ul.suggest')
+  await expect(list).toBeVisible({ timeout: 10000 })
+  const first = list.locator('li button').first()
+  await expect(first).toContainText('شکر')
+  await first.click()
+
+  // قلم به سبد اضافه شد
+  await expect(page.locator('table tbody tr').first()).toContainText('شکر')
+  await expect(input).toHaveValue('')
+})
+
+test('کارت کالا، پنل جزئیات، ویرایش و حذف محصول', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
+
+  const sku = `SKU-CARD-${Date.now()}`
+  await page.getByPlaceholder('کد کالا (SKU)').fill(sku)
+  await page.getByPlaceholder('نام کالا').fill('کالای کارت آزمون')
+  // قیمت با صفحه‌کلید داخلی
+  const priceField = page.locator('.numpad-field', { hasText: 'قیمت فروش' }).first()
+  await priceField.locator('.numpad-toggle').click()
+  for (const d of ['1', '2', '5', '0', '0', '0']) {
+    await priceField.locator('.numpad button', { hasText: new RegExp(`^${d}$`) }).click()
+  }
+  await expect(priceField.locator('input')).toHaveValue('125,000')
+  await page.getByRole('button', { name: 'ثبت کالا' }).click()
+  await expect(page.getByText(/کالای «کالای کارت آزمون» ثبت شد/)).toBeVisible()
+
+  // کارت کالا در فهرست
+  const card = page.locator('.pcard', { hasText: sku })
+  await expect(card).toBeVisible()
+  await expect(card).toContainText('125٬000')
+
+  // کلیک → پنل جزئیات کامل
+  await card.click()
+  const panel = page.locator('section.panel', { hasText: 'جزئیات کالا' })
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText(sku)
+  await expect(panel).toContainText('موجودی')
+
+  // ویرایش نام
+  await panel.getByLabel('نام:').fill('کالای کارت ویرایش‌شده')
+  await panel.getByRole('button', { name: 'ذخیره تغییرات' }).click()
+  await expect(page.getByText(/به‌روز شد/)).toBeVisible()
+  await expect(page.locator('.pcard', { hasText: sku })).toContainText('ویرایش‌شده')
+
+  // حذف محصول
+  page.once('dialog', (d) => void d.accept())
+  await panel.getByRole('button', { name: 'حذف کالا' }).click()
+  await expect(page.getByText(/حذف شد/)).toBeVisible()
+  await expect(page.locator('.pcard', { hasText: sku })).toHaveCount(0)
+})
+
+test('فیلتر و حذف دسته‌بندی از چیپ‌ها', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
+
+  const code = `CAT-${Date.now()}`
+  const name = `دسته آزمون ${Date.now()}`
+  await page.getByPlaceholder('کد دسته (مثلاً CAT-01)').fill(code)
+  await page.getByPlaceholder('نام دسته‌بندی').fill(name)
+  await page.getByRole('button', { name: 'افزودن دسته' }).click()
+  await expect(page.getByText(`دسته‌بندی «${name}» ثبت شد`)).toBeVisible()
+
+  const chip = page.locator('.chip', { hasText: name })
+  await expect(chip).toBeVisible()
+
+  // کلیک روی چیپ فیلتر را اعمال می‌کند
+  await chip.click()
+  await expect(page.locator('.chip.active', { hasText: name })).toBeVisible()
+
+  // حذف دسته‌بندی خالی
+  page.once('dialog', (d) => void d.accept())
+  await chip.locator('.chip-del').click()
+  await expect(page.getByText(`دسته‌بندی «${name}» حذف شد`)).toBeVisible()
+  await expect(page.locator('.chip', { hasText: name })).toHaveCount(0)
+})
+
+test('زیرردیف نام فروشگاه در جدول فاکتورها', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها', exact: true }).click()
+
+  const subRow = page.locator('tr.sub-row').first()
+  await expect(subRow).toBeVisible({ timeout: 10000 })
+  await expect(subRow).toContainText('فروشگاه من')
 })

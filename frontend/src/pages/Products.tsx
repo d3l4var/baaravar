@@ -10,9 +10,27 @@ import {
   type StockRow,
   type Unit,
   type ImportResult,
+  type ProductDetail,
 } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
+import NumberPadInput from '../components/NumberPadInput'
+
+// رنگ تاریخ انقضا: قرمز = منقضی، نارنجی = تا ۷ روز آینده
+function expiryColor(iso?: string): string | undefined {
+  if (!iso) return undefined
+  const today = todayISO()
+  if (iso < today) return 'var(--bad, #b91c1c)'
+  const soon = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+  if (iso <= soon) return 'var(--warn, #b45309)'
+  return undefined
+}
+
+function expiryTitle(iso?: string): string | undefined {
+  if (!iso) return undefined
+  if (iso < todayISO()) return 'تاریخ انقضا گذشته است'
+  return 'تاریخ انقضا'
+}
 
 export default function Products() {
   const [rows, setRows] = useState<StockRow[]>([])
@@ -32,8 +50,16 @@ export default function Products() {
   const [barcode, setBarcode] = useState('')
   const [barcodeType, setBarcodeType] = useState('internal')
   const [minStock, setMinStock] = useState(0)
+  const [expiry, setExpiry] = useState('')
   const [costMethod, setCostMethod] = useState('moving_average')
-  const [priceDraft, setPriceDraft] = useState<Record<string, number>>({})
+  // پنل جزئیات کالا (پس از کلیک روی کارت)
+  const [detail, setDetail] = useState<ProductDetail | null>(null)
+  const [detailBusy, setDetailBusy] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editCategory, setEditCategory] = useState('')
+  const [editMin, setEditMin] = useState(0)
+  const [editExpiry, setEditExpiry] = useState('')
+  const [editPrice, setEditPrice] = useState(0)
   const [cardex, setCardex] = useState<StockCardex | null>(null)
   const [adjKind, setAdjKind] = useState('opening')
   const [adjProduct, setAdjProduct] = useState('')
@@ -50,6 +76,17 @@ export default function Products() {
   const [newCatCode, setNewCatCode] = useState('')
   const [newCatName, setNewCatName] = useState('')
   const [cardexBusy, setCardexBusy] = useState(false)
+
+  function reloadProducts() {
+    api
+      .productList(filterCategory ? { categoryId: filterCategory } : undefined)
+      .then((list) => setProducts(Array.isArray(list) ? list : []))
+      .catch(() => undefined)
+    api
+      .stock()
+      .then((list) => setRows(Array.isArray(list) ? list : []))
+      .catch(() => undefined)
+  }
 
   function reloadCategories() {
     api
@@ -136,31 +173,6 @@ export default function Products() {
       .catch(() => setUnits([]))
   }, [])
 
-  async function savePrice(p: ProductListItem) {
-    const amount = priceDraft[p.id]
-    if (amount === undefined || amount < 0) {
-      setError('قیمت معتبر وارد کنید')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    setMessage(null)
-    try {
-      await api.setPrice(p.id, { unitRowId: p.baseUnitRowId, priceType: 'sale', amount })
-      setMessage(`قیمت «${p.name}» به ${rial(amount)} تغییر کرد`)
-      setPriceDraft((prev) => {
-        const next = { ...prev }
-        delete next[p.id]
-        return next
-      })
-      reload()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function createProduct(e: React.FormEvent) {
     e.preventDefault()
     if (!sku.trim() || !name.trim() || !unitId) {
@@ -177,6 +189,7 @@ export default function Products() {
         baseUnitId: unitId,
         costMethod,
         minStock,
+        expiryDate: expiry || undefined,
         salePrice: price,
         barcode: barcode.trim() || undefined,
         barcodeType: barcode.trim() ? barcodeType : undefined,
@@ -210,6 +223,95 @@ export default function Products() {
       setError((e as Error).message)
     } finally {
       setImportBusy(false)
+    }
+  }
+
+  function applyCategoryFilter(categoryId: string) {
+    setFilterCategory(categoryId)
+    api
+      .productList(categoryId ? { categoryId } : undefined)
+      .then((list) => setProducts(Array.isArray(list) ? list : []))
+      .catch(() => undefined)
+  }
+
+  async function deleteCategory(c: Category) {
+    if (c.productCount > 0) {
+      setError(`دسته‌بندی «${c.name}» ${c.productCount} کالای فعال دارد و قابل حذف نیست`)
+      return
+    }
+    if (!window.confirm(`دسته‌بندی «${c.name}» حذف شود؟`)) return
+    try {
+      await api.deleteCategory(c.id)
+      setMessage(`دسته‌بندی «${c.name}» حذف شد`)
+      if (filterCategory === c.id) applyCategoryFilter('')
+      reloadCategories()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  async function openDetail(id: string) {
+    try {
+      const d = await api.productDetail(id)
+      setDetail(d)
+      setEditName(d.name)
+      setEditCategory(d.categoryId ?? '')
+      setEditMin(d.minStock)
+      setEditExpiry(d.expiryDate ?? '')
+      setEditPrice(d.salePrice)
+      setError(null)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  async function saveDetail() {
+    if (!detail) return
+    setDetailBusy(true)
+    setError(null)
+    try {
+      const d = await api.updateProduct(detail.id, {
+        name: editName.trim(),
+        categoryId: editCategory,
+        minStock: editMin,
+        expiryDate: editExpiry,
+      })
+      // قیمت فقط اگر تغییر کرده باشد ثبت می‌شود تا تاریخچه شلوغ نشود
+      if (editPrice !== detail.salePrice && editPrice >= 0 && d.baseUnitRowId) {
+        await api.setPrice(detail.id, {
+          unitRowId: d.baseUnitRowId,
+          priceType: 'sale',
+          amount: editPrice,
+        })
+      }
+      setDetail(d)
+      setMessage(`کالای «${d.name}» به‌روز شد`)
+      if (editPrice !== detail.salePrice) {
+        void openDetail(detail.id)
+      }
+      reloadProducts()
+      reloadCategories()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setDetailBusy(false)
+    }
+  }
+
+  async function removeProduct() {
+    if (!detail) return
+    if (!window.confirm(`کالای «${detail.name}» حذف شود؟ اسناد گذشته تغییر نمی‌کنند.`)) return
+    setDetailBusy(true)
+    try {
+      await api.deleteProduct(detail.id)
+      setMessage(`کالای «${detail.name}» حذف شد`)
+      setDetail(null)
+      reloadProducts()
+      reloadCategories()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setDetailBusy(false)
     }
   }
 
@@ -302,27 +404,24 @@ export default function Products() {
               <option value="upc">UPC</option>
               <option value="code128">Code 128</option>
             </select>
+            <NumberPadInput
+              label="قیمت فروش (ریال)"
+              value={price}
+              onChange={setPrice}
+              max={999999999}
+              placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+            />
             <label>
-              قیمت فروش:{' '}
-              <input
-                type="number"
-                min={0}
-                step={1}
-                className="qty"
-                value={price}
-                onChange={(e) => setPrice(Number(e.target.value))}
-              />
+              تاریخ انقضا (اختیاری):{' '}
+              <JalaliDateInput value={expiry} onChange={setExpiry} label="" />
             </label>
-            <label>
-              حداقل موجودی:{' '}
-              <input
-                type="number"
-                min={0}
-                className="qty"
-                value={minStock}
-                onChange={(e) => setMinStock(Number(e.target.value))}
-              />
-            </label>
+            <NumberPadInput
+              label="حداقل موجودی"
+              value={minStock}
+              onChange={setMinStock}
+              max={9999}
+              placeholder="۰ تا ۹۹۹۹"
+            />
             <select value={costMethod} onChange={(e) => setCostMethod(e.target.value)}>
               <option value="moving_average">میانگین موزون متحرک</option>
               <option value="fifo">اولین صادره از اولین وارده (FIFO)</option>
@@ -507,11 +606,36 @@ export default function Products() {
           </button>
         </form>
         {categories.length > 0 && (
-          <div className="totals">
+          <div className="chips">
+            <button
+              className={filterCategory === '' ? 'chip active' : 'chip'}
+              onClick={() => applyCategoryFilter('')}
+            >
+              همه
+            </button>
             {categories.map((c) => (
-              <div key={c.id}>
-                {c.name} <span className="muted">({c.productCount} کالا)</span>
-              </div>
+              <span
+                key={c.id}
+                className={filterCategory === c.id ? 'chip active' : 'chip'}
+                onClick={() => applyCategoryFilter(c.id)}
+                title="کلیک برای فیلتر فهرست کالا"
+              >
+                {c.name} <span className="muted">({c.productCount})</span>
+                <button
+                  className="chip-del"
+                  title={
+                    c.productCount > 0
+                      ? 'دسته‌بندی کالای فعال دارد و قابل حذف نیست'
+                      : 'حذف دسته‌بندی'
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void deleteCategory(c)
+                  }}
+                >
+                  ×
+                </button>
+              </span>
             ))}
           </div>
         )}
@@ -541,59 +665,131 @@ export default function Products() {
         {products.length === 0 ? (
           <p className="muted">کالایی در فهرست نیست.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>کد</th>
-                <th>نام</th>
-                <th>واحد</th>
-                <th>دسته</th>
-                <th>قیمت فروش</th>
-                <th>تغییر قیمت</th>
-                <th>روش بهای تمام‌شده</th>
-                <th>گردش</th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.sku}</td>
-                  <td>{p.name}</td>
-                  <td>{p.unitName}</td>
-                  <td>{p.categoryName || <span className="muted">—</span>}</td>
-                  <td>{p.salePrice > 0 ? rial(p.salePrice) : <span className="muted">—</span>}</td>
-                  <td>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      className="qty"
-                      placeholder={String(p.salePrice)}
-                      value={priceDraft[p.id] ?? ''}
-                      onChange={(e) =>
-                        setPriceDraft({ ...priceDraft, [p.id]: Number(e.target.value) })
-                      }
-                    />
-                    <button
-                      className="ghost"
-                      disabled={busy || priceDraft[p.id] === undefined}
-                      onClick={() => savePrice(p)}
-                    >
-                      ثبت
-                    </button>
-                  </td>
-                  <td>{p.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</td>
-                  <td>
-                    <button className="ghost" onClick={() => openCardex(p.id)}>
-                      گردش کالا
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="cards product-cards">
+            {products.map((p) => {
+              const stock = rows.find((r) => r.productId === p.id)
+              return (
+                <button
+                  key={p.id}
+                  className={detail?.id === p.id ? 'pcard active' : 'pcard'}
+                  onClick={() => void openDetail(p.id)}
+                  title="کلیک برای نمایش کامل اطلاعات، ویرایش و حذف"
+                >
+                  <div className="pcard-img" aria-hidden="true">
+                    {p.name.slice(0, 1)}
+                  </div>
+                  <div className="pcard-body">
+                    <strong className="pcard-name">{p.name}</strong>
+                    <span className="muted">{p.sku}</span>
+                    <span className="muted">{p.categoryName || 'بدون دسته'}</span>
+                    <span className="pcard-price">
+                      {p.salePrice > 0 ? rial(p.salePrice) : 'بدون قیمت'}
+                    </span>
+                    <span className={stock && stock.quantity <= 0 ? 'badge bad' : 'badge ok'}>
+                      موجودی: {stock ? stock.quantity : 0}
+                    </span>
+                    {p.expiryDate && (
+                      <span style={{ color: expiryColor(p.expiryDate) }} title={expiryTitle(p.expiryDate)}>
+                        انقضا: {gregorianToJalali(p.expiryDate)}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
         )}
       </section>
+
+      {detail && (
+        <section className="panel" title="اطلاعات کامل کالا">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2>جزئیات کالا — {detail.name}</h2>
+            <button className="ghost" onClick={() => setDetail(null)} title="بستن جزئیات">
+              بستن
+            </button>
+          </div>
+
+          <div className="detail-grid">
+            <div><span className="muted">کد کالا</span><strong>{detail.sku}</strong></div>
+            <div><span className="muted">بارکد</span><strong>{detail.barcode || '—'}</strong></div>
+            <div><span className="muted">دسته‌بندی</span><strong>{detail.categoryName || 'بدون دسته'}</strong></div>
+            <div><span className="muted">واحد پایه</span><strong>{detail.unitName}</strong></div>
+            <div><span className="muted">قیمت فروش</span><strong>{detail.salePrice > 0 ? rial(detail.salePrice) : 'بدون قیمت'}</strong></div>
+            <div><span className="muted">موجودی</span><strong>{detail.quantity}</strong></div>
+            <div><span className="muted">ارزش انبار</span><strong>{rial(detail.stockValue)}</strong></div>
+            <div><span className="muted">حداقل موجودی</span><strong>{detail.minStock}</strong></div>
+            <div><span className="muted">روش بهای تمام‌شده</span><strong>{detail.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</strong></div>
+            <div>
+              <span className="muted">تاریخ انقضا</span>
+              <strong style={{ color: expiryColor(detail.expiryDate) }}>
+                {detail.expiryDate ? gregorianToJalali(detail.expiryDate) : '—'}
+              </strong>
+            </div>
+          </div>
+
+          <h3>ویرایش اطلاعات</h3>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void saveDetail()
+            }}
+          >
+            <label>
+              نام:{' '}
+              <input className="grow" value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </label>
+            <label>
+              دسته:{' '}
+              <select value={editCategory} onChange={(e) => setEditCategory(e.target.value)}>
+                <option value="">بدون دسته</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <NumberPadInput
+              label="قیمت فروش (ریال)"
+              value={editPrice}
+              onChange={setEditPrice}
+              max={999999999}
+              placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+            />
+            <NumberPadInput
+              label="حداقل موجودی"
+              value={editMin}
+              onChange={setEditMin}
+              max={9999}
+              placeholder="۰ تا ۹۹۹۹"
+            />
+            <label>
+              انقضا:{' '}
+              <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="" />
+            </label>
+            <button className="primary" type="submit" disabled={detailBusy}>
+              {detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={detailBusy}
+              title="کالا از فهرست فعال حذف می‌شود؛ اسناد گذشته دست‌نخورده می‌مانند"
+              onClick={() => void removeProduct()}
+            >
+              حذف کالا
+            </button>
+            <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>
+              گردش کالا
+            </button>
+          </form>
+          <p className="muted">
+            قیمت فروش از ستون «تغییر قیمت» در فهرست یا صفحهٔ فروش به‌روز می‌شود تا تاریخچهٔ قیمت حفظ شود.
+          </p>
+        </section>
+      )}
 
       {cardex && (
         <section className="panel">

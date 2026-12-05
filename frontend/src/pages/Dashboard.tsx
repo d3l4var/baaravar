@@ -3,6 +3,7 @@ import {
   api,
   rial,
   type Cheque,
+  type ExpiringRow,
   type LowStockAlert,
   type PnL,
   type StockRow,
@@ -16,6 +17,7 @@ export default function Dashboard() {
   const [balanced, setBalanced] = useState<boolean | null>(null)
   const [alerts, setAlerts] = useState<LowStockAlert[]>([])
   const [cheques, setCheques] = useState<Cheque[]>([])
+  const [expiring, setExpiring] = useState<ExpiringRow[]>([])
   const [alertMsg, setAlertMsg] = useState<string | null>(null)
   const [alertBusy, setAlertBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -23,10 +25,11 @@ export default function Dashboard() {
   const [zBusy, setZBusy] = useState(false)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.lowStock(), api.trialBalance(), api.alerts(), api.upcomingCheques(7)])
-      .then(([p, l, tb, al, chq]) => {
+    Promise.all([api.pnl(), api.lowStock(), api.trialBalance(), api.alerts(), api.upcomingCheques(7), api.expiring(7)])
+      .then(([p, l, tb, al, chq, exp]) => {
         setAlerts(Array.isArray(al) ? al : [])
         setCheques(Array.isArray(chq) ? chq : [])
+        setExpiring(Array.isArray(exp) ? exp : [])
         setPnl(p)
         // API ممکن است null بدهد؛ آرایه خالی جایگزین می‌شود تا رندر نشکند
         setLow(Array.isArray(l) ? l : [])
@@ -170,6 +173,36 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+        )}
+
+        {expiring.length > 0 && (
+          <section className="panel" title="کالاهای منقضی‌شده و کالاهایی که تا ۷ روز آینده منقضی می‌شوند">
+            <h2>کالاهای نزدیک انقضا</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>کد</th>
+                  <th>نام</th>
+                  <th>موجودی</th>
+                  <th>انقضا</th>
+                  <th>وضعیت</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expiring.map((e) => (
+                  <tr key={e.productId}>
+                    <td>{e.sku}</td>
+                    <td>{e.name}</td>
+                    <td>{e.quantity}</td>
+                    <td>{gregorianToJalali(e.expiryDate)}</td>
+                    <td style={{ color: e.expired ? 'var(--bad, #b91c1c)' : 'var(--warn, #b45309)' }}>
+                      {e.expired ? `منقضی (${Math.abs(e.daysLeft)} روز پیش)` : `${e.daysLeft} روز مانده`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
         )}
 
         {cheques.length > 0 && (

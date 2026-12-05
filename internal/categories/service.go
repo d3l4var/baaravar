@@ -102,3 +102,26 @@ func nullString(s string) any {
 	}
 	return s
 }
+
+// Delete دسته‌بندی را غیرفعال می‌کند. اگر کالای فعالی در آن باشد، رد می‌شود تا
+// دسته‌بندی مرجع کالاها بی‌صدا حذف نشود.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	var count int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM products WHERE category_id = ? AND is_active = 1`, id).Scan(&count); err != nil {
+		return fmt.Errorf("cannot count category products: %w", err)
+	}
+	if count > 0 {
+		return domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"این دسته‌بندی کالای فعال دارد و قابل حذف نیست", fmt.Sprint(count))
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE categories SET is_active = 0 WHERE id = ? AND is_active = 1`, id)
+	if err != nil {
+		return fmt.Errorf("cannot delete category: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domainerrors.NewWithDetail(domainerrors.CodeNotFound, "دسته‌بندی یافت نشد", id)
+	}
+	return nil
+}

@@ -339,6 +339,24 @@ export interface Setting {
   isSystem: boolean
 }
 
+export interface ProductDetail {
+  id: string
+  sku: string
+  name: string
+  barcode?: string
+  categoryId?: string
+  categoryName?: string
+  unitName: string
+  costMethod: string
+  minStock: number
+  salePrice: number
+  quantity: number
+  stockValue: number
+  expiryDate?: string
+  isActive: boolean
+  baseUnitRowId: string
+}
+
 export interface ProductListItem {
   id: string
   sku: string
@@ -351,6 +369,18 @@ export interface ProductListItem {
   baseUnitRowId: string
   categoryId?: string
   categoryName?: string
+  expiryDate?: string
+}
+
+export interface ExpiringRow {
+  productId: string
+  sku: string
+  name: string
+  expiryDate: string
+  daysLeft: number
+  expired: boolean
+  quantity: number
+  stockValue: number
 }
 
 export interface Contact {
@@ -423,8 +453,24 @@ export const api = {
   trialBalance: () => request<TrialBalance>('/api/reports/trial-balance'),
   stock: () => request<StockRow[]>('/api/reports/stock'),
   lowStock: () => request<StockRow[]>('/api/reports/low-stock'),
+  expiring: (days = 7) => request<ExpiringRow[]>(`/api/reports/expiring?days=${days}`),
   lookup: (barcode: string) =>
     request<ProductMatch>(`/api/products/${encodeURIComponent(barcode)}`),
+  searchProducts: (q: string) =>
+    request<ProductMatch[]>(`/api/products/search?q=${encodeURIComponent(q)}`),
+  productDetail: (id: string) => request<ProductDetail>(`/api/products/${id}/detail`),
+  updateProduct: (
+    id: string,
+    payload: { name?: string; categoryId?: string; minStock?: number; expiryDate?: string },
+  ) =>
+    request<ProductDetail>(`/api/products/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteProduct: (id: string) =>
+    request<void>(`/api/products/${id}`, { method: 'DELETE' }),
+  deleteCategory: (id: string) =>
+    request<void>(`/api/categories/${id}`, { method: 'DELETE' }),
   createSaleDraft: (payload: {
     customerId?: string
     financialDate: string
@@ -608,6 +654,7 @@ export const api = {
     salePrice: number
     barcode?: string
     barcodeType?: string
+    expiryDate?: string
   }) =>
     request<{ id: string; sku: string; name: string }>('/api/products', {
       method: 'POST',

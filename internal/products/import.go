@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ImportRowError خطای یک سطر در ایمپورت
@@ -114,9 +115,21 @@ func (s *Service) ImportCSV(ctx context.Context, text string) (ImportResult, err
 			continue
 		}
 
+		expiry := ""
+		if v := cell(6); v != "" {
+			iso, ok := normalizeISODate(v)
+			if !ok {
+				res.Errors = append(res.Errors,
+					ImportRowError{Line: line, Message: "تاریخ انقضا نامعتبر است (قالب میلادی YYYY-MM-DD): " + v})
+				continue
+			}
+			expiry = iso
+		}
+
 		req := CreateRequest{
 			SKU: sku, Name: name, BaseUnitID: unitID,
 			CostMethod: "moving_average", MinStock: minStock, SalePrice: salePrice,
+			ExpiryDate: expiry,
 		}
 		if bc := cell(2); bc != "" {
 			req.Barcodes = []BarcodeInput{{Barcode: bc, Type: "internal"}}
@@ -164,4 +177,18 @@ func toLatinDigits(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// normalizeISODate تاریخ میلادی YYYY-MM-DD را اعتبارسنجی می‌کند. مقدار خالی
+// مجاز است (ستون اختیاری)؛ قالب نامعتبر باید به کاربر گزارش شود تا داده
+// بی‌صدا از دست نرود.
+func normalizeISODate(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", true
+	}
+	if _, err := time.Parse("2006-01-02", v); err != nil {
+		return "", false
+	}
+	return v, true
 }

@@ -36,6 +36,8 @@ type CreateRequest struct {
 	SalePrice  int64 // اختیاری؛ صفر = بدون قیمت
 	// DefaultSupplierID تأمین‌کننده پیش‌فرض برای پیشنهاد هنگام کمبود موجودی
 	DefaultSupplierID string
+	// ExpiryDate تاریخ انقضا (YYYY-MM-DD) — اختیاری
+	ExpiryDate string
 }
 
 // Product کالای ایجادشده
@@ -106,10 +108,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 	now := time.Now().UTC().UnixMilli()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO products (id, sku, name, category_id, base_unit_id, cost_method, min_stock,
-		                       is_active, is_service, default_supplier_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)`,
+		                       is_active, is_service, default_supplier_id, expiry_date, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
 		id, req.SKU, req.Name, nullString(req.CategoryID), req.BaseUnitID, req.CostMethod,
-		req.MinStock, nullString(req.DefaultSupplierID), now, now,
+		req.MinStock, nullString(req.DefaultSupplierID), nullString(req.ExpiryDate), now, now,
 	); err != nil {
 		return Product{}, mapSQLError(err, "کد کالا (SKU) تکراری است", req.SKU)
 	}
@@ -166,6 +168,7 @@ type ListItem struct {
 	BaseUnitRowID string `json:"baseUnitRowId"`
 	CategoryID    string `json:"categoryId,omitempty"`
 	CategoryName  string `json:"categoryName,omitempty"`
+	ExpiryDate    string `json:"expiryDate,omitempty"`
 }
 
 // List فهرست کالاها را به همراه واحد پایه و آخرین قیمت فروش برمی‌گرداند.
@@ -181,7 +184,8 @@ func (s *Service) ListFiltered(ctx context.Context, includeInactive bool, catego
 	                            WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
 	                              AND pr.valid_until IS NULL
 	                            ORDER BY pr.valid_from DESC LIMIT 1), 0),
-	                 COALESCE(p.category_id, ''), COALESCE(c.name, '')
+	                 COALESCE(p.category_id, ''), COALESCE(c.name, ''),
+	                 COALESCE(p.expiry_date, '')
 	            FROM products p
 	            JOIN units u ON u.id = p.base_unit_id
 	            LEFT JOIN product_units pu ON pu.product_id = p.id AND pu.is_base = 1
@@ -212,7 +216,7 @@ func (s *Service) ListFiltered(ctx context.Context, includeInactive bool, catego
 		var active int
 		if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.UnitName, &it.CostMethod,
 			&it.MinStock, &active, &it.BaseUnitRowID, &it.SalePrice,
-			&it.CategoryID, &it.CategoryName); err != nil {
+			&it.CategoryID, &it.CategoryName, &it.ExpiryDate); err != nil {
 			return nil, fmt.Errorf("cannot scan product: %w", err)
 		}
 		it.IsActive = active == 1
@@ -343,6 +347,176 @@ func (s *Service) LookupByBarcode(ctx context.Context, barcode string) (Match, e
 		return Match{}, fmt.Errorf("cannot read current price: %w", err)
 	}
 	return m, nil
+}
+
+// Search جست‌وجوی کالا با نام، کد یا بارکد برای پیشنهاد در فروش/خرید.
+// واحد پایه مبنا است تا افزودن سریع با قیمت همان واحد انجام شود.
+func (s *Service) Search(ctx context.Context, q string, limit int) ([]Match, error) {
+	q = strings.TrimSpace(q)
+	if len([]rune(q)) < 2 {
+		return []Match{}, nil
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 10
+	}
+	like := "%" + q + "%"
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p.id, p.sku, p.name, u.id, u.name, pu.factor_numerator, pu.factor_denominator, pu.id,
+		        COALESCE((SELECT pr.amount FROM product_prices pr
+		                   WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
+		                     AND pr.valid_until IS NULL
+		                   ORDER BY pr.valid_from DESC LIMIT 1), 0)
+		   FROM products p
+		   JOIN product_units pu ON pu.product_id = p.id AND pu.is_base = 1
+		   JOIN units u ON u.id = pu.unit_id
+		  WHERE p.is_active = 1
+		    AND (p.name LIKE ? OR p.sku LIKE ?
+		         OR EXISTS (SELECT 1 FROM product_barcodes b
+		                     WHERE b.product_id = p.id AND b.barcode LIKE ?))
+		  ORDER BY CASE WHEN p.name LIKE ? THEN 0 ELSE 1 END, p.name
+		  LIMIT ?`,
+		like, like, like, q+"%", limit)
+	if err != nil {
+		return nil, fmt.Errorf("cannot search products: %w", err)
+	}
+	defer rows.Close()
+
+	out := []Match{}
+	for rows.Next() {
+		var m Match
+		if err := rows.Scan(&m.ProductID, &m.SKU, &m.Name, &m.UnitID, &m.UnitName,
+			&m.FactorNumerator, &m.FactorDenominator, &m.ProductUnitRowID, &m.SalePrice); err != nil {
+			return nil, fmt.Errorf("cannot scan search result: %w", err)
+		}
+		m.HasPrice = m.SalePrice > 0
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// Detail اطلاعات کامل یک کالا برای پنل جزئیات
+type Detail struct {
+	ID           string `json:"id"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	Barcode      string `json:"barcode,omitempty"`
+	CategoryID   string `json:"categoryId,omitempty"`
+	CategoryName string `json:"categoryName,omitempty"`
+	UnitName     string `json:"unitName"`
+	CostMethod   string `json:"costMethod"`
+	MinStock     int64  `json:"minStock"`
+	SalePrice    int64  `json:"salePrice"`
+	Quantity     int64  `json:"quantity"`
+	StockValue   int64  `json:"stockValue"`
+	ExpiryDate   string `json:"expiryDate,omitempty"`
+	IsActive     bool   `json:"isActive"`
+	// BaseUnitRowID ردیف واحد پایه برای به‌روزرسانی قیمت
+	BaseUnitRowID string `json:"baseUnitRowId"`
+}
+
+// Detail اطلاعات کامل کالا را برمی‌گرداند (شامل بارکد، موجودی و ارزش انبار).
+func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) {
+	var d Detail
+	var active int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT p.id, p.sku, p.name,
+		        COALESCE((SELECT b.barcode FROM product_barcodes b
+		                   WHERE b.product_id = p.id ORDER BY b.is_primary DESC, b.created_at LIMIT 1), ''),
+		        COALESCE(p.category_id, ''), COALESCE(c.name, ''),
+		        u.name, p.cost_method, p.min_stock,
+		        COALESCE((SELECT pr.amount FROM product_prices pr
+		                   JOIN product_units pu ON pu.id = pr.product_unit_id AND pu.is_base = 1
+		                  WHERE pr.product_id = p.id AND pr.price_type = 'sale' AND pr.valid_until IS NULL
+		                  ORDER BY pr.valid_from DESC LIMIT 1), 0),
+		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0),
+		        COALESCE(p.expiry_date, ''), p.is_active,
+		        COALESCE((SELECT pu.id FROM product_units pu WHERE pu.product_id = p.id AND pu.is_base = 1 LIMIT 1), '')
+		   FROM products p
+		   JOIN units u ON u.id = p.base_unit_id
+		   LEFT JOIN categories c ON c.id = p.category_id
+		  WHERE p.id = ?`, productID).
+		Scan(&d.ID, &d.SKU, &d.Name, &d.Barcode, &d.CategoryID, &d.CategoryName,
+			&d.UnitName, &d.CostMethod, &d.MinStock, &d.SalePrice,
+			&d.Quantity, &d.StockValue, &d.ExpiryDate, &active, &d.BaseUnitRowID)
+	if err == sql.ErrNoRows {
+		return Detail{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "کالا یافت نشد", productID)
+	}
+	if err != nil {
+		return Detail{}, fmt.Errorf("cannot load product detail: %w", err)
+	}
+	d.IsActive = active == 1
+	return d, nil
+}
+
+// UpdateRequest فیلدهای قابل ویرایش کالا
+type UpdateRequest struct {
+	Name       *string
+	CategoryID *string
+	MinStock   *int64
+	ExpiryDate *string
+}
+
+// Update اطلاعات پایهٔ کالا را ویرایش می‌کند (قیمت از مسیر SetPrice).
+func (s *Service) Update(ctx context.Context, productID string, req UpdateRequest) error {
+	sets := []string{}
+	args := []any{}
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" {
+			return domainerrors.New(domainerrors.CodeValidationFailed, "نام کالا الزامی است")
+		}
+		sets = append(sets, "name = ?")
+		args = append(args, name)
+	}
+	if req.CategoryID != nil {
+		sets = append(sets, "category_id = ?")
+		args = append(args, nullString(*req.CategoryID))
+	}
+	if req.MinStock != nil {
+		if *req.MinStock < 0 {
+			return domainerrors.New(domainerrors.CodeValidationFailed, "حداقل موجودی نمی‌تواند منفی باشد")
+		}
+		sets = append(sets, "min_stock = ?")
+		args = append(args, *req.MinStock)
+	}
+	if req.ExpiryDate != nil {
+		exp := strings.TrimSpace(*req.ExpiryDate)
+		if exp != "" {
+			if _, err := time.Parse("2006-01-02", exp); err != nil {
+				return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+					"تاریخ انقضا نامعتبر است", exp)
+			}
+		}
+		sets = append(sets, "expiry_date = ?")
+		args = append(args, nullString(exp))
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	sets = append(sets, "updated_at = ?")
+	args = append(args, time.Now().UTC().UnixMilli(), productID)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		"UPDATE products SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
+	if err != nil {
+		return fmt.Errorf("cannot update product: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domainerrors.NewWithDetail(domainerrors.CodeNotFound, "کالا یافت نشد", productID)
+	}
+	if err := audit.Record(ctx, tx, audit.Entry{
+		Action: "update", EntityType: "product", EntityID: productID,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetPrice قیمت جدید ثبت می‌کند و قیمت قبلی را می‌بندد (تاریخچه حفظ می‌شود).

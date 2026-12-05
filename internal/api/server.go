@@ -113,10 +113,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/categories", s.handleListCategories)
 	mux.HandleFunc("POST /api/categories", s.handleCreateCategory)
+	mux.HandleFunc("DELETE /api/categories/{id}", s.handleDeleteCategory)
 
 	mux.HandleFunc("GET /api/products", s.handleListProducts)
 	mux.HandleFunc("POST /api/products", s.handleCreateProduct)
 	mux.HandleFunc("POST /api/products/import", s.handleImportProducts)
+	mux.HandleFunc("GET /api/products/search", s.handleSearchProducts)
+	mux.HandleFunc("GET /api/products/{id}/detail", s.handleProductDetail)
+	mux.HandleFunc("PATCH /api/products/{id}", s.handleUpdateProduct)
+	mux.HandleFunc("DELETE /api/products/{id}", s.handleDeleteProduct)
 	mux.HandleFunc("GET /api/products/{id}/units", s.handleProductUnits)
 	mux.HandleFunc("GET /api/products/{id}/movements", s.handleStockCardex)
 	mux.HandleFunc("GET /api/products/{barcode}", s.handleLookup)
@@ -126,6 +131,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/trial-balance", s.handleTrialBalance)
 	mux.HandleFunc("GET /api/reports/stock", s.handleStock)
 	mux.HandleFunc("GET /api/reports/low-stock", s.handleLowStock)
+	mux.HandleFunc("GET /api/reports/expiring", s.handleExpiring)
 	mux.HandleFunc("GET /api/reports/daily-sales", s.handleDailySales)
 	mux.HandleFunc("GET /api/reports/product-sales", s.handleProductSales)
 	mux.HandleFunc("GET /api/reports/balance-sheet", s.handleBalanceSheet)
@@ -342,6 +348,7 @@ type createProductPayload struct {
 	BarcodeTyp string `json:"barcodeType"`
 	CategoryID string `json:"categoryId"`
 	SupplierID string `json:"defaultSupplierId"`
+	ExpiryDate string `json:"expiryDate"`
 }
 
 func (s *Server) handleImportProducts(w http.ResponseWriter, r *http.Request) {
@@ -373,6 +380,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		SalePrice:         payload.SalePrice,
 		CategoryID:        payload.CategoryID,
 		DefaultSupplierID: payload.SupplierID,
+		ExpiryDate:        payload.ExpiryDate,
 	}
 	if payload.Barcode != "" {
 		req.Barcodes = []products.BarcodeInput{{
@@ -776,6 +784,65 @@ func (s *Server) handleCashAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, accounts)
 }
 
+func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
+	if err := s.cat.Delete(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSearchProducts(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.prod.Search(r.Context(), r.URL.Query().Get("q"), 10)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleProductDetail(w http.ResponseWriter, r *http.Request) {
+	d, err := s.prod.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Name       *string `json:"name"`
+		CategoryID *string `json:"categoryId"`
+		MinStock   *int64  `json:"minStock"`
+		ExpiryDate *string `json:"expiryDate"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	if err := s.prod.Update(r.Context(), r.PathValue("id"), products.UpdateRequest{
+		Name: payload.Name, CategoryID: payload.CategoryID,
+		MinStock: payload.MinStock, ExpiryDate: payload.ExpiryDate,
+	}); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	d, err := s.prod.Detail(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
+	if err := s.prod.Deactivate(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleListCategories(w http.ResponseWriter, r *http.Request) {
 	items, err := s.cat.List(r.Context())
 	if err != nil {
@@ -993,6 +1060,21 @@ func (s *Server) handleTrialBalance(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStock(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.report.StockOnHand(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleExpiring(w http.ResponseWriter, r *http.Request) {
+	days := 7
+	if v := r.URL.Query().Get("days"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			days = n
+		}
+	}
+	rows, err := s.report.ExpiringSoon(r.Context(), days)
 	if err != nil {
 		writeDomainError(w, err)
 		return

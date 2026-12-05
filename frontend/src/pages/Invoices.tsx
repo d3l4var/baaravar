@@ -263,7 +263,7 @@ export default function Invoices() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {rows.map((r) => [
                 <tr
                   key={r.id}
                   className="clickable"
@@ -281,8 +281,16 @@ export default function Invoices() {
                       {STATUS_LABEL[r.status] ?? r.status}
                     </span>
                   </td>
-                </tr>
-              ))}
+                </tr>,
+                // زیرردیف: نام فروشگاه صادرکنندهٔ سند
+                <tr key={`${r.id}-shop`} className="sub-row">
+                  <td colSpan={7}>
+                    <span className="shop-tag">🏪 {shop.name}</span>
+                    {shop.phone && <span className="muted"> · {shop.phone}</span>}
+                    {shop.address && <span className="muted"> · {shop.address}</span>}
+                  </td>
+                </tr>,
+              ])}
             </tbody>
           </table>
         )}

@@ -19,6 +19,8 @@ interface CartLine extends SaleItemInput {
 
 export default function Sales() {
   const [barcode, setBarcode] = useState('')
+  const [sugg, setSugg] = useState<ProductMatch[]>([])
+  const [suggOpen, setSuggOpen] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
   const [selected, setSelected] = useState(-1)
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
@@ -42,10 +44,45 @@ export default function Sales() {
     void addByCode(code)
   })
 
+  // پیشنهاد زنده: با تایپ نام/کد/بارکد، کالاهای مشابه پیشنهاد می‌شوند
+  useEffect(() => {
+    const q = barcode.trim()
+    if (q.length < 2) {
+      setSugg([])
+      return
+    }
+    const t = setTimeout(() => {
+      api
+        .searchProducts(q)
+        .then((list) => {
+          setSugg(Array.isArray(list) ? list : [])
+          setSuggOpen(true)
+        })
+        .catch(() => setSugg([]))
+    }, 220)
+    return () => clearTimeout(t)
+  }, [barcode])
+
   async function addByCode(code: string) {
     if (!code) return
     try {
-      const m: ProductMatch = await api.lookup(code)
+      let m: ProductMatch
+      try {
+        m = await api.lookup(code)
+      } catch {
+        // اگر بارکد نبود، اولین پیشنهاد نام/کد انتخاب می‌شود
+        const list = sugg.length > 0 ? sugg : await api.searchProducts(code)
+        if (!list || list.length === 0) throw new Error('کالایی با این بارکد یا نام یافت نشد')
+        m = list[0]
+      }
+      await addByMatch(m)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  async function addByMatch(m: ProductMatch) {
+    try {
       if (!m.hasPrice) {
         setError(`برای «${m.name}» قیمت فروش ثبت نشده است`)
         return
@@ -76,6 +113,8 @@ export default function Sales() {
       })
       setError(null)
       setBarcode('')
+      setSugg([])
+      setSuggOpen(false)
       inputRef.current?.focus()
     } catch (err) {
       setError((err as Error).message)
@@ -234,16 +273,42 @@ export default function Sales() {
     <div className="stack">
       <section className="panel">
         <h2>فروش سریع (بارکدخوان)</h2>
-        <form onSubmit={scan} className="row">
+        <form onSubmit={scan} className="row" style={{ position: 'relative' }}>
           <input
             ref={inputRef}
             autoFocus
             className="grow"
-            placeholder="بارکد را اسکن کنید یا وارد کنید و Enter بزنید"
+            placeholder="بارکد را اسکن کنید یا نام/کد کالا را بنویسید"
             value={barcode}
             onChange={(e) => setBarcode(e.target.value)}
+            onFocus={() => setSuggOpen(sugg.length > 0)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSuggOpen(false)
+                setBarcode('')
+              }
+            }}
           />
           <button type="submit">افزودن</button>
+          {suggOpen && sugg.length > 0 && (
+            <ul className="suggest" role="listbox">
+              {sugg.map((m) => (
+                <li key={m.productId}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void addByMatch(m)
+                    }}
+                  >
+                    <span className="suggest-name">{m.name}</span>
+                    <span className="muted">
+                      {m.sku} · {m.unitName} · {m.hasPrice ? rial(m.salePrice) : 'بدون قیمت'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </form>
         <div className="muted no-print">
           میان‌بر: F2 اسکن · F9 ثبت فاکتور · Esc پاک‌سازی · +/− مقدار سطر · Delete حذف سطر

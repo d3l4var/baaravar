@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/jalali"
@@ -434,6 +435,64 @@ func (s *Service) LowStock(ctx context.Context) ([]StockRow, error) {
 		}
 	}
 	return low, nil
+}
+
+// ExpiringRow کالای دارای تاریخ انقضا
+type ExpiringRow struct {
+	ProductID  string `json:"productId"`
+	SKU        string `json:"sku"`
+	Name       string `json:"name"`
+	ExpiryDate string `json:"expiryDate"`
+	DaysLeft   int    `json:"daysLeft"`
+	Expired    bool   `json:"expired"`
+	Quantity   int64  `json:"quantity"`
+	StockValue int64  `json:"stockValue"`
+}
+
+// ExpiringSoon کالاهای منقضی‌شده و کالاهایی که تا n روز آینده منقضی می‌شوند
+// را برمی‌گرداند. کالاهای بدون موجودی (صفر) حذف می‌شوند تا فهرست کاربردی بماند.
+func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, error) {
+	if days <= 0 {
+		days = 7
+	}
+	today := time.Now()
+	limit := today.AddDate(0, 0, days).Format("2006-01-02")
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p.id, p.sku, p.name, p.expiry_date,
+		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0)
+		   FROM products p
+		  WHERE p.expiry_date IS NOT NULL AND p.expiry_date <> ''
+		    AND p.expiry_date <= ?
+		    AND p.is_active = 1
+		  ORDER BY p.expiry_date`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list expiring products: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ExpiringRow{}
+	for rows.Next() {
+		var r ExpiringRow
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate,
+			&r.Quantity, &r.StockValue); err != nil {
+			return nil, fmt.Errorf("cannot scan expiring product: %w", err)
+		}
+		if r.Quantity <= 0 {
+			continue
+		}
+		// تاریخ‌ها تاریخ کاری محلی‌اند؛ مقایسه باید در همان منطقه انجام شود.
+		exp, err := time.ParseInLocation("2006-01-02", r.ExpiryDate, time.Local)
+		if err != nil {
+			continue
+		}
+		todayMid := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.Local)
+		r.DaysLeft = int(exp.Sub(todayMid).Hours() / 24)
+		r.Expired = r.DaysLeft < 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // accountNet مانده خالص (بدهکار − بستانکار) چند حساب را در بازه برمی‌گرداند.
