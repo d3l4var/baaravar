@@ -32,6 +32,12 @@ const (
 	// انتقال بین حساب‌ها و تسویه کارت‌خوان (بدون دریافت/پرداخت بیرونی)
 	EventTypeCashTransfer  EventType = "cash.transfer"
 	EventTypePOSSettlement EventType = "pos.settlement"
+	// چک و سفته
+	EventTypeChequeReceived  EventType = "cheque.received"
+	EventTypeChequePaid      EventType = "cheque.paid"
+	EventTypeChequeCollected EventType = "cheque.collected"
+	EventTypeChequeBounced   EventType = "cheque.bounced"
+	EventTypeChequeSettled   EventType = "cheque.settled"
 
 	// رویدادهای هزینه
 	EventTypeExpenseRecorded EventType = "expense.recorded"
@@ -96,6 +102,8 @@ func (et EventType) IsValid() bool {
 		EventTypeStockAdjusted,
 		EventTypeCashReceived, EventTypeCashPaid,
 		EventTypeCashTransfer, EventTypePOSSettlement,
+		EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
+		EventTypeChequeBounced, EventTypeChequeSettled,
 		EventTypeExpenseRecorded,
 		EventTypeInventoryRevalued, EventTypeCostMethodChanged,
 		EventTypeFiscalPeriodClosed:
@@ -124,6 +132,9 @@ func (et EventType) AllowedEffects() []string {
 		return []string{"cash_transaction", "receivable_allocation", "journal_entry"}
 	case EventTypeCashTransfer, EventTypePOSSettlement:
 		return []string{"cash_transaction", "journal_entry"}
+	case EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
+		EventTypeChequeBounced, EventTypeChequeSettled:
+		return []string{"cheque", "journal_entry"}
 	case EventTypeCashPaid:
 		return []string{"cash_transaction", "payable_allocation", "journal_entry"}
 	case EventTypeExpenseRecorded:

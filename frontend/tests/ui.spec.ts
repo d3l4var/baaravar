@@ -23,7 +23,7 @@ test('صفحه اصلی رندر می‌شود و ناوبری کامل است',
 
   // همه زبانه‌ها باید رندر شوند
   const tabs = page.locator('nav.tabs button')
-  await expect(tabs).toHaveCount(11)
+  await expect(tabs).toHaveCount(12)
   await expect(page.getByRole('button', { name: 'هزینه‌ها' })).toBeVisible()
   await expect(tabs.first()).toHaveText('داشبورد')
 
@@ -626,4 +626,30 @@ test('راهنمای شروع در اولین اجرا نمایش داده می�
   // دکمهٔ راهنما در سرصفحه آن را باز می‌کند
   await page.getByRole('button', { name: 'راهنما', exact: true }).click()
   await expect(page.locator('.modal')).toBeVisible()
+})
+
+test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'چک‌ها', exact: true }).click()
+
+  // ثبت چک دریافتی
+  await page.locator('select').first().selectOption('received')
+  const contactSelect = page.locator('select').nth(1)
+  const contactValue = await contactSelect.locator('option').nth(1).getAttribute('value')
+  await contactSelect.selectOption(contactValue!)
+  await page.getByPlaceholder('مبلغ (ریال)').fill('75000')
+  const chequeNo = `CHK-${Date.now()}`
+  await page.getByPlaceholder('شماره چک').fill(chequeNo)
+  await page.getByPlaceholder('بانک').fill('ملت')
+  await page.getByRole('button', { name: 'ثبت چک' }).click()
+
+  await expect(page.getByText('چک ثبت شد')).toBeVisible()
+  const row = page.locator('tbody tr', { hasText: chequeNo })
+  await expect(row).toContainText('در جریان')
+  await expect(row).toContainText('75٬000')
+
+  // وصول چک
+  await row.getByRole('button', { name: 'وصول' }).click()
+  await expect(page.getByText('وضعیت چک به‌روز شد')).toBeVisible()
+  await expect(page.locator('tbody tr', { hasText: chequeNo })).toContainText('وصول‌شده')
 })

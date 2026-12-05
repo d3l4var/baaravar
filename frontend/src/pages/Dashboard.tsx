@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type LowStockAlert, type PnL, type StockRow, type ZReport } from '../api'
+import {
+  api,
+  rial,
+  type Cheque,
+  type LowStockAlert,
+  type PnL,
+  type StockRow,
+  type ZReport,
+} from '../api'
 import { todayISO, gregorianToJalali } from '../jalali'
 
 export default function Dashboard() {
@@ -7,6 +15,7 @@ export default function Dashboard() {
   const [low, setLow] = useState<StockRow[]>([])
   const [balanced, setBalanced] = useState<boolean | null>(null)
   const [alerts, setAlerts] = useState<LowStockAlert[]>([])
+  const [cheques, setCheques] = useState<Cheque[]>([])
   const [alertMsg, setAlertMsg] = useState<string | null>(null)
   const [alertBusy, setAlertBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -14,9 +23,10 @@ export default function Dashboard() {
   const [zBusy, setZBusy] = useState(false)
 
   useEffect(() => {
-    Promise.all([api.pnl(), api.lowStock(), api.trialBalance(), api.alerts()])
-      .then(([p, l, tb, al]) => {
+    Promise.all([api.pnl(), api.lowStock(), api.trialBalance(), api.alerts(), api.upcomingCheques(7)])
+      .then(([p, l, tb, al, chq]) => {
         setAlerts(Array.isArray(al) ? al : [])
+        setCheques(Array.isArray(chq) ? chq : [])
         setPnl(p)
         // API ممکن است null بدهد؛ آرایه خالی جایگزین می‌شود تا رندر نشکند
         setLow(Array.isArray(l) ? l : [])
@@ -160,6 +170,35 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+        )}
+
+        {cheques.length > 0 && (
+          <section className="panel" title="چک‌های در جریان با سررسید تا ۷ روز آینده">
+            <h2>چک‌های نزدیک سررسید</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>نوع</th>
+                  <th>طرف حساب</th>
+                  <th>مبلغ</th>
+                  <th>سررسید</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cheques.map((c) => (
+                  <tr key={c.id}>
+                    <td>{c.direction === 'received' ? 'دریافتی' : 'پرداختی'}</td>
+                    <td>{c.contactName}</td>
+                    <td>{rial(c.amount)}</td>
+                    <td style={{ color: c.dueDate < todayISO() ? 'var(--bad, #b91c1c)' : undefined }}>
+                      {gregorianToJalali(c.dueDate)}
+                      {c.dueDate < todayISO() ? ' (معوق)' : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
         )}
 
         {alerts.length > 0 && (

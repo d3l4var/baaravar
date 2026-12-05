@@ -24,6 +24,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/categories"
+	"github.com/d3l4var/baaravar/internal/cheques"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
@@ -54,6 +55,7 @@ type Server struct {
 	exp       *expenses.Service
 	adj       *stockadj.Service
 	take      *stocktake.Service
+	chq       *cheques.Service
 	alerts    *alerts.Service
 	cat       *categories.Service
 	backupDir string
@@ -75,6 +77,7 @@ func New(db *sql.DB) *Server {
 		exp:       expenses.New(db),
 		adj:       stockadj.New(db),
 		take:      stocktake.New(db),
+		chq:       cheques.New(db),
 		alerts:    alerts.New(db),
 		cat:       categories.New(db),
 		backupDir: backup.DefaultDir(),
@@ -165,6 +168,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts/{id}/dismiss", s.handleDismissAlert)
 
 	mux.HandleFunc("GET /api/stock-adjustments", s.handleListAdjustments)
+	mux.HandleFunc("GET /api/cheques", s.handleListCheques)
+	mux.HandleFunc("POST /api/cheques", s.handleCreateCheque)
+	mux.HandleFunc("GET /api/cheques/upcoming", s.handleUpcomingCheques)
+	mux.HandleFunc("POST /api/cheques/{id}/collect", s.handleCollectCheque)
+	mux.HandleFunc("POST /api/cheques/{id}/bounce", s.handleBounceCheque)
+	mux.HandleFunc("POST /api/cheques/{id}/settle", s.handleSettleCheque)
 	mux.HandleFunc("GET /api/stocktakes", s.handleListStocktakes)
 	mux.HandleFunc("POST /api/stocktakes", s.handleCreateStocktake)
 	mux.HandleFunc("GET /api/stocktakes/{id}", s.handleStocktakeDetail)
@@ -441,6 +450,83 @@ func (s *Server) handleDismissAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "dismissed"})
+}
+
+func (s *Server) handleListCheques(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.chq.List(r.Context(), r.URL.Query().Get("direction"), r.URL.Query().Get("status"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleUpcomingCheques(w http.ResponseWriter, r *http.Request) {
+	days := 7
+	if v := r.URL.Query().Get("days"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			days = n
+		}
+	}
+	rows, err := s.chq.Upcoming(r.Context(), days)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Direction     string `json:"direction"`
+		ContactID     string `json:"contactId"`
+		Amount        int64  `json:"amount"`
+		DueDate       string `json:"dueDate"`
+		ChequeNo      string `json:"chequeNo"`
+		BankName      string `json:"bankName"`
+		FinancialDate string `json:"financialDate"`
+		Notes         string `json:"notes"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.chq.Create(r.Context(), cheques.CreateRequest{
+		Direction: payload.Direction, ContactID: payload.ContactID, Amount: payload.Amount,
+		DueDate: payload.DueDate, ChequeNo: payload.ChequeNo, BankName: payload.BankName,
+		FinancialDate: payload.FinancialDate, Notes: payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleCollectCheque(w http.ResponseWriter, r *http.Request) {
+	c, err := s.chq.Collect(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleBounceCheque(w http.ResponseWriter, r *http.Request) {
+	c, err := s.chq.Bounce(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleSettleCheque(w http.ResponseWriter, r *http.Request) {
+	c, err := s.chq.Settle(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (s *Server) handleListStocktakes(w http.ResponseWriter, r *http.Request) {

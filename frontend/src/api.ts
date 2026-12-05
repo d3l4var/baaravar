@@ -665,6 +665,30 @@ export const api = {
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>
     request<ContactBalance>(`/api/contacts/${id}/balance`),
+  cheques: (params: { direction?: string; status?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (params.direction) q.set('direction', params.direction)
+    if (params.status) q.set('status', params.status)
+    return request<Cheque[]>(`/api/cheques?${q.toString()}`)
+  },
+  upcomingCheques: (days = 7) => request<Cheque[]>(`/api/cheques/upcoming?days=${days}`),
+  createCheque: (payload: {
+    direction: string
+    contactId: string
+    amount: number
+    dueDate: string
+    chequeNo?: string
+    bankName?: string
+    financialDate?: string
+    notes?: string
+  }) =>
+    request<Cheque>('/api/cheques', { method: 'POST', body: JSON.stringify(payload) }),
+  collectCheque: (id: string) =>
+    request<Cheque>(`/api/cheques/${id}/collect`, { method: 'POST' }),
+  bounceCheque: (id: string) =>
+    request<Cheque>(`/api/cheques/${id}/bounce`, { method: 'POST' }),
+  settleCheque: (id: string) =>
+    request<Cheque>(`/api/cheques/${id}/settle`, { method: 'POST' }),
   stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
   stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
   createStocktake: (payload: { financialDate: string; notes?: string }) =>
@@ -800,4 +824,19 @@ export interface StocktakeItem {
 export interface StocktakeDetail {
   header: StocktakeHeader
   items: StocktakeItem[]
+}
+
+export interface Cheque {
+  id: string
+  direction: 'received' | 'paid'
+  contactId: string
+  contactName: string
+  amount: number
+  dueDate: string
+  chequeNo?: string
+  bankName?: string
+  status: 'in_hand' | 'collected' | 'bounced' | 'settled'
+  financialDate: string
+  notes?: string
+  createdAt: number
 }
