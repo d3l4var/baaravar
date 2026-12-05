@@ -475,3 +475,24 @@ test('همگام‌سازی اعلان‌های کمبود موجودی', async 
     timeout: 10000,
   })
 })
+
+test('گزارش پایان روز از داشبورد', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'داشبورد' }).click()
+
+  const panel = page.locator('section.panel', { hasText: 'گزارش پایان روز' })
+  await panel.getByRole('button', { name: 'تهیه گزارش امروز' }).click()
+
+  await expect(panel.locator('.print-area')).toBeVisible({ timeout: 10000 })
+  await expect(panel.locator('.print-area')).toContainText('گزارش پایان روز')
+  await expect(panel.locator('.print-area')).toContainText('سود خالص روز')
+  await expect(panel.locator('.print-area')).toContainText('مانده صندوق‌ها')
+
+  await page.emulateMedia({ media: 'print' })
+  const noPrint = panel.locator('.no-print')
+  const count = await noPrint.count()
+  for (let i = 0; i < count; i++) {
+    await expect(noPrint.nth(i)).toBeHidden()
+  }
+  await page.emulateMedia({ media: 'screen' })
+})

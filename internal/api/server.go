@@ -126,6 +126,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reports/profit-by-category", s.handleProfitByCategory)
 	mux.HandleFunc("GET /api/reports/monthly-sales", s.handleMonthlySales)
 	mux.HandleFunc("GET /api/reports/cash-flow", s.handleCashFlow)
+	mux.HandleFunc("GET /api/reports/z-report", s.handleZReport)
 	mux.HandleFunc("GET /api/accounts", s.handleListAccounts)
 
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
@@ -637,6 +638,19 @@ func (s *Server) handleProfitByCategory(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleZReport(w http.ResponseWriter, r *http.Request) {
+	date := r.URL.Query().Get("date")
+	if date == "" {
+		date = time.Now().Format("2006-01-02")
+	}
+	z, err := s.report.DayClosing(r.Context(), date)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, z)
 }
 
 func (s *Server) handleCashFlow(w http.ResponseWriter, r *http.Request) {

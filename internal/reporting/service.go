@@ -421,6 +421,83 @@ func (s *Service) accountNet(ctx context.Context, from, to string, codes []strin
 }
 
 // SalesDaily خلاصه فروش روزانه (برای داشبورد)
+// ZReport گزارش پایان روز (Z-Report) — خلاصه یک‌کلیکی روز برای صاحب فروشگاه
+type ZReport struct {
+	Date         string `json:"date"`
+	SalesCount   int64  `json:"salesCount"`
+	SalesTotal   int64  `json:"salesTotal"`   // جمع فاکتورهای فروش (با مالیات)
+	CashReceived int64  `json:"cashReceived"` // بخش نقدی فروش روز
+	CreditTotal  int64  `json:"creditTotal"`  // بخش نسیه فروش روز
+	ReturnsCount int64  `json:"returnsCount"`
+	ReturnsTotal int64  `json:"returnsTotal"`
+	Revenue      int64  `json:"revenue"` // درآمد خالص (بدون مالیات، پس از برگشت)
+	COGS         int64  `json:"cogs"`
+	GrossProfit  int64  `json:"grossProfit"`
+	Expenses     int64  `json:"expenses"`
+	NetProfit    int64  `json:"netProfit"`
+	CashBalance  int64  `json:"cashBalance"` // مانده صندوق‌ها در پایان روز
+	LowStock     int64  `json:"lowStock"`    // تعداد کالاهای زیر حداقل موجودی
+}
+
+// DayClosing گزارش پایان روز را برای تاریخ داده‌شده می‌سازد.
+// فقط گزارش‌خوانی است و هیچ اثری روی داده نمی‌گذارد.
+func (s *Service) DayClosing(ctx context.Context, date string) (ZReport, error) {
+	date, _ = normalizeRange(date, date)
+	z := ZReport{Date: date}
+
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(total), 0), COALESCE(SUM(paid_total), 0),
+		        COALESCE(SUM(due_total), 0)
+		   FROM sales
+		  WHERE document_status = 'posted' AND financial_date = ?`, date).
+		Scan(&z.SalesCount, &z.SalesTotal, &z.CashReceived, &z.CreditTotal); err != nil {
+		return ZReport{}, fmt.Errorf("cannot aggregate day sales: %w", err)
+	}
+
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(return_total), 0)
+		   FROM sales_returns
+		  WHERE document_status = 'posted' AND financial_date = ?`, date).
+		Scan(&z.ReturnsCount, &z.ReturnsTotal); err != nil {
+		return ZReport{}, fmt.Errorf("cannot aggregate day returns: %w", err)
+	}
+
+	// درآمد خالص و بهای تمام‌شده از دفتر کل همان روز
+	balances, err := s.accountNet(ctx, date, date, []string{"4001", "4101", "5001"})
+	if err != nil {
+		return ZReport{}, err
+	}
+	z.Revenue = -balances["4001"] - balances["4101"]
+	z.COGS = balances["5001"]
+	z.GrossProfit = z.Revenue - z.COGS
+
+	var expenses int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		   JOIN accounts a ON a.code = jl.account_code
+		  WHERE je.status = 'posted' AND je.financial_date = ?
+		    AND a.account_type = 'expense' AND jl.account_code <> '5001'`,
+		date).Scan(&expenses); err != nil {
+		return ZReport{}, fmt.Errorf("cannot aggregate day expenses: %w", err)
+	}
+	z.Expenses = expenses
+	z.NetProfit = z.GrossProfit - expenses
+
+	if z.CashBalance, err = s.cashBalanceAsOf(ctx, date, false); err != nil {
+		return ZReport{}, err
+	}
+
+	low, err := s.LowStock(ctx)
+	if err != nil {
+		return ZReport{}, err
+	}
+	z.LowStock = int64(len(low))
+	return z, nil
+}
+
+// SalesDaily یک ردیف فروش روزانه
 type SalesDaily struct {
 	Date  string `json:"date"`
 	Count int64  `json:"count"`

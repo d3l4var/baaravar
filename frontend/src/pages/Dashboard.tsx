@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, rial, type LowStockAlert, type PnL, type StockRow } from '../api'
+import { api, rial, type LowStockAlert, type PnL, type StockRow, type ZReport } from '../api'
+import { todayISO, gregorianToJalali } from '../jalali'
 
 export default function Dashboard() {
   const [pnl, setPnl] = useState<PnL | null>(null)
@@ -9,6 +10,8 @@ export default function Dashboard() {
   const [alertMsg, setAlertMsg] = useState<string | null>(null)
   const [alertBusy, setAlertBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [z, setZ] = useState<ZReport | null>(null)
+  const [zBusy, setZBusy] = useState(false)
 
   useEffect(() => {
     Promise.all([api.pnl(), api.lowStock(), api.trialBalance(), api.alerts()])
@@ -21,6 +24,18 @@ export default function Dashboard() {
       })
       .catch((e: Error) => setError(e.message))
   }, [])
+
+  async function openZReport() {
+    setZBusy(true)
+    setError(null)
+    try {
+      setZ(await api.zReport(todayISO()))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setZBusy(false)
+    }
+  }
 
   if (error) return <div className="alert error">{error}</div>
   if (!pnl) return <div className="muted">در حال بارگذاری…</div>
@@ -43,6 +58,42 @@ export default function Dashboard() {
           بهای موقت حل‌نشده: {rial(pnl.provisionalCost)} — تا تسویه کسری، بستن دوره مجاز نیست.
         </div>
       )}
+
+      <section className="panel">
+        <div className="row no-print" style={{ justifyContent: 'space-between' }}>
+          <h2>گزارش پایان روز</h2>
+          <button className="primary" disabled={zBusy} onClick={openZReport}>
+            {zBusy ? 'در حال تهیه…' : 'تهیه گزارش امروز'}
+          </button>
+        </div>
+        {z && (
+          <div className="print-area">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>گزارش پایان روز — {gregorianToJalali(z.date)}</strong>
+              <button className="ghost no-print" onClick={() => window.print()}>
+                چاپ
+              </button>
+            </div>
+            <table>
+              <tbody>
+                <tr><td>تعداد فاکتور فروش</td><td>{z.salesCount}</td></tr>
+                <tr><td>جمع فروش (با مالیات)</td><td>{rial(z.salesTotal)}</td></tr>
+                <tr><td>دریافتی نقدی</td><td>{rial(z.cashReceived)}</td></tr>
+                <tr><td>فروش نسیه</td><td>{rial(z.creditTotal)}</td></tr>
+                <tr><td>تعداد برگشت</td><td>{z.returnsCount}</td></tr>
+                <tr><td>مبلغ برگشت</td><td>{rial(z.returnsTotal)}</td></tr>
+                <tr><td>درآمد خالص</td><td>{rial(z.revenue)}</td></tr>
+                <tr><td>بهای تمام‌شده</td><td>{rial(z.cogs)}</td></tr>
+                <tr><td>سود ناخالص</td><td>{rial(z.grossProfit)}</td></tr>
+                <tr><td>هزینه‌های روز</td><td>{rial(z.expenses)}</td></tr>
+                <tr><td><strong>سود خالص روز</strong></td><td><strong>{rial(z.netProfit)}</strong></td></tr>
+                <tr><td>مانده صندوق‌ها</td><td>{rial(z.cashBalance)}</td></tr>
+                <tr><td>کالاهای زیر حداقل موجودی</td><td>{z.lowStock}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="panel">
         <h2>هشدار کاهش موجودی</h2>

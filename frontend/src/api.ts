@@ -665,6 +665,8 @@ export const api = {
     request<Contact[]>(`/api/contacts${role ? `?role=${role}` : ''}`),
   contactBalance: (id: string) =>
     request<ContactBalance>(`/api/contacts/${id}/balance`),
+  zReport: (date?: string) =>
+    request<ZReport>(`/api/reports/z-report?date=${date ?? ''}`),
   cashFlow: (from?: string, to?: string) =>
     request<CashFlowReport>(
       `/api/reports/cash-flow?from=${from ?? ''}&to=${to ?? ''}`,
@@ -710,4 +712,21 @@ export interface CashFlowReport {
   netChange: number
   openingCash: number
   closingCash: number
+}
+
+export interface ZReport {
+  date: string
+  salesCount: number
+  salesTotal: number
+  cashReceived: number
+  creditTotal: number
+  returnsCount: number
+  returnsTotal: number
+  revenue: number
+  cogs: number
+  grossProfit: number
+  expenses: number
+  netProfit: number
+  cashBalance: number
+  lowStock: number
 }
