@@ -94,7 +94,7 @@ export default function Stocktake() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
-          <button className="primary" disabled={busy} onClick={createTake}>
+          <button title="عکس فوری از موجودی می‌گیرد تا مقادیر شمارش‌شده را وارد کنید" className="primary" disabled={busy} onClick={createTake}>
             {busy ? 'در حال ساخت…' : 'شمارش جدید'}
           </button>
         </div>
@@ -149,7 +149,7 @@ export default function Stocktake() {
                 چاپ برگه
               </button>
               {isDraft && (
-                <button className="primary" disabled={busy} onClick={postTake}>
+                <button title="برای هر مغایرت سند تعدیل انبار صادر می‌کند؛ پس از این قابل ویرایش نیست" className="primary" disabled={busy} onClick={postTake}>
                   {busy ? 'در حال قطعی‌سازی…' : 'قطعی‌سازی و صدور سند'}
                 </button>
               )}

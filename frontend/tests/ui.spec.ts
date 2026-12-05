@@ -3,6 +3,18 @@ import { expect, test } from '@playwright/test'
 // آزمون دود رابط کاربری: رندر واقعی React، ناوبری، و مسیرهای اصلی.
 // داده‌های نمایشی با scripts/demo ساخته می‌شوند.
 
+// راهنمای اولین اجرا در همهٔ آزمون‌ها بسته است تا با کلیک‌ها تداخل نکند؛
+// آزمون اختصاصی راهنما خودش آن را باز می‌کند.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('baravar.onboarding.v1', 'done')
+    } catch {
+      /* noop */
+    }
+  })
+})
+
 test('صفحه اصلی رندر می‌شود و ناوبری کامل است', async ({ page }) => {
   await page.goto('/')
 
@@ -586,4 +598,32 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
   // در فهرست، وضعیت قطعی است
   const list = page.locator('section.panel', { hasText: 'سندهای شمارش' })
   await expect(list.locator('tbody tr').first()).toContainText('قطعی')
+})
+
+test('راهنمای شروع در اولین اجرا نمایش داده می‌شود', async ({ page }) => {
+  // ?onboarding=1 راهنما را حتی پس از یک‌بار دیدن دوباره باز می‌کند
+  await page.goto('/?onboarding=1')
+
+  const modal = page.locator('.modal')
+  await expect(modal).toBeVisible({ timeout: 10000 })
+  await expect(modal).toContainText('به بارآور خوش آمدید')
+
+  // پیمایش مراحل
+  await modal.getByRole('button', { name: 'بعدی' }).click()
+  await expect(modal).toContainText('کالاها را وارد کنید')
+  await modal.getByRole('button', { name: 'بعدی' }).click()
+  await expect(modal).toContainText('موجودی و خرید')
+
+  // پرش به صفحهٔ مرتبط و بسته‌شدن راهنما
+  await modal.getByRole('button', { name: 'رفتن به خرید' }).click()
+  await expect(modal).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'ثبت فاکتور خرید' })).toBeVisible()
+
+  // بار بعد (بدون پارامتر) دیگر نمایش داده نمی‌شود
+  await page.goto('/')
+  await expect(page.locator('.modal')).toBeHidden()
+
+  // دکمهٔ راهنما در سرصفحه آن را باز می‌کند
+  await page.getByRole('button', { name: 'راهنما', exact: true }).click()
+  await expect(page.locator('.modal')).toBeVisible()
 })

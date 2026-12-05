@@ -62,7 +62,7 @@ export default function Dashboard() {
       <section className="panel">
         <div className="row no-print" style={{ justifyContent: 'space-between' }}>
           <h2>گزارش پایان روز</h2>
-          <button className="primary" disabled={zBusy} onClick={openZReport}>
+          <button title="خلاصهٔ امروز: تعداد فاکتور، نقدی، نسیه، سود روز و مانده صندوق — قابل چاپ" className="primary" disabled={zBusy} onClick={openZReport}>
             {zBusy ? 'در حال تهیه…' : 'تهیه گزارش امروز'}
           </button>
         </div>
@@ -98,7 +98,7 @@ export default function Dashboard() {
       <section className="panel">
         <h2>هشدار کاهش موجودی</h2>
         <div className="row no-print">
-          <button
+          <button title="اعلان‌های کمبود موجودی را با موجودی فعلی همگام می‌کند"
             className="ghost"
             disabled={alertBusy}
             onClick={async () => {

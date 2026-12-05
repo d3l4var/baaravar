@@ -327,7 +327,7 @@ export default function Products() {
               <option value="moving_average">میانگین موزون متحرک</option>
               <option value="fifo">اولین صادره از اولین وارده (FIFO)</option>
             </select>
-            <button className="primary" type="submit" disabled={busy}>
+            <button title="کالای جدید را با واحد پایه و قیمت فروش ثبت می‌کند" className="primary" type="submit" disabled={busy}>
               {busy ? 'در حال ثبت…' : 'ثبت کالا'}
             </button>
           </div>

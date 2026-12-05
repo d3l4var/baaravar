@@ -12,6 +12,7 @@ import Settings from './pages/Settings'
 import Reports from './pages/Reports'
 import { todayJalali } from './jalali'
 import ErrorBoundary from './ErrorBoundary'
+import Onboarding, { shouldShowOnboarding } from './components/Onboarding'
 
 type Tab =
   | 'dashboard'
@@ -42,6 +43,15 @@ const TABS: { id: Tab; label: string }[] = [
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
+  const [showHelp, setShowHelp] = useState<boolean>(() => {
+    // ?onboarding=1 برای نمایش دوباره (دمو و آزمون)
+    try {
+      if (new URLSearchParams(window.location.search).has('onboarding')) return true
+    } catch {
+      /* noop */
+    }
+    return shouldShowOnboarding()
+  })
 
   return (
     <div className="app">
@@ -53,6 +63,13 @@ export default function App() {
         <div className="today" title="تاریخ امروز (شمسی)">
           {todayJalali()}
         </div>
+        <button
+          className="tab help"
+          onClick={() => setShowHelp(true)}
+          title="راهنمای شروع و آموزش گام‌به‌گام"
+        >
+          راهنما
+        </button>
         <nav className="tabs">
           {TABS.map((t) => (
             <button
@@ -81,6 +98,10 @@ export default function App() {
         {tab === 'reports' && <Reports />}
         </ErrorBoundary>
       </main>
+
+      {showHelp && (
+        <Onboarding onNavigate={(t) => setTab(t as Tab)} onClose={() => setShowHelp(false)} />
+      )}
     </div>
   )
 }

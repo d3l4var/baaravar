@@ -347,7 +347,7 @@ export default function Sales() {
                 مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
                 {paid === null && ' — پیش‌فرض: نقدی کامل'}
               </div>
-              <button className="primary" disabled={busy} onClick={finish}>
+              <button title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)" className="primary" disabled={busy} onClick={finish}>
                 {busy ? 'در حال ثبت…' : 'ثبت فاکتور'}
               </button>
             </div>

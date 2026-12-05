@@ -277,7 +277,7 @@ export default function Purchases() {
                 />
               </label>
               <div className="muted">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
-              <button className="primary" disabled={busy} onClick={finish}>
+              <button title="فاکتور خرید را قطعی می‌کند: انبار، بدهی تأمین‌کننده و سند حسابداری" className="primary" disabled={busy} onClick={finish}>
                 {busy ? 'در حال ثبت…' : 'ثبت خرید'}
               </button>
             </div>
