@@ -217,8 +217,8 @@ test('گزارش فروش خالص به تفکیک کالا', async ({ page }) =
   await expect(panel).toBeVisible()
   const row = panel.locator('table tbody tr').first()
   await expect(row).toBeVisible()
-  await expect(row).toContainText('SKU-')
-  // وضعیت بهای تمام‌شده باید یکی از سه حالت باشد
+  // ردیف باید مبلغ ریالی و نشان وضعیت بهای تمام‌شده داشته باشد
+  await expect(row).toContainText('ریال')
   await expect(row.locator('.badge')).toBeVisible()
 })
 
@@ -256,8 +256,8 @@ test('گردش کالا با مانده تجمعی', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها' }).click()
 
-  // کارت کالا را باز می‌کنیم و از پنل جزئیات «گردش کالا» را می‌زنیم
-  await page.locator('.pcard').first().click()
+  // کارت کالای نمایشی (دارای گردش) را باز می‌کنیم و «گردش کالا» را می‌زنیم
+  await page.locator('.pcard', { hasText: 'SKU-DEMO-1' }).first().click()
   await page.locator('section.panel', { hasText: 'جزئیات کالا' })
     .getByRole('button', { name: 'گردش کالا' })
     .click()
@@ -292,7 +292,7 @@ test('سربرگ فاکتور و حالت چاپ', async ({ page }) => {
   await page.getByRole('button', { name: 'فاکتورها' }).click()
 
   await page.locator('table tbody tr').first().click()
-  const panel = page.locator('section.print-area')
+  const panel = page.locator('.print-area')
   await expect(panel).toBeVisible()
   await expect(panel.locator('.shop-name')).toHaveText('فروشگاه من')
   await expect(panel).toContainText('مهر و امضای فروشنده')
@@ -469,7 +469,7 @@ test('چاپ فاکتور خرید با سربرگ فروشگاه', async ({ pag
   await page.getByRole('button', { name: 'فاکتورهای خرید' }).click()
   await page.locator('table tbody tr').first().click()
 
-  const panel = page.locator('section.print-area')
+  const panel = page.locator('.print-area')
   await expect(panel).toBeVisible()
   await expect(panel.locator('.shop-name')).toHaveText('فروشگاه من')
   await expect(panel).toContainText('فاکتور خرید')
@@ -592,11 +592,13 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
   const firstCount = detail.locator('tbody tr').first().locator('input.qty')
   await expect(firstCount).toBeVisible()
 
-  // کاهش شمارش اولین کالا → مغایرت منفی
+  // کاهش (یا افزایش، اگر موجودی صفر است) شمارش اولین کالا → مغایرت
   const current = Number(await firstCount.inputValue())
-  await firstCount.fill(String(Math.max(0, current - 1)))
+  const next = current > 0 ? current - 1 : current + 1
+  const expectedDiff = current > 0 ? '-1' : '+1'
+  await firstCount.fill(String(next))
   await firstCount.blur()
-  await expect(detail.locator('tbody tr').first()).toContainText('-1', { timeout: 10000 })
+  await expect(detail.locator('tbody tr').first()).toContainText(expectedDiff, { timeout: 10000 })
 
   await page.getByRole('button', { name: 'قطعی‌سازی و صدور سند' }).click()
   await expect(page.locator('.alert.ok')).toContainText('شمارش قطعی شد', { timeout: 20000 })
@@ -695,9 +697,9 @@ test('جست‌وجوی کالا با نام در فروش و افزودن از 
   const input = page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید')
   await input.fill('شکر')
 
-  const list = page.locator('ul.suggest')
+  const list = page.locator('.suggest-inline')
   await expect(list).toBeVisible({ timeout: 10000 })
-  const first = list.locator('li button').first()
+  const first = list.locator('.suggest-item').first()
   await expect(first).toContainText('شکر')
   await first.click()
 
@@ -773,11 +775,36 @@ test('فیلتر و حذف دسته‌بندی از چیپ‌ها', async ({ pag
   await expect(page.locator('.chip', { hasText: name })).toHaveCount(0)
 })
 
-test('زیرردیف نام فروشگاه در جدول فاکتورها', async ({ page }) => {
+test('جزئیات سند با کلیک در همان جدول باز می‌شود', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'فاکتورها', exact: true }).click()
 
+  // پیش از کلیک هیچ زیرردیفی نمایش داده نمی‌شود
+  await expect(page.locator('tr.sub-row')).toHaveCount(0)
+
+  const firstRow = page.locator('table tbody tr.clickable').first()
+  await expect(firstRow).toBeVisible({ timeout: 10000 })
+  await firstRow.click()
+
   const subRow = page.locator('tr.sub-row').first()
-  await expect(subRow).toBeVisible({ timeout: 10000 })
+  await expect(subRow).toBeVisible()
   await expect(subRow).toContainText('فروشگاه من')
+
+  // بستن با کلیک دوباره روی همان سند
+  await firstRow.click()
+  await expect(page.locator('tr.sub-row')).toHaveCount(0)
+})
+
+test('ورود اقلام خرید از صفحه‌گسترده', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'خرید', exact: true }).click()
+
+  const sheet = page.locator('textarea.sheet-input')
+  await sheet.fill('SKU-DEMO-1\t2\t50000')
+  await page.getByRole('button', { name: 'درج اقلام در فهرست' }).click()
+
+  await expect(page.getByText(/1 قلم از صفحه‌گسترده اضافه شد/)).toBeVisible({ timeout: 10000 })
+  const row = page.locator('table tbody tr', { hasText: 'شکر' }).first()
+  await expect(row).toBeVisible()
+  await expect(row.locator('input[type="number"]').first()).toHaveValue('2')
 })

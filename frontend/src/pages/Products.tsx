@@ -354,8 +354,8 @@ export default function Products() {
 
       <section className="panel">
         <h2>کالای جدید</h2>
-        <form onSubmit={createProduct} className="stack">
-          <div className="row">
+        <form onSubmit={createProduct} className="stack form-grid">
+          <div className="form-row">
             <input
               placeholder="کد کالا (SKU)"
               value={sku}
@@ -382,16 +382,9 @@ export default function Products() {
                 </option>
               ))}
             </select>
-            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-              <option value="">تأمین‌کننده پیش‌فرض…</option>
-              {suppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
           </div>
-          <div className="row">
+
+          <div className="form-row">
             <input
               placeholder="بارکد (اختیاری)"
               value={barcode}
@@ -404,6 +397,21 @@ export default function Products() {
               <option value="upc">UPC</option>
               <option value="code128">Code 128</option>
             </select>
+            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">تأمین‌کننده پیش‌فرض…</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <label className="inline-label">
+              تاریخ انقضا
+              <JalaliDateInput value={expiry} onChange={setExpiry} label="" />
+            </label>
+          </div>
+
+          <div className="form-row">
             <NumberPadInput
               label="قیمت فروش (ریال)"
               value={price}
@@ -411,10 +419,6 @@ export default function Products() {
               max={999999999}
               placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
             />
-            <label>
-              تاریخ انقضا (اختیاری):{' '}
-              <JalaliDateInput value={expiry} onChange={setExpiry} label="" />
-            </label>
             <NumberPadInput
               label="حداقل موجودی"
               value={minStock}
@@ -426,7 +430,12 @@ export default function Products() {
               <option value="moving_average">میانگین موزون متحرک</option>
               <option value="fifo">اولین صادره از اولین وارده (FIFO)</option>
             </select>
-            <button title="کالای جدید را با واحد پایه و قیمت فروش ثبت می‌کند" className="primary" type="submit" disabled={busy}>
+            <button
+              title="کالای جدید را با واحد پایه و قیمت فروش ثبت می‌کند"
+              className="primary"
+              type="submit"
+              disabled={busy}
+            >
               {busy ? 'در حال ثبت…' : 'ثبت کالا'}
             </button>
           </div>

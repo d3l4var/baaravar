@@ -59,6 +59,7 @@ export default function Invoices() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<DetailView | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const [shop, setShop] = useState({ name: 'فروشگاه من', phone: '', address: '' })
 
   function load(nextKind: Kind, q: string, drafts: boolean) {
@@ -267,7 +268,15 @@ export default function Invoices() {
                 <tr
                   key={r.id}
                   className="clickable"
-                  onClick={() => openDetail(r)}
+                  onClick={() => {
+                    if (expandedId === r.id) {
+                      setExpandedId(null)
+                      setDetail(null)
+                    } else {
+                      setExpandedId(r.id)
+                      void openDetail(r)
+                    }
+                  }}
                   title="نمایش جزئیات سند"
                 >
                   <td>{r.documentNo}</td>
@@ -282,101 +291,102 @@ export default function Invoices() {
                     </span>
                   </td>
                 </tr>,
-                // زیرردیف: نام فروشگاه صادرکنندهٔ سند
-                <tr key={`${r.id}-shop`} className="sub-row">
-                  <td colSpan={7}>
-                    <span className="shop-tag">🏪 {shop.name}</span>
-                    {shop.phone && <span className="muted"> · {shop.phone}</span>}
-                    {shop.address && <span className="muted"> · {shop.address}</span>}
-                  </td>
-                </tr>,
+                // زیرردیف جزئیات: فقط برای سند باز‌شده نمایش داده می‌شود
+                expandedId === r.id ? (
+                  <tr key={`${r.id}-detail`} className="sub-row">
+                    <td colSpan={7}>
+                      <div className="inline-detail print-area">
+                        <div className="row" style={{ justifyContent: 'space-between' }}>
+                          <h2 className="shop-name">{shop.name}</h2>
+                          <span className="row">
+                            <button
+                              className="ghost no-print"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setExpandedId(null)
+                                setDetail(null)
+                              }}
+                            >
+                              بستن
+                            </button>
+                            <button
+                              className="primary no-print"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                window.print()
+                              }}
+                            >
+                              چاپ
+                            </button>
+                          </span>
+                        </div>
+                        {shop.phone && <div className="muted">{shop.phone}</div>}
+                        {shop.address && <div className="muted">{shop.address}</div>}
+
+                        {detail && detail.documentNo === r.documentNo ? (
+                          <>
+                            <h2>
+                              {detail.title} {detail.documentNo}
+                            </h2>
+                            <div className="muted" style={{ margin: '6px 0' }}>
+                              تاریخ: {gregorianToJalali(detail.financialDate)} — {partyLabel}:{' '}
+                              {detail.party} — وضعیت: {STATUS_LABEL[detail.status] ?? detail.status}
+                            </div>
+                            <table className="inner">
+                              <thead>
+                                <tr>
+                                  <th>#</th>
+                                  <th>کالا</th>
+                                  <th>کد</th>
+                                  <th>مقدار</th>
+                                  <th>بهای واحد</th>
+                                  <th>تخفیف</th>
+                                  <th>جمع</th>
+                                  <th>برگشتی</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {detail.items.map((it, index) => (
+                                  <tr key={it.key}>
+                                    <td>{index + 1}</td>
+                                    <td>{it.productName}</td>
+                                    <td>{it.sku}</td>
+                                    <td>
+                                      {it.quantity} {it.unitName}
+                                    </td>
+                                    <td>{rial(it.unitPrice)}</td>
+                                    <td>{it.lineDiscount > 0 ? rial(it.lineDiscount) : '—'}</td>
+                                    <td>{rial(it.lineTotal)}</td>
+                                    <td>{it.returnedQuantity > 0 ? it.returnedQuantity : '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                            <div className="totals">
+                              <div>
+                                جمع کل: <strong>{rial(detail.total)}</strong>
+                              </div>
+                              <div>پرداختی: {rial(detail.paid)}</div>
+                              <div>مانده: {rial(detail.due)}</div>
+                            </div>
+                            <div className="invoice-sign">
+                              <div>مهر و امضای فروشنده</div>
+                              <div>امضای خریدار</div>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="muted">در حال بارگذاری…</div>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ) : null,
               ])}
             </tbody>
           </table>
         )}
       </section>
 
-      {detail && (
-        <section className="panel print-area">
-          <div className="invoice-head">
-            <div>
-              <h2 className="shop-name">{shop.name}</h2>
-              {shop.phone && <p className="muted">{shop.phone}</p>}
-              {shop.address && <p className="muted">{shop.address}</p>}
-            </div>
-            <div className="invoice-meta">
-              <div>
-                <strong>
-                  {detail.title} {detail.documentNo}
-                </strong>
-              </div>
-              <div>تاریخ: {gregorianToJalali(detail.financialDate)}</div>
-              <div>
-                {partyLabel}: {detail.party}
-              </div>
-              {detail.status === 'draft' && <div className="draft-mark">پیش‌نویس</div>}
-            </div>
-          </div>
-          <div className="row no-print" style={{ justifyContent: 'space-between' }}>
-            <h2>
-              {detail.title} {detail.documentNo}
-            </h2>
-            <div className="row">
-              <button className="ghost no-print" onClick={() => setDetail(null)}>
-                بستن
-              </button>
-              <button className="primary no-print" onClick={() => window.print()}>
-                چاپ
-              </button>
-            </div>
-          </div>
-          <p className="muted">
-            تاریخ: {gregorianToJalali(detail.financialDate)} — {partyLabel}: {detail.party} —
-            وضعیت: {STATUS_LABEL[detail.status] ?? detail.status}
-          </p>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>کالا</th>
-                <th>کد</th>
-                <th>مقدار</th>
-                <th>بهای واحد</th>
-                <th>تخفیف</th>
-                <th>جمع</th>
-                <th>برگشتی</th>
-              </tr>
-            </thead>
-            <tbody>
-              {detail.items.map((it, index) => (
-                <tr key={it.key}>
-                  <td>{index + 1}</td>
-                  <td>{it.productName}</td>
-                  <td>{it.sku}</td>
-                  <td>
-                    {it.quantity} {it.unitName}
-                  </td>
-                  <td>{rial(it.unitPrice)}</td>
-                  <td>{it.lineDiscount > 0 ? rial(it.lineDiscount) : '—'}</td>
-                  <td>{rial(it.lineTotal)}</td>
-                  <td>{it.returnedQuantity > 0 ? it.returnedQuantity : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="totals">
-            <div>
-              جمع کل: <strong>{rial(detail.total)}</strong>
-            </div>
-            <div>پرداختی: {rial(detail.paid)}</div>
-            <div>مانده: {rial(detail.due)}</div>
-          </div>
-          <div className="invoice-sign">
-            <div>مهر و امضای فروشنده</div>
-            <div>امضای خریدار</div>
-          </div>
-        </section>
-      )}
     </div>
   )
 }

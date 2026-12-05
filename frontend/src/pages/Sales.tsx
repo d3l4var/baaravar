@@ -32,7 +32,30 @@ export default function Sales() {
   const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const total = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
+  const [taxCfg, setTaxCfg] = useState({ enabled: false, rateBP: 0 })
+  useEffect(() => {
+    api
+      .settings()
+      .then((list) => {
+        const map: Record<string, string> = {}
+        for (const s of Array.isArray(list) ? list : []) map[`${s.category}.${s.key}`] = s.value
+        setTaxCfg({
+          enabled: map['tax.enabled'] === '1',
+          rateBP: Number(map['tax.rate_bp'] ?? 0) || 0,
+        })
+      })
+      .catch(() => undefined)
+  }, [])
+
+  const netTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  const taxTotal = taxCfg.enabled
+    ? cart.reduce((sum, l) => {
+        const net = l.quantity * l.unitPrice - l.lineDiscount
+        return sum + Math.round((net * taxCfg.rateBP) / 10000)
+      }, 0)
+    : 0
+  const total = netTotal + taxTotal
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
@@ -273,7 +296,7 @@ export default function Sales() {
     <div className="stack">
       <section className="panel">
         <h2>فروش سریع (بارکدخوان)</h2>
-        <form onSubmit={scan} className="row" style={{ position: 'relative' }}>
+        <form onSubmit={scan} className="row">
           <input
             ref={inputRef}
             autoFocus
@@ -290,26 +313,26 @@ export default function Sales() {
             }}
           />
           <button type="submit">افزودن</button>
-          {suggOpen && sugg.length > 0 && (
-            <ul className="suggest" role="listbox">
-              {sugg.map((m) => (
-                <li key={m.productId}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void addByMatch(m)
-                    }}
-                  >
-                    <span className="suggest-name">{m.name}</span>
-                    <span className="muted">
-                      {m.sku} · {m.unitName} · {m.hasPrice ? rial(m.salePrice) : 'بدون قیمت'}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
         </form>
+        {suggOpen && sugg.length > 0 && (
+          <div className="suggest-inline" role="listbox" aria-label="پیشنهاد کالا">
+            {sugg.map((m) => (
+              <button
+                key={m.productId}
+                type="button"
+                className="suggest-item"
+                onClick={() => {
+                  void addByMatch(m)
+                }}
+              >
+                <span className="suggest-name">{m.name}</span>
+                <span className="muted">
+                  {m.sku} · {m.unitName} · {m.hasPrice ? rial(m.salePrice) : 'بدون قیمت'}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="muted no-print">
           میان‌بر: F2 اسکن · F9 ثبت فاکتور · Esc پاک‌سازی · +/− مقدار سطر · Delete حذف سطر
         </div>
@@ -393,6 +416,14 @@ export default function Sales() {
             </table>
 
             <div className="totals">
+              <div>
+                مبلغ کالا: <strong>{rial(netTotal)}</strong>
+              </div>
+              {taxTotal > 0 && (
+                <div title={`نرخ ${(taxCfg.rateBP / 100).toFixed(2)}٪`}>
+                  مالیات: <strong>{rial(taxTotal)}</strong>
+                </div>
+              )}
               <div>
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>

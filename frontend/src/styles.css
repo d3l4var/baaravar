@@ -369,7 +369,16 @@ tr.clickable:hover {
   .topbar,
   .no-print,
   form,
-  .panel:not(.print-area) {
+  .panel:not(.print-area):not(:has(.print-area)) {
+    display: none !important;
+  }
+
+  /* در جدول فاکتورها فقط ردیف باز‌شده (دارای جزئیات) چاپ می‌شود */
+  table tbody tr:not(:has(.print-area)) {
+    display: none !important;
+  }
+
+  table thead {
     display: none !important;
   }
 
@@ -674,4 +683,141 @@ tr.sub-row td {
 
 .numpad button:hover {
   background: #eef2f7;
+}
+
+/* پیشنهاد درون‌پنل (فروش/خرید) */
+.suggest-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+}
+
+.suggest-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: start;
+  font-size: 0.85rem;
+}
+
+.suggest-item:hover,
+.suggest-item:focus-visible {
+  border-color: var(--accent, #14b8a6);
+  background: #ecfdf5;
+}
+
+/* ورود اقلام از صفحه‌گسترده */
+.sheet-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  resize: vertical;
+}
+
+.file-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  background: #f9fafb;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.file-btn input[type='file'] {
+  display: none;
+}
+
+/* جزئیات درون‌جدولی فاکتور */
+.inline-detail {
+  padding: 8px 4px;
+}
+
+table.inner {
+  margin: 8px 0;
+  font-size: 0.85rem;
+  background: #fff;
+}
+
+table.inner th,
+table.inner td {
+  padding: 4px 8px;
+}
+
+/* چینش سه‌سطری فرم کالای جدید با ارتفاع یکسان کنترل‌ها */
+.form-grid .form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  padding: 6px 0;
+  border-bottom: 1px dashed #eef2f7;
+}
+
+.form-grid .form-row:last-of-type {
+  border-bottom: 0;
+}
+
+.form-grid .form-row > input,
+.form-grid .form-row > select,
+.form-grid .form-row > button,
+.form-grid .form-row > .file-btn,
+.form-grid .form-row .numpad-input,
+.form-grid .form-row .numpad-toggle,
+.form-grid .form-row > label.inline-label > input {
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+
+.form-grid .form-row > button.primary {
+  padding: 0 18px;
+}
+
+.form-grid .form-row > input {
+  min-width: 140px;
+}
+
+.form-grid .form-row > input.grow {
+  flex: 1 1 220px;
+}
+
+.form-grid .form-row > select {
+  min-width: 150px;
+}
+
+.form-grid .form-row .numpad-field {
+  min-width: 190px;
+}
+
+.form-grid .form-row > label.inline-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.form-grid .form-row > label.inline-label > input {
+  min-width: 130px;
 }

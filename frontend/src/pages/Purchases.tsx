@@ -26,6 +26,8 @@ export default function Purchases() {
   const [barcode, setBarcode] = useState('')
   const [sugg, setSugg] = useState<ProductMatch[]>([])
   const [suggOpen, setSuggOpen] = useState(false)
+  const [sheetText, setSheetText] = useState('')
+  const [sheetBusy, setSheetBusy] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
   const [paid, setPaid] = useState(0)
   const [landedCost, setLandedCost] = useState(0)
@@ -96,7 +98,7 @@ export default function Purchases() {
     }
   }
 
-  async function addByMatch(m: ProductMatch) {
+  async function addByMatch(m: ProductMatch, qty = 1, price = 0) {
     try {
       const units = await api.productUnits(m.productId).catch(() => [] as ProductUnit[])
       const base = units.find((u) => u.id === m.productUnitRowId) ?? units.find((u) => u.isBase)
@@ -104,7 +106,11 @@ export default function Purchases() {
         const idx = prev.findIndex((l) => l.productId === m.productId)
         if (idx >= 0) {
           const next = [...prev]
-          next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 }
+          next[idx] = {
+            ...next[idx],
+            quantity: next[idx].quantity + qty,
+            unitPrice: price > 0 ? price : next[idx].unitPrice,
+          }
           return next
         }
         return [
@@ -115,9 +121,9 @@ export default function Purchases() {
             name: m.name,
             unitName: base?.unitName ?? m.unitName,
             units,
-            quantity: 1,
-            // قیمت خرید از قیمت فروش کالا استنباط نمی‌شود؛ کاربر آن را ویرایش می‌کند
-            unitPrice: 0,
+            quantity: qty,
+            // قیمت خرید از قیمت فروش کالا استنباط نمی‌شود؛ از فایل یا کاربر می‌آید
+            unitPrice: price > 0 ? price : 0,
             lineDiscount: 0,
           },
         ]
@@ -144,6 +150,55 @@ export default function Purchases() {
 
   function setPrice(productId: string, unitPrice: number) {
     setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, unitPrice } : l)))
+  }
+
+  // ورود اقلام از صفحه‌گسترده: هر سطر «کد/بارکد، مقدار، قیمت خرید»
+  // جداکنندهٔ تب (کپی از اکسل)، نقطه‌ویرگول یا ویرگول پذیرفته می‌شود.
+  async function importSheet(text: string) {
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    if (lines.length === 0) {
+      setError('متنی برای ورود وجود ندارد')
+      return
+    }
+    setSheetBusy(true)
+    setError(null)
+    setMessage(null)
+    let added = 0
+    const failed: string[] = []
+    try {
+      for (const line of lines) {
+        const delim = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ','
+        const cells = line.split(delim).map((c) => c.trim())
+        const key = cells[0] ?? ''
+        if (!key) continue
+        // سطر عنوان نادیده گرفته می‌شود
+        if (/^(sku|code|barcode|کد|بارکد|نام)$/i.test(key)) continue
+        const qty = Math.max(1, Math.trunc(Number((cells[1] ?? '1').replace(/[^\d.-]/g, '')) || 1))
+        const price = Math.max(0, Math.trunc(Number((cells[2] ?? '0').replace(/[^\d.-]/g, '')) || 0))
+
+        let m: ProductMatch | null = null
+        try {
+          m = await api.lookup(key)
+        } catch {
+          const list = await api.searchProducts(key).catch(() => [])
+          m = list.find((x) => x.sku === key) ?? list[0] ?? null
+        }
+        if (!m) {
+          failed.push(key)
+          continue
+        }
+        await addByMatch(m, qty, price)
+        added++
+      }
+      setMessage(
+        failed.length === 0
+          ? `${added} قلم از صفحه‌گسترده اضافه شد`
+          : `${added} قلم اضافه شد؛ پیدا نشد: ${failed.join('، ')}`,
+      )
+      setSheetText('')
+    } finally {
+      setSheetBusy(false)
+    }
   }
 
   function remove(productId: string) {
@@ -219,7 +274,7 @@ export default function Purchases() {
             </select>
           </label>
         </div>
-        <form onSubmit={scan} className="row" style={{ marginTop: 10, position: 'relative' }}>
+        <form onSubmit={scan} className="row" style={{ marginTop: 10 }}>
           <input
             ref={inputRef}
             className="grow"
@@ -235,23 +290,64 @@ export default function Purchases() {
             }}
           />
           <button type="submit">افزودن</button>
-          {suggOpen && sugg.length > 0 && (
-            <ul className="suggest" role="listbox">
-              {sugg.map((m) => (
-                <li key={m.productId}>
-                  <button type="button" onClick={() => void addByMatch(m)}>
-                    <span className="suggest-name">{m.name}</span>
-                    <span className="muted">
-                      {m.sku} · {m.unitName}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
         </form>
+        {suggOpen && sugg.length > 0 && (
+          <div className="suggest-inline" role="listbox" aria-label="پیشنهاد کالا">
+            {sugg.map((m) => (
+              <button
+                key={m.productId}
+                type="button"
+                className="suggest-item"
+                onClick={() => void addByMatch(m)}
+              >
+                <span className="suggest-name">{m.name}</span>
+                <span className="muted">
+                  {m.sku} · {m.unitName}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         {error && <div className="alert error">{error}</div>}
         {message && <div className="alert ok">{message}</div>}
+      </section>
+
+      <section className="panel" title="چسباندن سطرهای اکسل یا انتخاب فایل CSV/TSV">
+        <h2>ورود اقلام از اکسل / صفحه‌گسترده</h2>
+        <p className="muted">
+          سطرهای اکسل را کپی و اینجا بچسبانید یا فایل CSV ذخیره‌شده از اکسل را انتخاب کنید.
+          ترتیب ستون‌ها: کد کالا یا بارکد، مقدار، قیمت خرید (اختیاری).
+        </p>
+        <textarea
+          className="sheet-input"
+          rows={4}
+          placeholder={'6260102345674\t5\t12000\nSKU-DEMO-1\t3\t95000'}
+          value={sheetText}
+          onChange={(e) => setSheetText(e.target.value)}
+        />
+        <div className="row" style={{ marginTop: 8 }}>
+          <button
+            className="primary"
+            disabled={sheetBusy || sheetText.trim() === ''}
+            onClick={() => void importSheet(sheetText)}
+          >
+            {sheetBusy ? 'در حال درج…' : 'درج اقلام در فهرست'}
+          </button>
+          <label className="file-btn">
+            انتخاب فایل CSV/TSV
+            <input
+              type="file"
+              accept=".csv,.tsv,.txt,text/csv,text/plain"
+              onChange={async (e) => {
+                const f = e.target.files?.[0]
+                if (!f) return
+                const text = await f.text()
+                setSheetText(text)
+                e.target.value = ''
+              }}
+            />
+          </label>
+        </div>
       </section>
 
       <section className="panel">
