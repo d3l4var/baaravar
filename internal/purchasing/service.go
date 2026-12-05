@@ -241,16 +241,16 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot insert purchase return: %w", err)
 		}
 
-		var returnTotal, removedTotal int64
+		var returnTotal, removedTotal, returnTaxTotal int64
 		stockLines := make([]inventory.Line, 0, len(req.Items))
 		for _, ri := range req.Items {
 			var productID string
-			var quantity, returned, lineTotal int64
+			var quantity, returned, lineTotal, lineTax int64
 			if err := tx.QueryRowContext(ctx,
-				`SELECT product_id, quantity, returned_quantity, line_total
+				`SELECT product_id, quantity, returned_quantity, line_total, COALESCE(line_tax, 0)
 				   FROM purchase_items WHERE id = ? AND purchase_id = ?`,
 				ri.PurchaseItemID, req.PurchaseID).
-				Scan(&productID, &quantity, &returned, &lineTotal); err != nil {
+				Scan(&productID, &quantity, &returned, &lineTotal, &lineTax); err != nil {
 				if err == sql.ErrNoRows {
 					return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 						"قلم فاکتور خرید یافت نشد", ri.PurchaseItemID)
@@ -301,6 +301,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    "loc-main",
 				QuantityDelta: -ri.Quantity,
 			})
+			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی
+			taxShare, err := money.MulDiv(lineTax, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
+			returnTaxTotal += taxShare
 			returnTotal += returnAmount
 			removedTotal += issue.Amount
 		}
@@ -321,27 +327,45 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot update return total: %w", err)
 		}
 
-		// بدهی تأمین‌کننده به اندازه ارزش برگشتی کاهش می‌یابد؛ اگر ارزش برگشت
-		// از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان پیش‌پرداخت
-		// نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود تا دفتر معین با دفتر کل هم‌خوان بماند.
+		// بدهی تأمین‌کننده به اندازه مبلغ برگشت (کالا + مالیات) کاهش می‌یابد؛
+		// اگر از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان
+		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. مالیات ورودی (۲۲۰۰)
+		// نیز به همان نسبت معکوس می‌شود تا دارایی موهومی روی دفتر نماند.
+		returnTax := returnTaxTotal
+		returnGross := removedTotal + returnTax
+
 		applied := int64(0)
 		if dueTotal > 0 {
 			var err error
-			applied, err = s.applyReturnToPayable(ctx, tx, req.PurchaseID, removedTotal)
+			applied, err = s.applyReturnToPayable(ctx, tx, req.PurchaseID, returnGross)
 			if err != nil {
 				return err
 			}
 		}
-		excess := removedTotal - applied
+		excess := returnGross - applied
+
+		// تقسیم مالیات بین بخش تخصیص‌یافته و مازاد به نسبت مبلغ
+		appliedTax := int64(0)
+		if returnGross > 0 {
+			appliedTax, err = money.MulDiv(returnTax, applied, returnGross)
+			if err != nil {
+				return err
+			}
+		}
+		appliedGoods := applied - appliedTax
+		excessTax := returnTax - appliedTax
+		excessGoods := excess - excessTax
 
 		if applied > 0 {
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:            ev.EventID,
-				EventType:          "purchase.returned",
-				FinancialDate:      req.FinancialDate,
-				PeriodID:           period.ID,
-				Description:        "برگشت به تأمین‌کننده " + docNo,
-				Amounts:            accounting.Amounts{Amount: applied},
+				EventID:       ev.EventID,
+				EventType:     "purchase.returned",
+				FinancialDate: req.FinancialDate,
+				PeriodID:      period.ID,
+				Description:   "برگشت به تأمین‌کننده " + docNo,
+				Amounts: accounting.Amounts{
+					Amount: applied, Cost: appliedGoods, Tax: appliedTax,
+				},
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",
 			}); err != nil {
@@ -350,12 +374,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 		if excess > 0 {
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:            ev.EventID,
-				EventType:          "purchase.returned",
-				FinancialDate:      req.FinancialDate,
-				PeriodID:           period.ID,
-				Description:        "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
-				Amounts:            accounting.Amounts{Amount: excess},
+				EventID:       ev.EventID,
+				EventType:     "purchase.returned",
+				FinancialDate: req.FinancialDate,
+				PeriodID:      period.ID,
+				Description:   "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
+				Amounts: accounting.Amounts{
+					Amount: excess, Cost: excessGoods, Tax: excessTax,
+				},
 				Override:           map[string]string{"2101": "1401"},
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",

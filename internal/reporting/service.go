@@ -126,22 +126,30 @@ var cashFlowLabels = map[string]struct {
 	Section string
 	Label   string
 }{
+	// فروش و دریافت‌های نقدی
 	"sale.posted":             {"operating", "دریافت از فروش"},
-	"sale.cash_received":      {"operating", "دریافت از فروش"},
-	"customer.receipt":        {"operating", "دریافت از مشتریان"},
-	"customer.prepayment":     {"operating", "پیش‌دریافت مشتریان"},
-	"customer.credit_balance": {"operating", "برگشت وجه به مشتری"},
-	"purchase.posted":         {"operating", "پرداخت به تأمین‌کنندگان"},
-	"purchase.cash_paid":      {"operating", "پرداخت به تأمین‌کنندگان"},
-	"supplier.payment":        {"operating", "پرداخت به تأمین‌کنندگان"},
-	"supplier.prepayment":     {"operating", "پیش‌پرداخت تأمین‌کنندگان"},
-	"expense.recorded":        {"operating", "هزینه‌های عملیاتی"},
-	"stock.adjusted":          {"operating", "تعدیل موجودی (نقدی)"},
-	"capital.contributed":     {"financing", "آورده مالک"},
-	"owner.withdrawal":        {"financing", "برداشت مالک"},
-	"fiscal_period.closed":    {"", ""}, // انتقالی؛ در جریان نقدی نمی‌آید
-	"cash.transfer":           {"", ""}, // داخلی
-	"pos.settlement":          {"", ""}, // داخلی
+	"sale.credit_posted":      {"operating", "دریافت از فروش"},
+	"sale.cash_received":      {"operating", "دریافت هم‌زمان با فروش"},
+	"sale.returned":           {"operating", "برگشت وجه به مشتری"},
+	"sale.returned_credit":    {"operating", "بستانکاری مشتری از برگشت"},
+	"customer.credit_balance": {"operating", "بستانکاری مشتری"},
+	"cash.received":           {"operating", "دریافت نقدی (مشتری/سایر)"},
+	// خرید و پرداخت‌های نقدی
+	"purchase.posted":    {"operating", "پرداخت به تأمین‌کنندگان"},
+	"purchase.cash_paid": {"operating", "پرداخت هم‌زمان با خرید"},
+	"purchase.returned":  {"operating", "دریافت از تأمین‌کننده (برگشت خرید)"},
+	"cash.paid":          {"operating", "پرداخت نقدی (تأمین‌کننده/سایر)"},
+	"expense.recorded":   {"operating", "هزینه‌های عملیاتی"},
+	"stock.adjusted":     {"operating", "تعدیل موجودی (نقدی)"},
+	"inventory.revalued": {"operating", "تجدید ارزش‌گذاری موجودی"},
+	// تأمین مالی و انتقال‌های داخلی
+	"capital.contributed":  {"financing", "آورده مالک"},
+	"owner.withdrawal":     {"financing", "برداشت مالک"},
+	"fiscal_period.closed": {"", ""}, // انتقالی؛ در جریان نقدی نمی‌آید
+	"cash.transfer":        {"", ""}, // داخلی
+	"pos.settlement":       {"", ""}, // داخلی
+	"sale.cost_posted":     {"", ""}, // بدون اثر نقدی
+	"sale.return_cost":     {"", ""}, // بدون اثر نقدی
 }
 
 // CashFlow صورت جریان نقدی را با روش مستقیم از حرکت حساب‌های نقدی می‌سازد.

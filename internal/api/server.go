@@ -455,6 +455,7 @@ func (s *Server) handleCreateAdjustment(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, err)
 		return
 	}
+	s.syncAlerts(r.Context())
 	writeJSON(w, http.StatusCreated, res)
 }
 
@@ -850,12 +851,24 @@ func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"saleId": id, "documentNo": docNo})
 }
 
+// syncAlerts اعلان‌های کمبود موجودی را پس از عملیات اثرگذار بر انبار
+// به‌روزرسانی می‌کند. خطای این مرحله درخواست اصلی را ناموفق نمی‌کند.
+func (s *Server) syncAlerts(ctx context.Context) {
+	if s.alerts == nil {
+		return
+	}
+	if _, err := s.alerts.Sync(ctx); err != nil {
+		log.Printf("alerts: sync after operation failed: %v", err)
+	}
+}
+
 func (s *Server) handlePostSale(w http.ResponseWriter, r *http.Request) {
 	res, err := s.sales.PostDraft(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
+	s.syncAlerts(r.Context())
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -937,6 +950,7 @@ func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	s.syncAlerts(r.Context())
 	writeJSON(w, http.StatusCreated, res)
 }
 
@@ -1014,6 +1028,7 @@ func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	s.syncAlerts(r.Context())
 	writeJSON(w, http.StatusCreated, res)
 }
 
@@ -1066,6 +1081,7 @@ func (s *Server) handlePostPurchase(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	s.syncAlerts(r.Context())
 	writeJSON(w, http.StatusOK, res)
 }
 
