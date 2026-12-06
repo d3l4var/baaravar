@@ -119,8 +119,10 @@ type CashFlow struct {
 	ClosingCash int64          `json:"closingCash"`
 }
 
-// cashAccounts حساب‌های نقدی (صندوق، وجوه در راه، بانک)
-var cashAccounts = []string{"1101", "1103", "1104"}
+// cashAccountsSQL فهرست کد حساب‌های نقدی را از خود جدول cash_accounts
+// می‌خواند تا حساب‌های تازه‌ساخته (صندوق/بانک دوم به بعد) هم در گزارش‌ها
+// دیده شوند؛ پیش‌تر سه کد ثابت در کد نوشته شده بود.
+const cashAccountsSQL = `SELECT account_code FROM cash_accounts WHERE is_active = 1`
 
 // cashFlowLabels برچسب فارسی هر نوع رویداد و بخش آن
 var cashFlowLabels = map[string]struct {
@@ -160,7 +162,7 @@ func (s *Service) CashFlow(ctx context.Context, from, to string) (CashFlow, erro
 
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT je.source_event_type,
-		        COALESCE(SUM(CASE WHEN jl.account_code IN ('1101','1103','1104')
+		        COALESCE(SUM(CASE WHEN jl.account_code IN (`+cashAccountsSQL+`)
 		                          THEN jl.debit - jl.credit ELSE 0 END), 0)
 		   FROM journal_entries je
 		   JOIN journal_lines jl ON jl.journal_entry_id = je.id
@@ -245,7 +247,7 @@ func (s *Service) cashBalanceAsOf(ctx context.Context, date string, exclusive bo
 		   FROM journal_lines jl
 		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		  WHERE je.status = 'posted'
-		    AND jl.account_code IN ('1101','1103','1104')
+		    AND jl.account_code IN (`+cashAccountsSQL+`)
 		    AND je.financial_date `+op+` ?`, date).Scan(&bal); err != nil {
 		return 0, fmt.Errorf("cannot compute cash balance: %w", err)
 	}
@@ -455,7 +457,8 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	if days <= 0 {
 		days = 7
 	}
-	today := time.Now()
+	// تاریخ کاری محلی است؛ استفاده از UTC در ساعات بامداد یک روز اختلاف می‌دهد.
+	today := time.Now().In(time.Local)
 	limit := today.AddDate(0, 0, days).Format("2006-01-02")
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.id, p.sku, p.name, p.expiry_date,

@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -77,6 +78,15 @@ export default function Reports() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="گزارش‌ها"
+        steps={[
+      "بازهٔ تاریخ را انتخاب کنید؛ گزارش‌ها بر همان بازه محاسبه می‌شوند.",
+      "سود و زیان، ترازنامه، دفتر کل، جریان نقدی و فروش به تفکیک کالا در همین صفحه‌اند.",
+      "ترازنامه باید همیشه متوازن باشد؛ اگر نبود یعنی سندی ناقص ثبت شده است.",
+      "گزارش‌ها فقط‌خواندنی‌اند و هیچ سندی نمی‌سازند.",
+        ]}
+      />
       <section className="panel">
         <h2>صورت سود و زیان</h2>
         <table>

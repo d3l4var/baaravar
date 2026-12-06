@@ -25,6 +25,7 @@ type Contact struct {
 	Mobile     string   `json:"mobile,omitempty"`
 	NationalID string   `json:"nationalId,omitempty"`
 	Address    string   `json:"address,omitempty"`
+	Notes      string   `json:"notes,omitempty"`
 	Roles      []string `json:"roles"`
 }
 
@@ -37,6 +38,7 @@ type CreateRequest struct {
 	Mobile     string
 	NationalID string
 	Address    string
+	Notes      string
 }
 
 // Balance مانده مالی شخص
@@ -61,7 +63,7 @@ func New(db *sql.DB) *Service { return &Service{db: db} }
 // List اشخاص را با فیلتر نقش برمی‌گرداند (نقش خالی = همه).
 func (s *Service) List(ctx context.Context, role string) ([]Contact, error) {
 	query := `SELECT c.id, c.name, c.contact_type, COALESCE(c.phone, ''), COALESCE(c.mobile, ''),
-	                 COALESCE(c.national_id, ''), COALESCE(c.address, '')
+	                 COALESCE(c.national_id, ''), COALESCE(c.address, ''), COALESCE(c.notes, '')
 	            FROM contacts c
 	            WHERE c.is_active = 1`
 	args := []any{}
@@ -81,7 +83,7 @@ func (s *Service) List(ctx context.Context, role string) ([]Contact, error) {
 	for rows.Next() {
 		var c Contact
 		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.Phone, &c.Mobile,
-			&c.NationalID, &c.Address); err != nil {
+			&c.NationalID, &c.Address, &c.Notes); err != nil {
 			return nil, fmt.Errorf("cannot scan contact: %w", err)
 		}
 		out = append(out, c)
@@ -158,11 +160,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Contact, error
 	now := time.Now().UTC().UnixMilli()
 	id := ids.New("cnt")
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO contacts (id, name, contact_type, national_id, phone, mobile, address,
+		`INSERT INTO contacts (id, name, contact_type, national_id, phone, mobile, address, notes,
 		                       is_active, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
 		id, name, req.Type, nullIfEmpty(req.NationalID), nullIfEmpty(req.Phone),
-		nullIfEmpty(req.Mobile), nullIfEmpty(req.Address), now, now); err != nil {
+		nullIfEmpty(req.Mobile), nullIfEmpty(req.Address), nullIfEmpty(req.Notes), now, now); err != nil {
 		return Contact{}, fmt.Errorf("cannot insert contact: %w", err)
 	}
 	for i, role := range req.Roles {
@@ -195,6 +197,7 @@ type UpdateRequest struct {
 	Mobile     *string
 	NationalID *string
 	Address    *string
+	Notes      *string
 	Roles      []string
 }
 
@@ -239,7 +242,7 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Con
 		val *string
 	}{
 		{"phone", req.Phone}, {"mobile", req.Mobile},
-		{"national_id", req.NationalID}, {"address", req.Address},
+		{"national_id", req.NationalID}, {"address", req.Address}, {"notes", req.Notes},
 	} {
 		if f.val != nil {
 			sets = append(sets, f.col+" = ?")
@@ -318,17 +321,18 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // Get یک طرف حساب را با نقش‌هایش برمی‌گرداند.
 func (s *Service) Get(ctx context.Context, id string) (Contact, error) {
 	var c Contact
-	var phone, mobile, nationalID, address sql.NullString
+	var phone, mobile, nationalID, address, notes sql.NullString
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, contact_type, phone, mobile, national_id, address
+		`SELECT id, name, contact_type, phone, mobile, national_id, address, notes
 		   FROM contacts WHERE id = ? AND is_active = 1`, id).
-		Scan(&c.ID, &c.Name, &c.Type, &phone, &mobile, &nationalID, &address); err != nil {
+		Scan(&c.ID, &c.Name, &c.Type, &phone, &mobile, &nationalID, &address, &notes); err != nil {
 		if err == sql.ErrNoRows {
 			return Contact{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "طرف حساب یافت نشد", id)
 		}
 		return Contact{}, fmt.Errorf("cannot load contact: %w", err)
 	}
 	c.Phone, c.Mobile, c.NationalID, c.Address = phone.String, mobile.String, nationalID.String, address.String
+	c.Notes = notes.String
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT role_type FROM contact_roles WHERE contact_id = ? ORDER BY is_primary DESC, assigned_at`, id)
 	if err != nil {

@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -190,6 +191,15 @@ export default function Invoices() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="فاکتورها"
+        steps={[
+      "با دکمه‌های بالا بین فاکتورهای فروش و خرید جابه‌جا شوید.",
+      "روی هر سند کلیک کنید تا اقلام، جمع‌ها و بلوک امضا همان‌جا زیر ردیف باز شود.",
+      "دکمهٔ «چاپ» همان سند باز‌شده را با سربرگ فروشگاه چاپ می‌کند.",
+      "جست‌وجو بر اساس شماره سند یا نام طرف حساب کار می‌کند.",
+        ]}
+      />
       <section className="panel">
         <div className="row" style={{ marginBottom: 10 }}>
           <button
@@ -218,7 +228,7 @@ export default function Invoices() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <label>
+          <label className="check-chip">
             <input
               type="checkbox"
               checked={showDrafts}
@@ -226,7 +236,7 @@ export default function Invoices() {
                 setShowDrafts(e.target.checked)
                 load(kind, query, e.target.checked)
               }}
-            />{' '}
+            />
             نمایش پیش‌نویس‌ها
           </label>
           <button type="submit" disabled={loading}>

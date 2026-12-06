@@ -1,3 +1,5 @@
+import PageHelp from '../components/PageHelp'
+import AmountInput from '../components/AmountInput'
 import { useEffect, useState } from 'react'
 import { api, rial, type CashAccount, type ExpenseAccount, type ExpenseItem } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
@@ -79,6 +81,14 @@ export default function Expenses() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="هزینه‌ها"
+        steps={[
+      "هزینه را با مبلغ، تاریخ شمسی و شرح ثبت کنید؛ از صندوق یا بانک پرداخت می‌شود.",
+      "هزینه‌های عملیاتی در سود و زیان همان دوره کم می‌شوند.",
+      "فهرست پایین صفحه سابقهٔ هزینه‌ها را نشان می‌دهد.",
+        ]}
+      />
       <section className="panel">
         <h2>ثبت هزینه</h2>
         <form onSubmit={submit} className="stack">
@@ -105,14 +115,12 @@ export default function Expenses() {
             </label>
             <JalaliDateInput value={date} onChange={setDate} />
             <label>
-              مبلغ (ریال):{' '}
-              <input
-                type="number"
-                min={1}
-                step={1}
-                className="qty"
+              <AmountInput
                 value={amount}
-                onChange={(e) => setAmount(Number(e.target.value))}
+                onChange={setAmount}
+                max={999999999}
+                placeholder="مبلغ (ریال)"
+                ariaLabel="مبلغ هزینه"
               />
             </label>
           </div>

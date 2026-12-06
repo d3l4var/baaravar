@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -84,6 +85,15 @@ export default function Stocktake() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="انبارگردانی"
+        steps={[
+      "«شمارش جدید» عکس فوری از موجودی سیستم می‌گیرد.",
+      "مقدار شمارش‌شدهٔ هر کالا را وارد کنید؛ مغایرت رنگی نمایش داده می‌شود.",
+      "«قطعی‌سازی و صدور سند» برای هر مغایرت سند تعدیل انبار می‌سازد و دیگر قابل ویرایش نیست.",
+      "برگهٔ شمارش قابل چاپ است تا در انبار استفاده شود.",
+        ]}
+      />
       <section className="panel">
         <h2>انبارگردانی</h2>
         <div className="row no-print">

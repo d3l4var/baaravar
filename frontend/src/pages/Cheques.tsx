@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import { api, rial, type Cheque, type Contact } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
@@ -93,9 +94,23 @@ export default function Cheques() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="چک‌ها"
+        steps={[
+      "چک دریافتی (از مشتری) یا پرداختی (به تأمین‌کننده) را با مبلغ و سررسید ثبت کنید.",
+      "چک تا وصول، نقد محسوب نمی‌شود؛ فقط سند تعهد می‌خورد.",
+      "برای چک دریافتی «وصول» یا «برگشت» و برای چک پرداختی «تسویه» را بزنید.",
+      "چک‌های سررسیدگذشته با رنگ قرمز و برچسب «معوق» نمایش داده می‌شوند.",
+        ]}
+      />
       <section className="panel">
-        <h2>ثبت چک</h2>
-        <form onSubmit={create} className="stack">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>ثبت چک</h2>
+          <button className="primary" type="submit" form="cheque-create-form" disabled={busy}>
+            {busy ? 'در حال ثبت…' : 'ثبت چک'}
+          </button>
+        </div>
+        <form id="cheque-create-form" onSubmit={create} className="stack">
           <div className="row">
             <select
               value={direction}
@@ -140,14 +155,6 @@ export default function Cheques() {
               value={bankName}
               onChange={(e) => setBankName(e.target.value)}
             />
-            <button
-              className="primary"
-              type="submit"
-              disabled={busy}
-              title="چک را ثبت می‌کند؛ تا وصول/تسویه، نقد محسوب نمی‌شود"
-            >
-              {busy ? 'در حال ثبت…' : 'ثبت چک'}
-            </button>
           </div>
         </form>
         {error && <div className="alert error">{error}</div>}

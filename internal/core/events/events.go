@@ -38,6 +38,9 @@ const (
 	EventTypeChequeCollected EventType = "cheque.collected"
 	EventTypeChequeBounced   EventType = "cheque.bounced"
 	EventTypeChequeSettled   EventType = "cheque.settled"
+	// تعدیل دستی مانده صندوق/بانک
+	EventTypeCashAdjustIncrease EventType = "cash.adjustment_increase"
+	EventTypeCashAdjustDecrease EventType = "cash.adjustment_decrease"
 
 	// رویدادهای هزینه
 	EventTypeExpenseRecorded EventType = "expense.recorded"
@@ -104,6 +107,7 @@ func (et EventType) IsValid() bool {
 		EventTypeCashTransfer, EventTypePOSSettlement,
 		EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
 		EventTypeChequeBounced, EventTypeChequeSettled,
+		EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease,
 		EventTypeExpenseRecorded,
 		EventTypeInventoryRevalued, EventTypeCostMethodChanged,
 		EventTypeFiscalPeriodClosed:
@@ -135,6 +139,8 @@ func (et EventType) AllowedEffects() []string {
 	case EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
 		EventTypeChequeBounced, EventTypeChequeSettled:
 		return []string{"cheque", "journal_entry"}
+	case EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease:
+		return []string{"cash_transaction", "journal_entry"}
 	case EventTypeCashPaid:
 		return []string{"cash_transaction", "payable_allocation", "journal_entry"}
 	case EventTypeExpenseRecorded:

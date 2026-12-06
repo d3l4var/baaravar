@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { setAccessToken } from './api'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
 import Invoices from './pages/Invoices'
@@ -13,7 +14,6 @@ import Settings from './pages/Settings'
 import Reports from './pages/Reports'
 import { todayJalali } from './jalali'
 import ErrorBoundary from './ErrorBoundary'
-import Onboarding, { shouldShowOnboarding } from './components/Onboarding'
 
 type Tab =
   | 'dashboard'
@@ -46,33 +46,37 @@ const TABS: { id: Tab; label: string }[] = [
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
-  const [showHelp, setShowHelp] = useState<boolean>(() => {
-    // ?onboarding=1 برای نمایش دوباره (دمو و آزمون)
-    try {
-      if (new URLSearchParams(window.location.search).has('onboarding')) return true
-    } catch {
-      /* noop */
-    }
-    return shouldShowOnboarding()
-  })
+  // کد دسترسی فقط وقتی لازم می‌شود که سرور با --host غیرمحلی و توکن اجرا شده باشد
+  const [needToken, setNeedToken] = useState(false)
+  const [tokenInput, setTokenInput] = useState('')
+  useEffect(() => {
+    const onUnauthorized = () => setNeedToken(true)
+    window.addEventListener('baravar:unauthorized', onUnauthorized)
+    return () => window.removeEventListener('baravar:unauthorized', onUnauthorized)
+  }, [])
+
+  // ساعت جاری برای نمایش تاریخ و ساعت در سرصفحه
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 30000)
+    return () => window.clearInterval(t)
+  }, [])
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
-          <span className="brand-name">بارآور</span>
-          <span className="brand-sub">حسابداری و مدیریت فروشگاه</span>
+        <div className="topbar-top">
+          <div className="brand">
+            <span className="brand-name">بارآور</span>
+            <span className="brand-sub">حسابداری و مدیریت فروشگاه</span>
+          </div>
+          <div className="today" title="تاریخ و ساعت">
+            <span className="today-date">{todayJalali()}</span>
+            <span className="today-time">
+              {String(now.getHours()).padStart(2, '0')}:{String(now.getMinutes()).padStart(2, '0')}
+            </span>
+          </div>
         </div>
-        <div className="today" title="تاریخ امروز (شمسی)">
-          {todayJalali()}
-        </div>
-        <button
-          className="tab help"
-          onClick={() => setShowHelp(true)}
-          title="راهنمای شروع و آموزش گام‌به‌گام"
-        >
-          راهنما
-        </button>
         <nav className="tabs">
           {TABS.map((t) => (
             <button
@@ -86,6 +90,35 @@ export default function App() {
         </nav>
       </header>
 
+      {needToken && (
+        <div className="modal-backdrop">
+          <form
+            className="modal"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!tokenInput.trim()) return
+              setAccessToken(tokenInput.trim())
+              setNeedToken(false)
+              window.location.reload()
+            }}
+          >
+            <h2>کد دسترسی</h2>
+            <p className="muted">
+              این نسخه روی شبکه اجرا شده است؛ برای دیدن داده‌ها کد دسترسی را وارد کنید.
+            </p>
+            <input
+              type="password"
+              autoFocus
+              placeholder="کد دسترسی"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+            />
+            <button className="primary" type="submit">
+              ورود
+            </button>
+          </form>
+        </div>
+      )}
       <main className="content">
         <ErrorBoundary>
         {tab === 'dashboard' && <Dashboard />}
@@ -102,10 +135,6 @@ export default function App() {
         {tab === 'reports' && <Reports />}
         </ErrorBoundary>
       </main>
-
-      {showHelp && (
-        <Onboarding onNavigate={(t) => setTab(t as Tab)} onClose={() => setShowHelp(false)} />
-      )}
     </div>
   )
 }

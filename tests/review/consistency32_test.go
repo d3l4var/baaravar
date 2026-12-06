@@ -17,7 +17,8 @@ func TestExpiringSoonReport(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
 
-	now := time.Now().UTC()
+	// تاریخ کاری محلی است؛ UTC در بامداد یک روز اختلاف ایجاد می‌کند.
+	now := time.Now().In(time.Local)
 	mk := func(sku, name string) string {
 		id := testsupport.CreateProduct(t, db, sku, name, "moving_average")
 		return id

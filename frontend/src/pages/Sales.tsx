@@ -1,8 +1,10 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useRef, useState } from 'react'
 import {
   api,
   rial,
   type Contact,
+  type ContactBalance,
   type ProductMatch,
   type ProductUnit,
   type SaleItemInput,
@@ -11,6 +13,7 @@ import {
 import { todayISO } from '../jalali'
 import { useBarcodeScanner } from '../useBarcodeScanner'
 import JalaliDateInput from '../components/JalaliDateInput'
+import NumberPadInput from '../components/NumberPadInput'
 
 interface CartLine extends SaleItemInput {
   name: string
@@ -41,6 +44,7 @@ export default function Sales() {
   const [quickName, setQuickName] = useState('')
   const [quickMobile, setQuickMobile] = useState('')
   const [quickBusy, setQuickBusy] = useState(false)
+  const [custBalance, setCustBalance] = useState<ContactBalance | null>(null)
 
   useEffect(() => {
     api
@@ -48,6 +52,18 @@ export default function Sales() {
       .then((list) => setCustomers(Array.isArray(list) ? list : []))
       .catch(() => setCustomers([]))
   }, [])
+
+  // مانده قبلی مشتری: با انتخاب مشتری خوانده می‌شود تا امکان تسویه همراه فاکتور باشد
+  useEffect(() => {
+    if (!customerId) {
+      setCustBalance(null)
+      return
+    }
+    api
+      .contactBalance(customerId)
+      .then(setCustBalance)
+      .catch(() => setCustBalance(null))
+  }, [customerId])
 
   async function createQuickCustomer() {
     if (!quickName.trim()) {
@@ -293,15 +309,24 @@ export default function Sales() {
     return () => window.removeEventListener('keydown', onKey)
   }, [cart, selected])
 
+  // بدهی قبلی مشتری (طلب فروشگاه) که با همین دریافت قابل تسویه است
+  const priorDebt = Math.max(custBalance?.net ?? 0, 0)
+  // سقف دریافتی: مبلغ فاکتور + بدهی قبلی (برای تسویه هم‌زمان)
+  const maxPaid = total + (customerId ? priorDebt : 0)
   // مبلغ دریافتی مؤثر: اگر کاربر مقداری وارد نکرده باشد، کل مبلغ نقد فرض می‌شود.
-  const effectivePaid = paid === null ? total : Math.min(paid, total)
+  const effectivePaid = paid === null ? total : Math.min(paid, maxPaid)
+  const priorSettle = Math.max(effectivePaid - total, 0)
 
   async function finish() {
     if (cart.length === 0) return
     // فروش نسیه (مانده > ۰) بدون مشتری ثبت نمی‌شود؛ به‌جای خطای سرور،
     // فرم سریع مشتری باز می‌شود.
-    if (effectivePaid < total && !customerId) {
-      setError('برای فروش نسیه یا پرداخت جزئی، مشتری را انتخاب یا ثبت کنید')
+    if ((effectivePaid < total || effectivePaid > total) && !customerId) {
+      setError(
+        effectivePaid > total
+          ? 'دریافت بیش از مبلغ فاکتور برای تسویه بدهی قبلی است؛ ابتدا مشتری را انتخاب کنید'
+          : 'برای فروش نسیه یا پرداخت جزئی، مشتری را انتخاب یا ثبت کنید',
+      )
       setQuickOpen(true)
       return
     }
@@ -320,13 +345,16 @@ export default function Sales() {
           unitPrice,
           lineDiscount,
         })),
-        paidTotal: Math.min(effectivePaid, total),
+        paidTotal: effectivePaid,
       })
       draftId = draft.saleId
       const result = await api.postSale(draft.saleId)
       setLastSale(result)
       setCart([])
       setPaid(null)
+      if (customerId) {
+        api.contactBalance(customerId).then(setCustBalance).catch(() => undefined)
+      }
       setMessage(`فاکتور ${result.documentNo} ثبت شد — ${rial(result.total)}`)
     } catch (err) {
       setError((err as Error).message)
@@ -345,6 +373,16 @@ export default function Sales() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="فروش"
+        steps={[
+      "بارکد را اسکن کنید یا نام/کد کالا را بنویسید؛ پیشنهادها زیر همان ورودی می‌آیند.",
+      "برای فروش نسیه یا پرداخت جزئی، مشتری را انتخاب یا با «مشتری جدید» ثبت کنید.",
+      "اگر مشتری بدهی قبلی دارد، با افزایش «دریافتی» می‌توانید همان‌جا بدهی را تسویه کنید.",
+      "میان‌برهای صندوق: F2 نشانگر را به فیلد بارکد برمی‌گرداند، F9 فاکتور را ثبت می‌کند، Esc کل سبد را پاک می‌کند، کلیدهای + و − مقدار سطر انتخاب‌شده را یکی کم یا زیاد می‌کنند و Delete همان سطر را از سبد حذف می‌کند.",
+        ]}
+        note="جمع سبد شامل مالیات است؛ مبلغ نمایش‌داده‌شده همان مبلغ سند است."
+      />
       <section className="panel">
         <h2>فروش سریع (بارکدخوان)</h2>
         <form onSubmit={scan} className="row">
@@ -384,9 +422,6 @@ export default function Sales() {
             ))}
           </div>
         )}
-        <div className="muted no-print">
-          میان‌بر: F2 اسکن · F9 ثبت فاکتور · Esc پاک‌سازی · +/− مقدار سطر · Delete حذف سطر
-        </div>
         {error && <div className="alert error">{error}</div>}
         {message && <div className="alert ok">{message}</div>}
       </section>
@@ -439,13 +474,11 @@ export default function Sales() {
                       )}
                     </td>
                     <td>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="qty"
+                      <NumberPadInput
                         value={l.unitPrice}
-                        onChange={(e) => setPrice(l.productId, Number(e.target.value))}
+                        onChange={(v) => setPrice(l.productId, v)}
+                        max={999999999}
+                        placeholder="قیمت واحد"
                       />
                       <button
                         className="ghost"
@@ -479,17 +512,13 @@ export default function Sales() {
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
               <JalaliDateInput value={date} onChange={setDate} />
-              <label>
-                دریافتی:{' '}
-                <input
-                  type="number"
-                  min={0}
-                  max={total}
-                  className="qty"
-                  value={effectivePaid}
-                  onChange={(e) => setPaid(Number(e.target.value))}
-                />
-              </label>
+              <NumberPadInput
+                label="دریافتی (ریال)"
+                value={effectivePaid}
+                onChange={setPaid}
+                max={maxPaid}
+                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+              />
               <label>
                 مشتری:{' '}
                 <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
@@ -531,6 +560,16 @@ export default function Sales() {
                   >
                     {quickBusy ? 'در حال ثبت…' : 'ثبت و انتخاب'}
                   </button>
+                </div>
+              )}
+              {customerId && priorDebt > 0 && (
+                <div className="muted" title="طلب فروشگاه از این مشتری پیش از این فاکتور">
+                  بدهی قبلی مشتری: <strong>{rial(priorDebt)}</strong>
+                </div>
+              )}
+              {priorSettle > 0 && (
+                <div className="muted" title="بخشی از دریافتی که صرف تسویه بدهی قبلی می‌شود">
+                  تسویه بدهی قبلی: <strong>{rial(priorSettle)}</strong>
                 </div>
               )}
               <div className="muted">

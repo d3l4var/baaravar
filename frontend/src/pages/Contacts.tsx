@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import { api, rial, type Contact, type ContactBalance } from '../api'
 
@@ -24,6 +25,7 @@ export default function Contacts() {
   const [eMobile, setEMobile] = useState('')
   const [eNationalId, setENationalId] = useState('')
   const [eAddress, setEAddress] = useState('')
+  const [eNotes, setENotes] = useState('')
 
   // فرم شخص جدید
   const [name, setName] = useState('')
@@ -33,6 +35,7 @@ export default function Contacts() {
   const [mobile, setMobile] = useState('')
   const [nationalId, setNationalId] = useState('')
   const [address, setAddress] = useState('')
+  const [notes, setNotes] = useState('')
 
   function reload() {
     api
@@ -73,6 +76,7 @@ export default function Contacts() {
         mobile: mobile.trim() || undefined,
         nationalId: nationalId.trim() || undefined,
         address: address.trim() || undefined,
+        notes: notes.trim() || undefined,
       })
       setMessage(`«${name.trim()}» ثبت شد`)
       setName('')
@@ -80,6 +84,7 @@ export default function Contacts() {
       setMobile('')
       setNationalId('')
       setAddress('')
+      setNotes('')
       setRoles(['customer'])
       reload()
     } catch (err) {
@@ -98,6 +103,7 @@ export default function Contacts() {
     setEMobile(c.mobile ?? '')
     setENationalId(c.nationalId ?? '')
     setEAddress(c.address ?? '')
+    setENotes(c.notes ?? '')
     void loadBalance(c.id)
   }
 
@@ -126,6 +132,7 @@ export default function Contacts() {
         mobile: eMobile.trim(),
         nationalId: eNationalId.trim(),
         address: eAddress.trim(),
+        notes: eNotes.trim(),
       })
       setSelected(c)
       setMessage(`«${c.name}» به‌روز شد`)
@@ -165,10 +172,30 @@ export default function Contacts() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="طرف حساب‌ها"
+        steps={[
+      "طرف حساب را با نام، نوع (حقیقی/حقوقی) و نقش (مشتری/تأمین‌کننده) ثبت کنید.",
+      "چیپ‌های بالای جدول فهرست را بر اساس نقش گروه‌بندی می‌کنند.",
+      "با کلیک روی هر ردیف، پنل ویرایش باز می‌شود: اطلاعات، نقش‌ها، مانده و حذف.",
+      "حذف، طرف حساب را غیرفعال می‌کند؛ اسناد گذشته دست‌نخورده می‌مانند.",
+        ]}
+      />
       <section className="panel">
-        <h2>طرف حساب جدید</h2>
-        <form onSubmit={createContact} className="stack">
-          <div className="row">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>طرف حساب جدید</h2>
+          <button
+            className="primary"
+            type="submit"
+            form="contact-create-form"
+            disabled={busy}
+            title="ثبت طرف حساب جدید"
+          >
+            {busy ? 'در حال ثبت…' : 'ثبت'}
+          </button>
+        </div>
+        <form id="contact-create-form" onSubmit={createContact} className="stack form-grid">
+          <div className="form-row">
             <input
               className="grow"
               placeholder="نام شخص یا فروشگاه"
@@ -189,21 +216,28 @@ export default function Contacts() {
               value={mobile}
               onChange={(e) => setMobile(e.target.value)}
             />
+          </div>
+          <div className="form-row">
             <input
               placeholder="کد ملی (اختیاری)"
+              dir="ltr"
               value={nationalId}
               onChange={(e) => setNationalId(e.target.value)}
             />
-          </div>
-          <div className="row">
             <input
               className="grow"
               placeholder="نشانی (اختیاری)"
               value={address}
               onChange={(e) => setAddress(e.target.value)}
             />
+            <input
+              className="grow"
+              placeholder="توضیحات (اختیاری)"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
           </div>
-          <div className="row">
+          <div className="form-row">
             {Object.entries(ROLE_LABEL).map(([role, label]) => (
               <label key={role}>
                 <input
@@ -214,9 +248,6 @@ export default function Contacts() {
                 {label}
               </label>
             ))}
-            <button className="primary" type="submit" disabled={busy}>
-              {busy ? 'در حال ثبت…' : 'ثبت'}
-            </button>
           </div>
         </form>
         {error && <div className="alert error">{error}</div>}
@@ -345,6 +376,12 @@ export default function Contacts() {
                 placeholder="نشانی"
                 value={eAddress}
                 onChange={(e) => setEAddress(e.target.value)}
+              />
+              <input
+                className="grow"
+                placeholder="توضیحات"
+                value={eNotes}
+                onChange={(e) => setENotes(e.target.value)}
               />
             </div>
             <div className="row">

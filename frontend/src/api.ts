@@ -115,6 +115,12 @@ export interface CashAccount {
   accountCode: string
   balance: number
   isActive: boolean
+  accountNo?: string
+  bankName?: string
+  branch?: string
+  iban?: string
+  cardNo?: string
+  notes?: string
 }
 
 export interface CashResult {
@@ -392,6 +398,7 @@ export interface Contact {
   mobile?: string
   nationalId?: string
   address?: string
+  notes?: string
 }
 
 export interface ContactBalance {
@@ -420,15 +427,42 @@ export interface SaleItemInput {
 
 const REQUEST_TIMEOUT_MS = 20_000
 
+// کد دسترسی فقط در حالت --host غیرمحلی لازم است؛ در حالت معمول خالی است.
+const TOKEN_KEY = 'baravar.token'
+
+export function getAccessToken(): string {
+  try {
+    return window.sessionStorage.getItem(TOKEN_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAccessToken(token: string) {
+  try {
+    window.sessionStorage.setItem(TOKEN_KEY, token)
+  } catch {
+    // حافظهٔ مرورگر در دسترس نیست؛ کاربر باید دوباره کد را وارد کند
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // بدون مهلت، درخواست معلق رابط کاربری را قفل می‌کند
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const token = getAccessToken()
   const res = await fetch(path, {
     signal: controller.signal,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     ...init,
   }).finally(() => clearTimeout(timer))
+  if (res.status === 401) {
+    window.dispatchEvent(new Event('baravar:unauthorized'))
+    throw new Error('کد دسترسی نامعتبر است')
+  }
   if (res.status === 204) {
     return undefined as T
   }
@@ -491,6 +525,48 @@ export const api = {
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
   cashAccounts: () => request<CashAccount[]>('/api/cash/accounts'),
+  createCashAccount: (payload: {
+    name: string
+    accountType: string
+    accountNo?: string
+    bankName?: string
+    branch?: string
+    iban?: string
+    cardNo?: string
+    notes?: string
+  }) =>
+    request<CashAccount>('/api/cash/accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCashAccount: (
+    id: string,
+    payload: {
+      name?: string
+      accountType?: string
+      isActive?: boolean
+      accountNo?: string
+      bankName?: string
+      branch?: string
+      iban?: string
+      cardNo?: string
+      notes?: string
+    },
+  ) =>
+    request<CashAccount>(`/api/cash/accounts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteCashAccount: (id: string) =>
+    request<void>(`/api/cash/accounts/${id}`, { method: 'DELETE' }),
+  adjustCashBalance: (
+    id: string,
+    payload: { actualBalance: number; reason?: string; financialDate: string },
+  ) =>
+    request<CashAccount>(`/api/cash/accounts/${id}/balance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   receipt: (payload: {
     cashAccountId: string
     contactId?: string
@@ -707,6 +783,7 @@ export const api = {
     mobile?: string
     nationalId?: string
     address?: string
+    notes?: string
   }) =>
     request<{ id: string; name: string; roles: string[] }>('/api/contacts', {
       method: 'POST',
@@ -724,6 +801,7 @@ export const api = {
       mobile?: string
       nationalId?: string
       address?: string
+      notes?: string
       roles?: string[]
     },
   ) =>

@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useRef, useState } from 'react'
 import {
   api,
@@ -11,6 +12,7 @@ import {
 import { todayISO } from '../jalali'
 import { useBarcodeScanner } from '../useBarcodeScanner'
 import JalaliDateInput from '../components/JalaliDateInput'
+import NumberPadInput from '../components/NumberPadInput'
 
 interface CartLine extends SaleItemInput {
   name: string
@@ -28,6 +30,8 @@ export default function Purchases() {
   const [suggOpen, setSuggOpen] = useState(false)
   const [sheetText, setSheetText] = useState('')
   const [sheetBusy, setSheetBusy] = useState(false)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
   const [paid, setPaid] = useState(0)
   const [landedCost, setLandedCost] = useState(0)
@@ -259,12 +263,25 @@ export default function Purchases() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="خرید"
+        steps={[
+      "تأمین‌کننده را انتخاب کنید، سپس کالا را با بارکد یا نام جست‌وجو و اضافه کنید.",
+      "قیمت خرید هر قلم را وارد کنید؛ «هزینه جانبی» (حمل/بیمه) در بهای تمام‌شده سرشکن می‌شود.",
+      "برای ورود گروهی، بخش «ورود اقلام از اکسل» را باز کنید و سطرها را بچسبانید یا فایل را رها کنید.",
+      "«پرداختی نقدی» کمتر از جمع، بدهی تأمین‌کننده می‌سازد.",
+        ]}
+        note="ترتیب ستون‌های اکسل: کد یا بارکد، مقدار، قیمت خرید."
+      />
       <section className="panel">
-        <h2>ثبت فاکتور خرید</h2>
-        <div className="row">
-          <label>
-            تأمین‌کننده:{' '}
-            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>ثبت فاکتور خرید</h2>
+          <label className="inline-label" style={{ margin: 0 }}>
+            <select
+              aria-label="تأمین‌کننده"
+              value={supplierId}
+              onChange={(e) => setSupplierId(e.target.value)}
+            >
               {suppliers.length === 0 && <option value="">— تأمین‌کننده‌ای ثبت نشده —</option>}
               {suppliers.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -312,42 +329,78 @@ export default function Purchases() {
         {message && <div className="alert ok">{message}</div>}
       </section>
 
-      <section className="panel" title="چسباندن سطرهای اکسل یا انتخاب فایل CSV/TSV">
-        <h2>ورود اقلام از اکسل / صفحه‌گسترده</h2>
-        <p className="muted">
-          سطرهای اکسل را کپی و اینجا بچسبانید یا فایل CSV ذخیره‌شده از اکسل را انتخاب کنید.
-          ترتیب ستون‌ها: کد کالا یا بارکد، مقدار، قیمت خرید (اختیاری).
-        </p>
-        <textarea
-          className="sheet-input"
-          rows={4}
-          placeholder={'6260102345674\t5\t12000\nSKU-DEMO-1\t3\t95000'}
-          value={sheetText}
-          onChange={(e) => setSheetText(e.target.value)}
-        />
-        <div className="row" style={{ marginTop: 8 }}>
+      <section className="panel">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h2>ورود اقلام از اکسل / صفحه‌گسترده</h2>
           <button
-            className="primary"
-            disabled={sheetBusy || sheetText.trim() === ''}
-            onClick={() => void importSheet(sheetText)}
+            className="ghost"
+            onClick={() => setSheetOpen((v) => !v)}
+            title="نمایش یا پنهان‌کردن بخش ورود اقلام"
           >
-            {sheetBusy ? 'در حال درج…' : 'درج اقلام در فهرست'}
+            {sheetOpen ? 'بستن' : 'نمایش'}
           </button>
-          <label className="file-btn">
-            انتخاب فایل CSV/TSV
-            <input
-              type="file"
-              accept=".csv,.tsv,.txt,text/csv,text/plain"
-              onChange={async (e) => {
-                const f = e.target.files?.[0]
+        </div>
+
+        {sheetOpen && (
+          <>
+            <p className="muted">
+              سطرهای اکسل را کپی و اینجا بچسبانید، یا فایل CSV ذخیره‌شده از اکسل را داخل کادر
+              رها کنید. ترتیب ستون‌ها: کد کالا یا بارکد، مقدار، قیمت خرید (اختیاری).
+            </p>
+            <div
+              className={dragOver ? 'dropzone over' : 'dropzone'}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragOver(true)
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={async (e) => {
+                e.preventDefault()
+                setDragOver(false)
+                const f = e.dataTransfer.files?.[0]
                 if (!f) return
                 const text = await f.text()
                 setSheetText(text)
-                e.target.value = ''
+                await importSheet(text)
               }}
+            >
+              <span className="dropzone-icon" aria-hidden="true">
+                ⤓
+              </span>
+              <span>فایل CSV/TSV را اینجا رها کنید یا انتخاب کنید</span>
+              <label className="file-btn">
+                انتخاب فایل
+                <input
+                  type="file"
+                  accept=".csv,.tsv,.txt,text/csv,text/plain"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    if (!f) return
+                    const text = await f.text()
+                    setSheetText(text)
+                    e.target.value = ''
+                  }}
+                />
+              </label>
+            </div>
+            <textarea
+              className="sheet-input"
+              rows={4}
+              placeholder={'6260102345674\t5\t12000\nSKU-DEMO-1\t3\t95000'}
+              value={sheetText}
+              onChange={(e) => setSheetText(e.target.value)}
             />
-          </label>
-        </div>
+            <div className="row" style={{ marginTop: 8 }}>
+              <button
+                className="primary"
+                disabled={sheetBusy || sheetText.trim() === ''}
+                onClick={() => void importSheet(sheetText)}
+              >
+                {sheetBusy ? 'در حال درج…' : 'درج اقلام در فهرست'}
+              </button>
+            </div>
+          </>
+        )}
       </section>
 
       <section className="panel">
@@ -394,13 +447,12 @@ export default function Purchases() {
                       )}
                     </td>
                     <td>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="qty"
+                      <NumberPadInput
                         value={l.unitPrice}
-                        onChange={(e) => setPrice(l.productId, Number(e.target.value))}
+                        onChange={(v) => setPrice(l.productId, v)}
+                        max={999999999}
+                        placeholder="قیمت خرید"
+                        grouped
                       />
                     </td>
                     <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>
@@ -423,28 +475,20 @@ export default function Purchases() {
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
               <JalaliDateInput value={date} onChange={setDate} />
-              <label>
-                پرداختی نقدی:{' '}
-                <input
-                  type="number"
-                  min={0}
-                  max={total}
-                  className="qty"
-                  value={paid}
-                  onChange={(e) => setPaid(Number(e.target.value))}
-                />
-              </label>
-              <label>
-                هزینه جانبی (حمل/بیمه):{' '}
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="qty"
-                  value={landedCost}
-                  onChange={(e) => setLandedCost(Number(e.target.value))}
-                />
-              </label>
+              <NumberPadInput
+                label="پرداختی نقدی (ریال)"
+                value={paid}
+                onChange={setPaid}
+                max={999999999}
+                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+              />
+              <NumberPadInput
+                label="هزینه جانبی (حمل/بیمه)"
+                value={landedCost}
+                onChange={setLandedCost}
+                max={999999999}
+                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+              />
               <div className="muted">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
               <button title="فاکتور خرید را قطعی می‌کند: انبار، بدهی تأمین‌کننده و سند حسابداری" className="primary" disabled={busy} onClick={finish}>
                 {busy ? 'در حال ثبت…' : 'ثبت خرید'}

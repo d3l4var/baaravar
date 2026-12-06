@@ -67,9 +67,11 @@ test('صفحه صندوق سه حساب را نشان می‌دهد', async ({ p
   await page.goto('/')
   await page.getByRole('button', { name: 'صندوق و بانک' }).click()
 
-  const cards = page.locator('.card')
-  await expect(cards).toHaveCount(3)
-  await expect(page.locator('.card').first()).toContainText('ریال')
+  const accTable = page.locator('section.panel:not(.page-help)', { hasText: 'صندوق و بانک' }).locator('tbody tr')
+  await expect(accTable.filter({ hasText: 'صندوق فروش' })).toHaveCount(1)
+  await expect(accTable.filter({ hasText: 'کارت‌خوان فروشگاه' })).toHaveCount(1)
+  await expect(accTable.filter({ hasText: 'حساب بانکی اصلی' })).toHaveCount(1)
+  await expect(accTable.first()).toContainText('ریال')
 })
 
 test('ثبت طرف حساب جدید از رابط کاربری', async ({ page }) => {
@@ -122,10 +124,14 @@ test('انتقال بین صندوق و بانک از رابط کاربری', as
   await page.goto('/')
   await page.getByRole('button', { name: 'صندوق و بانک' }).click()
 
-  const movePanel = page.locator('section.panel', { hasText: 'انتقال و تسویه کارت‌خوان' })
+  const movePanel = page.locator('section.panel:not(.page-help)', { hasText: 'انتقال و تسویه کارت‌خوان' })
   await expect(movePanel).toBeVisible()
 
-  await movePanel.locator('input[type="number"]').first().fill('10000')
+  // حساب‌ها را صریح انتخاب می‌کنیم تا به ترتیب فهرست (که با حساب‌های آزمون عوض می‌شود) وابسته نباشیم
+  const selects = movePanel.locator('select')
+  await selects.nth(0).selectOption({ label: 'صندوق فروش' })
+  await selects.nth(1).selectOption({ label: 'حساب بانکی اصلی' })
+  await movePanel.getByLabel('مبلغ انتقال').fill('10000')
   await movePanel.getByRole('button', { name: 'ثبت', exact: true }).click()
 
   await expect(movePanel.locator('.alert.ok')).toContainText('انتقال')
@@ -140,7 +146,7 @@ test('ثبت فاکتور خرید با قیمت دستی', async ({ page }) => 
   await page.getByRole('button', { name: 'افزودن' }).click()
 
   // قیمت خرید را وارد کن (پیش‌فرض صفر است و سرور صفر را رد می‌کند)
-  const priceInput = page.locator('table tbody tr input[type="number"]').nth(1)
+  const priceInput = page.locator('table tbody tr .numpad-input').first()
   await priceInput.fill('95000')
 
   await page.getByRole('button', { name: 'ثبت خرید' }).click()
@@ -158,7 +164,7 @@ test('صفحه گزارش‌ها سود و زیان و فروش روزانه ر�
   await expect(page.getByRole('heading', { name: 'فروش روزانه' })).toBeVisible()
 
   // تاریخ فروش روزانه شمسی است
-  const daily = page.locator('section.panel', { hasText: 'فروش روزانه' })
+  const daily = page.locator('section.panel:not(.page-help)', { hasText: 'فروش روزانه' })
   const firstDate = await daily.locator('table tbody tr td').first().innerText()
   expect(firstDate).toMatch(/^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/)
 })
@@ -167,7 +173,7 @@ test('دوره مالی در تنظیمات دیده می‌شود و قابل �
   await page.goto('/')
   await page.getByRole('button', { name: 'تنظیمات' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'دوره‌های مالی' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'دوره‌های مالی' })
   await expect(panel).toBeVisible()
   await expect(panel.locator('table tbody tr').first()).toBeVisible()
   await expect(panel.getByRole('button', { name: 'بستن دوره' })).toBeVisible()
@@ -177,7 +183,7 @@ test('پشتیبان‌گیری از رابط کاربری', async ({ page }) =>
   await page.goto('/')
   await page.getByRole('button', { name: 'تنظیمات' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'پشتیبان‌گیری' }).first()
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'پشتیبان‌گیری' }).first()
   await expect(panel).toBeVisible()
 
   await panel.getByRole('button', { name: 'پشتیبان‌گیری اکنون' }).click()
@@ -213,7 +219,7 @@ test('گزارش فروش خالص به تفکیک کالا', async ({ page }) =
   await page.goto('/')
   await page.getByRole('button', { name: 'گزارش‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'فروش خالص به تفکیک کالا' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'فروش خالص به تفکیک کالا' })
   await expect(panel).toBeVisible()
   const row = panel.locator('table tbody tr').first()
   await expect(row).toBeVisible()
@@ -226,18 +232,18 @@ test('ثبت هزینه و کسر از صندوق', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'هزینه‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'ثبت هزینه' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ثبت هزینه' })
   await expect(panel).toBeVisible()
 
-  const before = await page.locator('section.panel', { hasText: 'ثبت هزینه' }).count()
+  const before = await page.locator('section.panel:not(.page-help)', { hasText: 'ثبت هزینه' }).count()
   expect(before).toBeGreaterThan(0)
 
-  await panel.locator('input[type="number"]').fill('25000')
+  await panel.getByLabel('مبلغ هزینه').fill('25000')
   await panel.locator('input[placeholder*="شرح"]').fill('آزمون هزینه')
   await panel.getByRole('button', { name: 'ثبت هزینه' }).click()
 
   await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
-  const table = page.locator('section.panel', { hasText: 'تعداد هزینه' })
+  const table = page.locator('section.panel:not(.page-help)', { hasText: 'تعداد هزینه' })
   await expect(table.locator('tbody tr').first()).toContainText('آزمون هزینه')
 })
 
@@ -245,7 +251,7 @@ test('ترازنامه در گزارش‌ها متوازن است', async ({ pag
   await page.goto('/')
   await page.getByRole('button', { name: 'گزارش‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'ترازنامه' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ترازنامه' })
   await expect(panel).toBeVisible()
   await expect(panel.locator('.badge')).toHaveText('متوازن')
   await expect(panel).toContainText('جمع دارایی‌ها')
@@ -258,11 +264,11 @@ test('گردش کالا با مانده تجمعی', async ({ page }) => {
 
   // کارت کالای نمایشی (دارای گردش) را باز می‌کنیم و «گردش کالا» را می‌زنیم
   await page.locator('.pcard', { hasText: 'SKU-DEMO-1' }).first().click()
-  await page.locator('section.panel', { hasText: 'جزئیات کالا' })
+  await page.locator('section.panel:not(.page-help)', { hasText: 'جزئیات کالا' })
     .getByRole('button', { name: 'گردش کالا' })
     .click()
 
-  const panel = page.locator('section.panel', { hasText: 'گردش کالا —' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'گردش کالا —' })
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('مانده پایان')
   const rows = panel.locator('table tbody tr')
@@ -274,12 +280,12 @@ test('ثبت موجودی اولیه و تعدیل انبار', async ({ page })
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'موجودی اولیه و تعدیل انبار' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'موجودی اولیه و تعدیل انبار' })
   await expect(panel).toBeVisible()
 
   await panel.locator('select').nth(1).selectOption({ index: 1 })
-  await panel.locator('input[type="number"]').nth(0).fill('5')
-  await panel.locator('input[type="number"]').nth(1).fill('40000')
+  await panel.locator('input[type="number"]').first().fill('5')
+  await panel.getByLabel('بهای واحد').fill('40000')
   await panel.locator('input[placeholder*="دلیل"]').fill('آزمون موجودی اولیه')
   await panel.getByRole('button', { name: 'ثبت تعدیل' }).click()
 
@@ -308,28 +314,26 @@ test('دسته‌بندی کالا و فیلتر فهرست', async ({ page }) =
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'دسته‌بندی کالا' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'دسته‌بندی کالا' })
   await expect(panel).toBeVisible()
 
-  const code = `CAT-${Date.now()}`
-  await panel.locator('input').nth(0).fill(code)
-  await panel.locator('input').nth(1).fill('دسته آزمون')
+  await panel.getByPlaceholder('نام دسته‌بندی').fill('دسته آزمون')
   await panel.getByRole('button', { name: 'افزودن دسته' }).click()
 
   await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
   await expect(panel).toContainText('دسته آزمون')
 
   // فیلتر فهرست کالاها با دسته جدید (فهرست خالی است چون کالایی در آن نیست)
-  const filter = page.locator('section.panel', { hasText: 'فهرست کالاها' }).locator('select')
+  const filter = page.locator('section.panel:not(.page-help)', { hasText: 'فهرست کالاها' }).locator('select')
   await filter.selectOption({ label: 'دسته آزمون' })
-  await expect(page.locator('section.panel', { hasText: 'فهرست کالاها' })).toContainText('کالایی در فهرست نیست')
+  await expect(page.locator('section.panel:not(.page-help)', { hasText: 'فهرست کالاها' })).toContainText('کالایی در فهرست نیست')
 })
 
 test('دفتر کل حساب با مانده تجمعی', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'گزارش‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'دفتر کل حساب' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'دفتر کل حساب' })
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('مانده پایان')
 
@@ -342,16 +346,16 @@ test('ورود تاریخ شمسی در فرم هزینه', async ({ page }) => 
   await page.goto('/')
   await page.getByRole('button', { name: 'هزینه‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'ثبت هزینه' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ثبت هزینه' })
   await expect(panel).toBeVisible()
 
-  const dateInput = panel.locator('input[placeholder="۱۴۰۵/۰۹/۱۳"]')
+  const dateInput = panel.locator('input[inputmode="numeric"]').first()
   await expect(dateInput).toBeVisible()
   await dateInput.fill('۱۴۰۵/۰۹/۰۱')
   await dateInput.blur()
 
   const mark = `هزینه گذشته ${Date.now()}`
-  await panel.locator('input[type="number"]').fill('7000')
+  await panel.getByLabel('مبلغ هزینه').fill('7000')
   await panel.locator('input[placeholder*="شرح"]').fill(mark)
   await panel.getByRole('button', { name: 'ثبت هزینه' }).click()
 
@@ -367,7 +371,7 @@ test('تاریخ شمسی نامعتبر رد می‌شود', async ({ page }) =
   await page.goto('/')
   await page.getByRole('button', { name: 'هزینه‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'ثبت هزینه' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ثبت هزینه' })
   const dateInput = panel.locator('input[placeholder="۱۴۰۵/۰۹/۱۳"]')
   await dateInput.fill('۱۴۰۵/۱۲/۳۱')
   await dateInput.blur()
@@ -384,7 +388,7 @@ test('اسکن بارکد بدون فوکوس روی فیلد', async ({ page })
   await page.keyboard.type('6260102345674', { delay: 5 })
   await page.keyboard.press('Enter')
 
-  const cart = page.locator('section.panel', { hasText: 'اقلام فاکتور' })
+  const cart = page.locator('section.panel:not(.page-help)', { hasText: 'اقلام فاکتور' })
   await expect(cart.locator('tbody tr').first()).toBeVisible({ timeout: 10000 })
   await expect(cart).toContainText('شکر بسته')
 })
@@ -398,7 +402,7 @@ test('اسکن با فوکوس روی فیلد بارکد فقط یک قلم ا�
   await page.keyboard.type('6260102345674', { delay: 5 })
   await page.keyboard.press('Enter')
 
-  const panel = page.locator('section.panel', { hasText: 'اقلام فاکتور' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'اقلام فاکتور' })
   await expect(panel.locator('tbody tr').first()).toBeVisible({ timeout: 10000 })
   const qty = await panel.locator('tbody tr').first().locator('input[type="number"]').first().inputValue()
   expect(qty).toBe('1')
@@ -410,17 +414,17 @@ test('هشدار کمبود موجودی ستون تأمین‌کننده دار
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها' }).click()
 
-  const form = page.locator('section.panel', { hasText: 'کالای جدید' })
+  const form = page.locator('section.panel:not(.page-help)', { hasText: 'کالای جدید' })
   await form.locator('input[placeholder*="SKU"]').fill(sku)
   await form.locator('input[placeholder="نام کالا"]').fill('کالای کم‌موجود آزمون')
-  const minField = form.locator('.numpad-field', { hasText: 'حداقل موجودی' })
-  await minField.locator('input').fill('1000')
-  await minField.locator('input').blur()
+  const minField = form.getByLabel('حداقل موجودی')
+  await minField.fill('1000')
+  await minField.blur()
   await form.getByRole('button', { name: 'ثبت کالا' }).click()
   await expect(page.locator('.alert.ok')).toContainText('ثبت شد')
 
   await page.getByRole('button', { name: 'داشبورد' }).click()
-  const panel = page.locator('section.panel', { hasText: 'هشدار کاهش موجودی' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'هشدار کاهش موجودی' })
   await expect(panel).toContainText('تأمین‌کننده پیشنهادی')
 
   const row = panel.locator('tbody tr', { hasText: sku })
@@ -432,10 +436,10 @@ test('گزارش سود به تفکیک دسته و مقایسه ماهانه', 
   await page.goto('/')
   await page.getByRole('button', { name: 'گزارش‌ها' }).click()
 
-  const cat = page.locator('section.panel', { hasText: 'سود به تفکیک دسته' })
+  const cat = page.locator('section.panel:not(.page-help)', { hasText: 'سود به تفکیک دسته' })
   await expect(cat).toBeVisible()
 
-  const monthly = page.locator('section.panel', { hasText: 'مقایسه ماهانه' })
+  const monthly = page.locator('section.panel:not(.page-help)', { hasText: 'مقایسه ماهانه' })
   await expect(monthly).toBeVisible()
   await expect(monthly.locator('tbody tr').first()).toBeVisible()
   // برچسب ماه باید شمسی باشد (نام ماه فارسی)
@@ -446,13 +450,13 @@ test('نمودارهای گزارش‌ها رندر می‌شوند', async ({ p
   await page.goto('/')
   await page.getByRole('button', { name: 'گزارش‌ها' }).click()
 
-  const catPanel = page.locator('section.panel', { hasText: 'سود به تفکیک دسته' })
+  const catPanel = page.locator('section.panel:not(.page-help)', { hasText: 'سود به تفکیک دسته' })
   const barSvg = catPanel.locator('svg[aria-label="نمودار میله‌ای"]')
   await expect(barSvg).toBeVisible()
   const bars = barSvg.locator('rect')
   expect(await bars.count()).toBeGreaterThan(0)
 
-  const monthPanel = page.locator('section.panel', { hasText: 'مقایسه ماهانه' })
+  const monthPanel = page.locator('section.panel:not(.page-help)', { hasText: 'مقایسه ماهانه' })
   const lineSvg = monthPanel.locator('svg[aria-label="نمودار خطی"]')
   await expect(lineSvg).toBeVisible()
   const points = lineSvg.locator('circle')
@@ -486,7 +490,7 @@ test('همگام‌سازی اعلان‌های کمبود موجودی', async 
   await page.goto('/')
   await page.getByRole('button', { name: 'داشبورد' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'هشدار کاهش موجودی' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'هشدار کاهش موجودی' })
   await panel.getByRole('button', { name: 'به‌روزرسانی اعلان‌ها' }).click()
 
   await expect(panel.locator('.muted', { hasText: 'هشدارها به‌روز شد' })).toBeVisible({
@@ -498,7 +502,7 @@ test('گزارش پایان روز از داشبورد', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'داشبورد' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'گزارش پایان روز' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'گزارش پایان روز' })
   await panel.getByRole('button', { name: 'تهیه گزارش امروز' }).click()
 
   await expect(panel.locator('.print-area')).toBeVisible({ timeout: 10000 })
@@ -519,7 +523,8 @@ test('ایمپورت دسته‌ای کالا از CSV', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها و انبار' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'ایمپورت دسته‌ای از CSV' })
+  await page.getByRole('button', { name: 'ایمپورت از CSV' }).click()
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ایمپورت دسته‌ای از CSV' })
   const sku = `E2E-IMP-${Date.now()}`
   const csv = `sku,name,barcode,sale_price,min_stock,unit\n${sku},کالای ایمپورتی,,45000,3,عدد\n`
   await panel.locator('input[type="file"]').setInputFiles({
@@ -535,7 +540,7 @@ test('لیست سفارش تأمین‌کننده در گزارش‌ها', async
   await page.goto('/')
   await page.getByRole('button', { name: 'گزارش‌ها' }).click()
 
-  const panel = page.locator('section.panel', { hasText: 'لیست سفارش تأمین‌کننده' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'لیست سفارش تأمین‌کننده' })
   await expect(panel).toBeVisible()
   await expect(panel.locator('table, p.muted').first()).toBeVisible()
 })
@@ -586,10 +591,10 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
 
   // پیش‌نیاز: موجودی با بهای مشخص، وگرنه قطعی‌سازی مغایرت بهای ندارد
   await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
-  const adj = page.locator('section.panel', { hasText: 'موجودی اولیه و تعدیل انبار' })
+  const adj = page.locator('section.panel:not(.page-help)', { hasText: 'موجودی اولیه و تعدیل انبار' })
   await adj.locator('select').nth(1).selectOption({ index: 1 })
-  await adj.locator('input[type="number"]').nth(0).fill('5')
-  await adj.locator('input[type="number"]').nth(1).fill('10000')
+  await adj.locator('input[type="number"]').first().fill('5')
+  await adj.getByLabel('بهای واحد').fill('10000')
   await adj.locator('input[placeholder*="دلیل"]').fill('موجودی پایه انبارگردانی')
   await adj.getByRole('button', { name: 'ثبت تعدیل' }).click()
   await expect(page.locator('.alert.ok')).toContainText('تعدیل انبار ثبت شد')
@@ -599,7 +604,7 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
   await page.getByRole('button', { name: 'شمارش جدید' }).click()
   await expect(page.locator('.alert.ok')).toContainText('سند شمارش', { timeout: 15000 })
 
-  const detail = page.locator('section.panel', { hasText: 'قطعی‌سازی و صدور سند' })
+  const detail = page.locator('section.panel:not(.page-help)', { hasText: 'قطعی‌سازی و صدور سند' })
   const rows = detail.locator('tbody tr')
   await expect(rows.first()).toBeVisible()
 
@@ -622,36 +627,30 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
   await expect(page.locator('.alert.ok')).toContainText('شمارش قطعی شد', { timeout: 20000 })
 
   // در فهرست، وضعیت قطعی است
-  const list = page.locator('section.panel', { hasText: 'سندهای شمارش' })
+  const list = page.locator('section.panel:not(.page-help)', { hasText: 'سندهای شمارش' })
   await expect(list.locator('tbody tr').first()).toContainText('قطعی')
 })
 
-test('راهنمای شروع در اولین اجرا نمایش داده می‌شود', async ({ page }) => {
-  // ?onboarding=1 راهنما را حتی پس از یک‌بار دیدن دوباره باز می‌کند
-  await page.goto('/?onboarding=1')
-
-  const modal = page.locator('.modal')
-  await expect(modal).toBeVisible({ timeout: 10000 })
-  await expect(modal).toContainText('به بارآور خوش آمدید')
-
-  // پیمایش مراحل
-  await modal.getByRole('button', { name: 'بعدی' }).click()
-  await expect(modal).toContainText('کالاها را وارد کنید')
-  await modal.getByRole('button', { name: 'بعدی' }).click()
-  await expect(modal).toContainText('موجودی و خرید')
-
-  // پرش به صفحهٔ مرتبط و بسته‌شدن راهنما
-  await modal.getByRole('button', { name: 'رفتن به خرید' }).click()
-  await expect(modal).toBeHidden()
-  await expect(page.getByRole('heading', { name: 'ثبت فاکتور خرید' })).toBeVisible()
-
-  // بار بعد (بدون پارامتر) دیگر نمایش داده نمی‌شود
+test('راهنمای درون‌بخشی هر بخش با کلید حبابی', async ({ page }) => {
   await page.goto('/')
-  await expect(page.locator('.modal')).toBeHidden()
 
-  // دکمهٔ راهنما در سرصفحه آن را باز می‌کند
-  await page.getByRole('button', { name: 'راهنما', exact: true }).click()
-  await expect(page.locator('.modal')).toBeVisible()
+  // راهنما پیش‌فرض پنهان است؛ حباب «راهنما» آن را باز می‌کند
+  await expect(page.locator('.help-bubble').first()).toBeVisible()
+  await expect(page.locator('.page-help')).toHaveCount(0)
+
+  await page.locator('.help-bubble').first().click()
+  await expect(page.locator('.page-help')).toContainText('راهنمای داشبورد')
+
+  // هر زبانه راهنمای خودش را دارد
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+  await expect(page.locator('.page-help')).toHaveCount(0)
+  await page.locator('.help-bubble').first().click()
+  await expect(page.locator('.page-help')).toContainText('راهنمای فروش')
+  await expect(page.locator('.page-help')).toContainText('F2')
+
+  // حباب دوباره راهنما را می‌بندد
+  await page.locator('.help-bubble').first().click()
+  await expect(page.locator('.page-help')).toHaveCount(0)
 })
 
 test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({ page }) => {
@@ -695,9 +694,9 @@ test('تاریخ انقضای کالا ذخیره و در فهرست نمایش 
     month: '2-digit',
     day: '2-digit',
   }).format(target)
-  const expiryLabel = page.locator('label', { hasText: 'تاریخ انقضا' })
-  await expiryLabel.locator('input').fill(jalali)
-  await expiryLabel.locator('input').blur()
+  const expiryInput = page.getByPlaceholder('تاریخ انقضا')
+  await expiryInput.fill(jalali)
+  await expiryInput.blur()
 
   await page.getByRole('button', { name: 'ثبت کالا' }).click()
   await expect(page.getByText(`کالای «کالای تاریخ‌دار آزمون» ثبت شد`)).toBeVisible()
@@ -733,13 +732,11 @@ test('کارت کالا، پنل جزئیات، ویرایش و حذف محصو�
   const sku = `SKU-CARD-${Date.now()}`
   await page.getByPlaceholder('کد کالا (SKU)').fill(sku)
   await page.getByPlaceholder('نام کالا').fill('کالای کارت آزمون')
-  // قیمت با صفحه‌کلید داخلی
-  const priceField = page.locator('.numpad-field', { hasText: 'قیمت فروش' }).first()
-  await priceField.locator('.numpad-toggle').click()
-  for (const d of ['1', '2', '5', '0', '0', '0']) {
-    await priceField.locator('.numpad button', { hasText: new RegExp(`^${d}$`) }).click()
-  }
-  await expect(priceField.locator('input')).toHaveValue('125,000')
+  // قیمت با ورودی مبلغ (بدون صفحه‌کلید داخلی)
+  const priceField = page.getByLabel('قیمت فروش').first()
+  await priceField.fill('125000')
+  await priceField.blur()
+  await expect(priceField).toHaveValue('125,000')
   await page.getByRole('button', { name: 'ثبت کالا' }).click()
   await expect(page.getByText(/کالای «کالای کارت آزمون» ثبت شد/)).toBeVisible()
 
@@ -750,7 +747,7 @@ test('کارت کالا، پنل جزئیات، ویرایش و حذف محصو�
 
   // کلیک → پنل جزئیات کامل
   await card.click()
-  const panel = page.locator('section.panel', { hasText: 'جزئیات کالا' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'جزئیات کالا' })
   await expect(panel).toBeVisible()
   await expect(panel).toContainText(sku)
   await expect(panel).toContainText('موجودی')
@@ -772,9 +769,7 @@ test('فیلتر و حذف دسته‌بندی از چیپ‌ها', async ({ pag
   await page.goto('/')
   await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
 
-  const code = `CAT-${Date.now()}`
   const name = `دسته آزمون ${Date.now()}`
-  await page.getByPlaceholder('کد دسته (مثلاً CAT-01)').fill(code)
   await page.getByPlaceholder('نام دسته‌بندی').fill(name)
   await page.getByRole('button', { name: 'افزودن دسته' }).click()
   await expect(page.getByText(`دسته‌بندی «${name}» ثبت شد`)).toBeVisible()
@@ -817,6 +812,7 @@ test('ورود اقلام خرید از صفحه‌گسترده', async ({ page 
   await page.goto('/')
   await page.getByRole('button', { name: 'خرید', exact: true }).click()
 
+  await page.getByRole('button', { name: 'نمایش', exact: true }).click()
   const sheet = page.locator('textarea.sheet-input')
   await sheet.fill('SKU-DEMO-1\t2\t50000')
   await page.getByRole('button', { name: 'درج اقلام در فهرست' }).click()
@@ -835,8 +831,9 @@ test('فروش نسیه: ثبت سریع مشتری با شماره همراه',
   await page.getByRole('button', { name: 'افزودن' }).click()
 
   // پرداختی صفر → فروش نسیه
-  const paid = page.locator('label', { hasText: 'دریافتی:' }).locator('input')
+  const paid = page.locator('.numpad-field', { hasText: 'دریافتی' }).locator('input')
   await paid.fill('0')
+  await paid.blur()
 
   await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
   await expect(page.locator('.alert.error')).toContainText('مشتری')
@@ -876,7 +873,7 @@ test('طرف حساب‌ها: گروه‌بندی، ویرایش و حذف', asy
   // کلیک روی ردیف → پنل ویرایش
   await page.locator('.chips .chip', { hasText: 'همه' }).click()
   await page.locator('tbody tr', { hasText: name }).click()
-  const panel = page.locator('section.panel', { hasText: 'ویرایش طرف حساب' })
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ویرایش طرف حساب' })
   await expect(panel).toBeVisible()
 
   // ویرایش نام
@@ -889,5 +886,117 @@ test('طرف حساب‌ها: گروه‌بندی، ویرایش و حذف', asy
   page.once('dialog', (d) => void d.accept())
   await panel.getByRole('button', { name: 'حذف طرف حساب' }).click()
   await expect(page.locator('.alert.ok')).toContainText('حذف شد')
+  // طرف حساب غیرفعال از فهرست حذف می‌شود
   await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toHaveCount(0)
+})
+
+test('تسویه بدهی قبلی مشتری همراه فاکتور جدید', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+
+  const barcode = page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید')
+  const paid = page.locator('.numpad-field', { hasText: 'دریافتی' }).locator('input')
+
+  // ۱) فروش نسیه برای ساخت بدهی
+  await barcode.fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+  await paid.fill('0')
+  await paid.blur()
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+
+  const customerName = `مشتری بدهی ${Date.now()}`
+  const quick = page.locator('.quick-customer')
+  await expect(quick).toBeVisible()
+  await quick.getByPlaceholder('نام مشتری').fill(customerName)
+  await quick.getByPlaceholder('شماره همراه').fill('09123334444')
+  await quick.getByRole('button', { name: 'ثبت و انتخاب' }).click()
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('S-', { timeout: 15000 })
+
+  // ۲) فروش دوم با دریافت بیش از مبلغ فاکتور → تسویه بدهی قبلی
+  await barcode.fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+  const customerSelect = page.locator('label', { hasText: 'مشتری:' }).locator('select')
+  // گزینه شامل شماره همراه هم هست؛ با value انتخاب می‌کنیم
+  const customerValue = await customerSelect
+    .locator('option', { hasText: customerName })
+    .getAttribute('value')
+  await customerSelect.selectOption(customerValue!)
+  await expect(page.getByText('بدهی قبلی مشتری')).toBeVisible({ timeout: 10000 })
+
+  await paid.fill('999999')
+  await paid.blur()
+  await expect(paid).toHaveValue('200,000', { timeout: 5000 })
+  await expect(page.getByText('تسویه بدهی قبلی')).toBeVisible()
+
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('S-', { timeout: 15000 })
+})
+
+test('مدیریت حساب‌های صندوق و بانک', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک', exact: true }).click()
+
+  // ایجاد حساب با جزئیات
+  await page.getByRole('button', { name: 'حساب جدید' }).click()
+  const name = `بانک آزمون ${Date.now()}`
+  await page.getByPlaceholder('نام حساب (مثلاً بانک ملت شعبه مرکزی)').fill(name)
+  await page.getByPlaceholder('شماره حساب').fill('1234567890')
+  await page.getByPlaceholder('نام بانک').fill('ملت')
+  await page.getByPlaceholder('شعبه', { exact: true }).fill('مرکزی')
+  await page.getByRole('button', { name: 'ثبت حساب' }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText('حساب ثبت شد')
+  const row = page.locator('tbody tr', { hasText: name })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText(/11\d\d/)
+  await expect(row).toContainText('ملت')
+
+  // ویرایش نام
+  await row.getByRole('button', { name: 'ویرایش' }).click()
+  await page.getByPlaceholder('نام حساب (مثلاً بانک ملت شعبه مرکزی)').fill(`${name} ویرایش`)
+  await page.getByRole('button', { name: 'ذخیره تغییرات' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('به‌روز شد')
+  const editedRow = page.locator('tbody tr', { hasText: `${name} ویرایش` })
+  await expect(editedRow).toBeVisible()
+
+  // غیرفعال‌سازی (همیشه مجاز)
+  await editedRow.getByRole('button', { name: 'غیرفعال' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('غیرفعال شد')
+  await expect(editedRow).toContainText('غیرفعال')
+
+  // فعال‌سازی دوباره
+  await editedRow.getByRole('button', { name: 'فعال‌سازی' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('فعال شد')
+  await expect(editedRow).toContainText('فعال')
+
+  // حذف کامل حساب بدون تراکنش
+  page.once('dialog', (d) => void d.accept())
+  await editedRow.getByRole('button', { name: 'حذف' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('حذف شد')
+  await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toHaveCount(0)
+})
+
+test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک', exact: true }).click()
+
+  // حساب تازه تا آزمون به ماندهٔ حساب‌های قبلی وابسته نباشد
+  const name = `صندوق تعدیل ${Date.now()}`
+  await page.getByRole('button', { name: 'حساب جدید' }).click()
+  await page.getByPlaceholder('نام حساب (مثلاً بانک ملت شعبه مرکزی)').fill(name)
+  await page.getByRole('button', { name: 'ثبت حساب' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('حساب ثبت شد')
+
+  const row = page.locator('tbody tr', { hasText: name })
+  await row.getByRole('button', { name: 'تعدیل مانده' }).click()
+  await page.getByLabel('مانده واقعی').fill('250000')
+  await page.getByPlaceholder('علت تعدیل (مثلاً شمارش صندوق)').fill('شمارش پایان روز')
+  await page.getByRole('button', { name: 'ثبت تعدیل' }).click()
+
+  await expect(page.locator('.alert.ok')).toContainText('تعدیل شد')
+  await expect(row).toContainText('250٬000')
+
+  // سند تعدیل در گزارش تراکنش‌ها دیده می‌شود
+  await expect(page.locator('tbody tr', { hasText: name })).toContainText('تعدیل')
 })

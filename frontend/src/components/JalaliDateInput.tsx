@@ -8,13 +8,15 @@ interface Props {
   onChange: (iso: string) => void
   label?: string
   className?: string
+  /** متن راهنمای داخل ورودی (وقتی برچسب بیرونی حذف شده است) */
+  placeholder?: string
 }
 
 /**
  * ورودی تاریخ شمسی. کاربر «۱۴۰۵/۰۹/۱۳» می‌بیند و می‌نویسد؛ مقدار ذخیره‌شده
  * همیشه میلادی است (ADR-005). ورودی نامعتبر با قاب قرمز مشخص می‌شود.
  */
-export default function JalaliDateInput({ value, onChange, label, className }: Props) {
+export default function JalaliDateInput({ value, onChange, label, className, placeholder }: Props) {
   const [text, setText] = useState(() => (value ? gregorianToJalali(value) : ''))
   const [invalid, setInvalid] = useState(false)
 
@@ -41,7 +43,7 @@ export default function JalaliDateInput({ value, onChange, label, className }: P
       <input
         dir="ltr"
         inputMode="numeric"
-        placeholder="۱۴۰۵/۰۹/۱۳"
+        placeholder={placeholder ?? '۱۴۰۵/۰۹/۱۳'}
         value={text}
         aria-invalid={invalid}
         style={invalid ? { borderColor: '#dc2626' } : undefined}

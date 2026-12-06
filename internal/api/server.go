@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -59,6 +60,7 @@ type Server struct {
 	alerts    *alerts.Service
 	cat       *categories.Service
 	backupDir string
+	token     string
 }
 
 // New ایجاد سرور
@@ -99,6 +101,13 @@ func (s *Server) WithWebDirFS(fsys fs.FS) *Server {
 	return s
 }
 
+// WithToken در حالت دسترسی غیرمحلی، توکن دسترسی را الزامی می‌کند.
+// همهٔ درخواست‌های /api/* باید هدر «Authorization: Bearer <token>» داشته باشند.
+func (s *Server) WithToken(token string) *Server {
+	s.token = token
+	return s
+}
+
 // WithWebDir پوشه فایل‌های ساخته‌شده رابط کاربری را تنظیم می‌کند.
 // اگر پوشه وجود نداشته باشد، فقط API سرو می‌شود.
 func (s *Server) WithWebDir(dir string) *Server {
@@ -108,6 +117,36 @@ func (s *Server) WithWebDir(dir string) *Server {
 
 // Handler مسیرها را با میان‌افزار برمی‌گرداند.
 func (s *Server) Handler() http.Handler {
+	handler := s.routes()
+	if s.token != "" {
+		return s.requireToken(handler)
+	}
+	return handler
+}
+
+// requireToken همهٔ /api/* را پشت توکن می‌گذارد؛ فایل‌های ثابت رابط کاربری
+// باز می‌مانند تا صفحهٔ ورود کد بتواند بارگذاری شود.
+func (s *Server) requireToken(next http.Handler) http.Handler {
+	expected := []byte(s.token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(got), expected) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="baravar"`)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{
+				"code": "unauthorized", "message": "کد دسترسی نامعتبر است",
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// routes جدول مسیرها را می‌سازد.
+func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -160,6 +199,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/purchases/{id}", s.handleDeletePurchaseDraft)
 
 	mux.HandleFunc("GET /api/cash/accounts", s.handleCashAccounts)
+	mux.HandleFunc("POST /api/cash/accounts", s.handleCreateCashAccount)
+	mux.HandleFunc("PATCH /api/cash/accounts/{id}", s.handleUpdateCashAccount)
+	mux.HandleFunc("DELETE /api/cash/accounts/{id}", s.handleDeleteCashAccount)
+	mux.HandleFunc("POST /api/cash/accounts/{id}/balance", s.handleAdjustCashBalance)
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
 	mux.HandleFunc("POST /api/cash/transfers", s.handleTransfer)
@@ -776,6 +819,87 @@ func (s *Server) handleUnits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateCashAccount(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Name        string `json:"name"`
+		AccountType string `json:"accountType"`
+		AccountNo   string `json:"accountNo"`
+		BankName    string `json:"bankName"`
+		Branch      string `json:"branch"`
+		IBAN        string `json:"iban"`
+		CardNo      string `json:"cardNo"`
+		Notes       string `json:"notes"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	a, err := s.cash.CreateAccount(r.Context(), cash.AccountRequest{
+		Name: payload.Name, AccountType: payload.AccountType,
+		AccountNo: payload.AccountNo, BankName: payload.BankName, Branch: payload.Branch,
+		IBAN: payload.IBAN, CardNo: payload.CardNo, Notes: payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, a)
+}
+
+func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Name        string `json:"name"`
+		AccountType string `json:"accountType"`
+		IsActive    *bool  `json:"isActive"`
+		AccountNo   string `json:"accountNo"`
+		BankName    string `json:"bankName"`
+		Branch      string `json:"branch"`
+		IBAN        string `json:"iban"`
+		CardNo      string `json:"cardNo"`
+		Notes       string `json:"notes"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	a, err := s.cash.UpdateAccount(r.Context(), r.PathValue("id"), cash.AccountRequest{
+		Name: payload.Name, AccountType: payload.AccountType, IsActive: payload.IsActive,
+		AccountNo: payload.AccountNo, BankName: payload.BankName, Branch: payload.Branch,
+		IBAN: payload.IBAN, CardNo: payload.CardNo, Notes: payload.Notes,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		ActualBalance int64  `json:"actualBalance"`
+		Reason        string `json:"reason"`
+		FinancialDate string `json:"financialDate"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	a, err := s.cash.AdjustBalance(r.Context(), r.PathValue("id"), cash.AdjustRequest{
+		ActualBalance: payload.ActualBalance, Reason: payload.Reason,
+		FinancialDate: payload.FinancialDate,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleDeleteCashAccount(w http.ResponseWriter, r *http.Request) {
+	if err := s.cash.DeleteAccount(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleCashAccounts(w http.ResponseWriter, r *http.Request) {
@@ -1548,6 +1672,7 @@ func (s *Server) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
 		Mobile     *string  `json:"mobile"`
 		NationalID *string  `json:"nationalId"`
 		Address    *string  `json:"address"`
+		Notes      *string  `json:"notes"`
 		Roles      []string `json:"roles"`
 	}
 	if !decodeJSON(w, r, &payload) {
@@ -1556,7 +1681,7 @@ func (s *Server) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
 	c, err := s.cont.Update(r.Context(), r.PathValue("id"), contacts.UpdateRequest{
 		Name: payload.Name, Type: payload.Type, Phone: payload.Phone,
 		Mobile: payload.Mobile, NationalID: payload.NationalID,
-		Address: payload.Address, Roles: payload.Roles,
+		Address: payload.Address, Notes: payload.Notes, Roles: payload.Roles,
 	})
 	if err != nil {
 		writeDomainError(w, err)

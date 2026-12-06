@@ -429,8 +429,24 @@ func handleServe() {
 	go backup.NewScheduler(db, version, backup.DefaultDir()).Start(ctx)
 
 	webDir := flagValue("--web", "frontend/dist")
+
+	// امنیت (P0-1): bind غیرمحلی بدون توکن ممنوع است. دادهٔ مالی فروشگاه نباید
+	// روی شبکهٔ محلی بدون احراز هویت در دسترس باشد.
+	token := flagValue("--token", os.Getenv("BARAVAR_TOKEN"))
+	loopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+	if !loopback {
+		if len(token) < 16 {
+			fmt.Fprintln(os.Stderr,
+				"خطا: اجرای سرور روی آدرس غیرمحلی بدون کد دسترسی مجاز نیست.\n"+
+					"  یا --host را همان 127.0.0.1 بگذارید، یا توکن دست‌کم ۱۶ نویسه‌ای بدهید:\n"+
+					"  baravar serve --host 0.0.0.0 --token <کد-دسترسی>")
+			os.Exit(1)
+		}
+		fmt.Printf("هشدار: سرور روی %s باز است؛ همهٔ درخواست‌های API توکن می‌خواهند.\n", host)
+	}
+
 	fmt.Printf("بارآور — سرور API محلی روی http://%s:%s (رابط کاربری: %s)\n", host, port, webDir)
-	if err := api.New(db).WithWebDir(webDir).ListenAndServe(ctx, host+":"+port); err != nil {
+	if err := api.New(db).WithWebDir(webDir).WithToken(token).ListenAndServe(ctx, host+":"+port); err != nil {
 		fmt.Fprintf(os.Stderr, "خطای سرور: %v\n", err)
 		os.Exit(1)
 	}

@@ -55,9 +55,30 @@ func (s *Service) List(ctx context.Context) ([]Item, error) {
 func (s *Service) Create(ctx context.Context, code, name, parentID string) (Item, error) {
 	code = strings.TrimSpace(code)
 	name = strings.TrimSpace(name)
-	if code == "" || name == "" {
+	if name == "" {
 		return Item{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"کد و نام دسته‌بندی الزامی است")
+			"نام دسته‌بندی الزامی است")
+	}
+	// کد اختیاری است؛ در صورت خالی‌بودن، کد یکتا ساخته می‌شود.
+	if code == "" {
+		var n int
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) + 1 FROM categories`).Scan(&n); err != nil {
+			return Item{}, fmt.Errorf("cannot generate category code: %w", err)
+		}
+		for {
+			candidate := fmt.Sprintf("CAT-%03d", n)
+			var exists int
+			if err := s.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM categories WHERE code = ?`, candidate).Scan(&exists); err != nil {
+				return Item{}, fmt.Errorf("cannot check category code: %w", err)
+			}
+			if exists == 0 {
+				code = candidate
+				break
+			}
+			n++
+		}
 	}
 
 	var exists int

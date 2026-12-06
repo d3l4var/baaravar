@@ -145,7 +145,12 @@ func (s *Service) List(dir string) ([]Info, error) {
 		}
 		return nil, fmt.Errorf("cannot read backup directory: %w", err)
 	}
-	out := []Info{}
+	type candidate struct {
+		path string
+		mod  time.Time
+		size int64
+	}
+	cands := []candidate{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".db") {
 			continue
@@ -154,15 +159,31 @@ func (s *Service) List(dir string) ([]Info, error) {
 		if err != nil {
 			continue
 		}
-		full := filepath.Join(dir, e.Name())
-		// فهرست هم سلامت و تعداد Migration را نشان می‌دهد تا کاربر پشتیبان
-		// خراب را از سالم تشخیص دهد.
-		info, err := inspectFile(full)
-		if err != nil {
-			info = Info{Path: full, IntegrityOK: false}
+		cands = append(cands, candidate{
+			path: filepath.Join(dir, e.Name()), mod: st.ModTime(), size: st.Size(),
+		})
+	}
+	// جدیدترین‌ها اول؛ فقط چند فایل اخیر بازرسی می‌شوند تا فهرست با انبوه
+	// پشتیبان‌های قدیمی کند نشود (بازرسی هر فایل یک اتصال SQLite است).
+	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+
+	out := make([]Info, 0, len(cands))
+	for i, c := range cands {
+		info := Info{Path: c.path}
+		if i < 10 {
+			if got, err := inspectFile(c.path); err == nil {
+				info = got
+				info.Path = c.path
+			} else {
+				info.IntegrityOK = false
+			}
+		} else if meta, err := readSidecar(c.path); err == nil {
+			info.Migrations = meta.Migrations
+			info.IntegrityOK = meta.IntegrityOK
+			info.AppVersion = meta.AppVersion
 		}
-		info.CreatedAt = st.ModTime().UTC().Format(time.RFC3339)
-		info.SizeBytes = st.Size()
+		info.CreatedAt = c.mod.UTC().Format(time.RFC3339)
+		info.SizeBytes = c.size
 		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
@@ -317,4 +338,17 @@ func (s *Service) Restore(ctx context.Context, backupPath, dbPath string) (Info,
 		return Info{}, err
 	}
 	return Replace(backupPath, dbPath)
+}
+
+// readSidecar متادادهٔ کنار فایل پشتیبان را می‌خواند (بدون بازکردن پایگاه‌داده).
+func readSidecar(path string) (Info, error) {
+	raw, err := os.ReadFile(strings.TrimSuffix(path, ".db") + ".json")
+	if err != nil {
+		return Info{}, err
+	}
+	var info Info
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return Info{}, err
+	}
+	return info, nil
 }

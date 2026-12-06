@@ -30,6 +30,20 @@ export default function NumberPadInput({
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(() => (value ? String(value) : ''))
   const boxRef = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<number | null>(null)
+
+  function cancelClose() {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+  }
+
+  // با ترک فیلد، صفحه‌کلید کمی بعد بسته می‌شود تا کلیک روی دکمه‌هایش از دست نرود
+  function scheduleClose() {
+    cancelClose()
+    closeTimer.current = window.setTimeout(() => setOpen(false), 180)
+  }
 
   // مقدار بیرونی (مثلاً پاک‌سازی فرم) را آینه می‌کند
   useEffect(() => {
@@ -80,20 +94,37 @@ export default function NumberPadInput({
           placeholder={placeholder}
           value={display}
           onChange={(e) => commit(e.target.value)}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            cancelClose()
+            setOpen(true)
+          }}
+          onBlur={scheduleClose}
         />
         <button
           type="button"
           className="numpad-toggle"
           title="صفحه‌کلید عددی"
           aria-label="صفحه‌کلید عددی"
+          onMouseDown={(e) => {
+            e.preventDefault()
+            cancelClose()
+          }}
           onClick={() => setOpen((v) => !v)}
         >
           ⌨
         </button>
       </div>
       {open && (
-        <div className="numpad" role="group" aria-label="صفحه‌کلید عددی">
+        <div
+          className="numpad"
+          role="group"
+          aria-label="صفحه‌کلید عددی"
+          onMouseDown={(e) => {
+            // جلوگیری از از دست رفتن فوکوس هنگام کلیک روی کلیدها
+            e.preventDefault()
+            cancelClose()
+          }}
+        >
           {['7', '8', '9', '4', '5', '6', '1', '2', '3', '0'].map((k) => (
             <button type="button" key={k} onClick={() => press(k)}>
               {k}

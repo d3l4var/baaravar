@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -55,6 +56,16 @@ export default function Dashboard() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="داشبورد"
+        steps={[
+      "کارت‌های بالا خلاصهٔ مالی امروز/دوره را نشان می‌دهند: درآمد خالص، سود، مانده صندوق.",
+      "«تهیه گزارش امروز» خلاصهٔ پایان روز (Z-Report) را می‌سازد و قابل چاپ است.",
+      "بخش «کالاهای نزدیک انقضا» و «چک‌های نزدیک سررسید» هشدارهای روز شما هستند.",
+      "«به‌روزرسانی اعلان‌ها» فهرست کمبود موجودی را با انبار همگام می‌کند.",
+        ]}
+        note="این صفحه فقط گزارش‌خوان است و هیچ سندی ثبت نمی‌کند."
+      />
       <div className="cards">
         <Card title="درآمد خالص" value={rial(pnl.netRevenue)} />
         <Card title="بهای تمام‌شده" value={rial(pnl.cogs)} />

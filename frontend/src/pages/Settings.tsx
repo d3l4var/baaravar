@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import { api, rial, type BackupInfo, type FiscalPeriod, type Setting } from '../api'
 import { gregorianToJalali } from '../jalali'
@@ -153,6 +154,16 @@ export default function Settings() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="تنظیمات"
+        steps={[
+      "اطلاعات فروشگاه (نام، تلفن، نشانی) روی سربرگ فاکتورهای چاپی می‌آید.",
+      "مالیات را می‌توانید فعال/غیرفعال و نرخ آن را تعیین کنید؛ در جمع سبد فروش اعمال می‌شود.",
+      "پشتیبان‌گیری خودکار را فعال کنید و بازهٔ آن را تنظیم کنید.",
+      "دورهٔ مالی جاری اینجا نمایش داده می‌شود و بستن دوره از همین صفحه انجام می‌شود.",
+        ]}
+        note="پیش از بستن دوره، همهٔ اسناد باید متوازن و بدون کسری موقت باشند."
+      />
       <section className="panel">
         <h2>پشتیبان‌گیری</h2>
         <div className="row" style={{ marginBottom: 10 }}>

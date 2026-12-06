@@ -1,3 +1,4 @@
+import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -14,7 +15,7 @@ import {
 } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
-import NumberPadInput from '../components/NumberPadInput'
+import AmountInput from '../components/AmountInput'
 
 // رنگ تاریخ انقضا: قرمز = منقضی، نارنجی = تا ۷ روز آینده
 function expiryColor(iso?: string): string | undefined {
@@ -38,6 +39,7 @@ export default function Products() {
   const [units, setUnits] = useState<Unit[]>([])
   const [error, setError] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
   const [importBusy, setImportBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -73,7 +75,6 @@ export default function Products() {
   const [categoryId, setCategoryId] = useState('')
   const [adjDate, setAdjDate] = useState(todayISO())
   const [filterCategory, setFilterCategory] = useState('')
-  const [newCatCode, setNewCatCode] = useState('')
   const [newCatName, setNewCatName] = useState('')
   const [cardexBusy, setCardexBusy] = useState(false)
 
@@ -317,44 +318,78 @@ export default function Products() {
 
   return (
     <div className="stack">
+      <PageHelp
+        title="کالاها و انبار"
+        steps={[
+      "کالای جدید را با کد، نام، واحد، دسته و قیمت فروش ثبت کنید؛ دکمهٔ «ثبت کالا» در سرصفحهٔ همین بخش است.",
+      "فهرست کالاها کارتی است؛ با کلیک روی هر کارت، جزئیات کامل و ویرایش/حذف باز می‌شود.",
+      "چیپ‌های «دسته‌بندی کالا» فهرست را فیلتر می‌کنند و با × می‌توان دستهٔ خالی را حذف کرد.",
+      "«موجودی اولیه و تعدیل انبار» برای ورود موجودی بدون فاکتور خرید است.",
+        ]}
+        note="بدون موجودی یا بهای تمام‌شده، فروش کالا با خطا متوقف می‌شود."
+      />
       <section className="panel">
-        <h2>ایمپورت دسته‌ای از CSV</h2>
-        <p className="muted">
-          ستون‌ها: <code>sku,name,barcode,sale_price,min_stock,unit</code> — سطر
-          سربرگ اختیاری است. SKU تکراری نادیده گرفته می‌شود.
-        </p>
-        <div className="row">
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            disabled={importBusy}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) importCSV(f)
-              e.target.value = ''
-            }}
-          />
-          {importBusy && <span className="muted">در حال ایمپورت…</span>}
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>ایمپورت دسته‌ای از CSV</h2>
+          <button
+            className="ghost"
+            onClick={() => setImportOpen((v) => !v)}
+            title="نمایش یا پنهان‌کردن بخش ایمپورت"
+          >
+            {importOpen ? 'بستن' : 'ایمپورت از CSV'}
+          </button>
         </div>
-        {importResult && (
-          <div className="alert ok">
-            ساخته‌شده: {importResult.created} — رد‌شده (تکراری): {importResult.skipped}
-            {importResult.errors.length > 0 && (
-              <ul>
-                {importResult.errors.slice(0, 20).map((er) => (
-                  <li key={`${er.line}-${er.message}`}>
-                    سطر {er.line}: {er.message}
-                  </li>
-                ))}
-              </ul>
+        {importOpen && (
+          <>
+            <p className="muted">
+              ستون‌ها: <code>sku,name,barcode,sale_price,min_stock,unit,expiry_date</code> — سطر
+              سربرگ اختیاری است. SKU تکراری نادیده گرفته می‌شود.
+            </p>
+            <div className="row">
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                disabled={importBusy}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) importCSV(f)
+                  e.target.value = ''
+                }}
+              />
+              {importBusy && <span className="muted">در حال ایمپورت…</span>}
+            </div>
+            {importResult && (
+              <div className="alert ok">
+                ساخته‌شده: {importResult.created} — رد‌شده (تکراری): {importResult.skipped}
+                {importResult.errors.length > 0 && (
+                  <ul>
+                    {importResult.errors.slice(0, 20).map((er) => (
+                      <li key={`${er.line}-${er.message}`}>
+                        سطر {er.line}: {er.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
       </section>
 
       <section className="panel">
-        <h2>کالای جدید</h2>
-        <form onSubmit={createProduct} className="stack form-grid">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>کالای جدید</h2>
+          <button
+            title="کالای جدید را با واحد پایه و قیمت فروش ثبت می‌کند"
+            className="primary btn-lg"
+            type="submit"
+            form="new-product-form"
+            disabled={busy}
+          >
+            {busy ? 'در حال ثبت…' : 'ثبت کالا'}
+          </button>
+        </div>
+        <form id="new-product-form" onSubmit={createProduct} className="stack form-grid">
           <div className="form-row">
             <input
               placeholder="کد کالا (SKU)"
@@ -406,38 +441,39 @@ export default function Products() {
               ))}
             </select>
             <label className="inline-label">
-              تاریخ انقضا
-              <JalaliDateInput value={expiry} onChange={setExpiry} label="" />
+              <JalaliDateInput value={expiry} onChange={setExpiry} label="" placeholder="تاریخ انقضا" />
             </label>
           </div>
 
           <div className="form-row">
-            <NumberPadInput
-              label="قیمت فروش (ریال)"
-              value={price}
-              onChange={setPrice}
-              max={999999999}
-              placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
-            />
-            <NumberPadInput
-              label="حداقل موجودی"
-              value={minStock}
-              onChange={setMinStock}
-              max={9999}
-              placeholder="۰ تا ۹۹۹۹"
-            />
-            <select value={costMethod} onChange={(e) => setCostMethod(e.target.value)}>
-              <option value="moving_average">میانگین موزون متحرک</option>
-              <option value="fifo">اولین صادره از اولین وارده (FIFO)</option>
-            </select>
-            <button
-              title="کالای جدید را با واحد پایه و قیمت فروش ثبت می‌کند"
-              className="primary"
-              type="submit"
-              disabled={busy}
-            >
-              {busy ? 'در حال ثبت…' : 'ثبت کالا'}
-            </button>
+            <label className="inline-label">
+              <AmountInput
+                value={price}
+                onChange={setPrice}
+                max={999999999}
+                placeholder="قیمت فروش (ریال)"
+                ariaLabel="قیمت فروش"
+              />
+            </label>
+            <label className="inline-label">
+              <AmountInput
+                value={minStock}
+                onChange={setMinStock}
+                max={9999}
+                placeholder="حداقل موجودی"
+                ariaLabel="حداقل موجودی"
+              />
+            </label>
+            <label className="inline-label">
+              <select
+                aria-label="روش بهای تمام‌شده"
+                value={costMethod}
+                onChange={(e) => setCostMethod(e.target.value)}
+              >
+                <option value="moving_average">میانگین موزون متحرک</option>
+                <option value="fifo">اولین صادره از اولین وارده (FIFO)</option>
+              </select>
+            </label>
           </div>
         </form>
         {error && <div className="alert error">{error}</div>}
@@ -517,15 +553,13 @@ export default function Products() {
             </label>
             <JalaliDateInput value={adjDate} onChange={setAdjDate} />
             {(adjKind === 'opening' || adjKind === 'in') && (
-              <label>
-                بهای واحد (ریال):{' '}
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  className="qty"
+              <label className="inline-label">
+                <AmountInput
                   value={adjCost}
-                  onChange={(e) => setAdjCost(Number(e.target.value))}
+                  onChange={setAdjCost}
+                  max={999999999}
+                  placeholder="بهای واحد (ریال)"
+                  ariaLabel="بهای واحد"
                 />
               </label>
             )}
@@ -580,16 +614,15 @@ export default function Products() {
           className="row"
           onSubmit={async (e) => {
             e.preventDefault()
-            if (!newCatCode.trim() || !newCatName.trim()) {
-              setError('کد و نام دسته‌بندی الزامی است')
+            if (!newCatName.trim()) {
+              setError('نام دسته‌بندی الزامی است')
               return
             }
             setBusy(true)
             setError(null)
             try {
-              await api.createCategory({ code: newCatCode.trim(), name: newCatName.trim() })
+              await api.createCategory({ code: '', name: newCatName.trim() })
               setMessage(`دسته‌بندی «${newCatName.trim()}» ثبت شد`)
-              setNewCatCode('')
               setNewCatName('')
               reloadCategories()
             } catch (err) {
@@ -599,11 +632,6 @@ export default function Products() {
             }
           }}
         >
-          <input
-            placeholder="کد دسته (مثلاً CAT-01)"
-            value={newCatCode}
-            onChange={(e) => setNewCatCode(e.target.value)}
-          />
           <input
             className="grow"
             placeholder="نام دسته‌بندی"
@@ -760,25 +788,33 @@ export default function Products() {
                 ))}
               </select>
             </label>
-            <NumberPadInput
-              label="قیمت فروش (ریال)"
-              value={editPrice}
-              onChange={setEditPrice}
-              max={999999999}
-              placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
-            />
-            <NumberPadInput
-              label="حداقل موجودی"
-              value={editMin}
-              onChange={setEditMin}
-              max={9999}
-              placeholder="۰ تا ۹۹۹۹"
-            />
+            <label className="inline-label">
+              قیمت فروش (ریال)
+              <AmountInput
+                value={editPrice}
+                onChange={setEditPrice}
+                max={999999999}
+                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+                ariaLabel="قیمت فروش"
+              />
+            </label>
+            <label className="inline-label">
+              حداقل موجودی
+              <AmountInput
+                value={editMin}
+                onChange={setEditMin}
+                max={9999}
+                placeholder="۰ تا ۹۹۹۹"
+                ariaLabel="حداقل موجودی"
+              />
+            </label>
             <label>
               انقضا:{' '}
               <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="" />
             </label>
-            <button className="primary" type="submit" disabled={detailBusy}>
+          </form>
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="primary" type="button" disabled={detailBusy} onClick={() => void saveDetail()}>
               {detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
             </button>
             <button
@@ -793,7 +829,7 @@ export default function Products() {
             <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>
               گردش کالا
             </button>
-          </form>
+          </div>
           <p className="muted">
             قیمت فروش از ستون «تغییر قیمت» در فهرست یا صفحهٔ فروش به‌روز می‌شود تا تاریخچهٔ قیمت حفظ شود.
           </p>

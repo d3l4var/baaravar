@@ -31,9 +31,8 @@ body {
 
 .topbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  flex-direction: column;
+  gap: 10px;
   padding: 14px 20px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -57,8 +56,18 @@ body {
   font-size: 13px;
 }
 
+.topbar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
 .today {
-  margin-inline-start: auto;
+  margin-inline-start: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
   padding: 6px 12px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.14);
@@ -839,4 +848,202 @@ table.inner td {
   padding: 0 10px;
   border: 1px solid #d1d5db;
   border-radius: 8px;
+}
+
+/* ناحیه رها کردن فایل صفحه‌گسترده */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px;
+  margin-bottom: 10px;
+  border: 2px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #475569;
+  text-align: center;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.dropzone.over {
+  border-color: var(--accent, #14b8a6);
+  background: #ecfdf5;
+}
+
+.dropzone-icon {
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+/* ورودی عددی داخل جدول اقلام */
+table .numpad-field {
+  min-width: 150px;
+}
+
+table .numpad-input {
+  width: 120px;
+}
+
+/* راهنمای درون‌بخشی */
+.page-help {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.page-help-title {
+  font-size: 1rem;
+  margin: 0 0 6px;
+  color: #0f766e;
+}
+
+.page-help-steps {
+  margin: 0;
+  padding-inline-start: 18px;
+  line-height: 1.9;
+  font-size: 0.9rem;
+}
+
+.page-help-note {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+}
+
+/* دکمهٔ بزرگ ثبت کالا */
+.btn-lg {
+  padding: 10px 22px;
+  font-size: 1rem;
+  border-radius: 12px;
+}
+
+/* ورودی مبلغ ساده */
+.amount-input {
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  min-width: 150px;
+}
+
+.amount-input::-webkit-outer-spin-button,
+.amount-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.today-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
+/* کلید حبابی راهنما در هر بخش */
+.help-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.help-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f766e;
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.help-bubble:hover {
+  background: #ecfdf5;
+  border-color: #14b8a6;
+}
+
+.help-bubble.active {
+  background: #ecfdf5;
+  border-color: #14b8a6;
+  font-weight: 600;
+}
+
+/* چیدمان یکنواخت فرم‌های چندستونه: ارتفاع یکسان و جلوگیری از سرریز */
+.form-grid .form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.form-grid .form-row > * {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.form-grid .form-row > .grow {
+  flex: 2 1 240px;
+}
+
+.form-grid input,
+.form-grid select,
+.form-grid button,
+.inline-label select,
+.inline-label input {
+  height: 38px;
+  box-sizing: border-box;
+}
+
+.inline-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: #475569;
+  min-width: 0;
+}
+
+.inline-label > select,
+.inline-label > input {
+  width: 100%;
+}
+
+.form-row > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* چک‌باکس هم‌سطح با ورودی و کلید، با کادر مشخص */
+.check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.check-chip input {
+  margin: 0;
+  accent-color: #0f766e;
+}
+
+.check-chip:has(input:checked) {
+  border-color: #14b8a6;
+  background: #ecfdf5;
+  color: #0f766e;
+  font-weight: 600;
 }

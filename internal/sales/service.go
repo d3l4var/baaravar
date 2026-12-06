@@ -13,6 +13,7 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
@@ -480,12 +481,24 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM sales WHERE id = ?`, saleID).Scan(&paid); err != nil {
 		return fmt.Errorf("cannot read draft: %w", err)
 	}
+	// پرداخت بیش از مبلغ فاکتور مجاز است اگر مشتری مشخص باشد: مبلغ اضافه
+	// صرف تسویهٔ بدهی‌های قبلی همان مشتری می‌شود (در زمان قطعی‌سازی).
 	if paid > total {
-		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی از مبلغ جدید فاکتور بیشتر است",
-			fmt.Sprintf("پرداخت: %d، مبلغ: %d", paid, total))
+		var customer sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).
+			Scan(&customer); err != nil {
+			return fmt.Errorf("cannot read sale customer: %w", err)
+		}
+		if !customer.Valid || customer.String == "" {
+			return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"پرداخت بیش از مبلغ فاکتور نیازمند انتخاب مشتری است",
+				fmt.Sprintf("پرداخت: %d، مبلغ: %d", paid, total))
+		}
 	}
 	due := total - paid
+	if due < 0 {
+		due = 0
+	}
 	if due > 0 {
 		var customer sql.NullString
 		if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).
@@ -770,14 +783,20 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 	}); err != nil {
 		return Result{}, err
 	}
-	if due > 0 && paid > 0 {
+	// مبلغ دریافتی که به این فاکتور تخصیص می‌یابد؛ مازاد صرف بدهی‌های قبلی می‌شود.
+	applied := paid
+	if applied > total {
+		applied = total
+	}
+	excess := paid - applied
+	if due > 0 && applied > 0 {
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
 			EventType:          "sale.cash_received",
 			FinancialDate:      date,
 			PeriodID:           period.ID,
 			Description:        "دریافت هم‌زمان با فروش " + docNo,
-			Amounts:            accounting.Amounts{Amount: paid},
+			Amounts:            accounting.Amounts{Amount: applied},
 			SourceDocumentID:   saleID,
 			SourceDocumentType: "sale",
 		}); err != nil {
@@ -805,9 +824,20 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 			  original_amount, allocated_amount, balance, status, created_at)
 			 VALUES (?, ?, ?, 'sale', ?, ?, ?, ?, ?, ?)`,
 			ids.New("recv"), customerID.String, saleID, ev.EventID,
-			total, paid, due, receivableStatus(due, paid), time.Now().UTC().UnixMilli(),
+			total, applied, due, receivableStatus(due, applied), time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return Result{}, fmt.Errorf("cannot insert receivable: %w", err)
+		}
+	}
+
+	// مازاد دریافتی: تسویهٔ بدهی‌های قبلی همان مشتری (قدیمی‌ترین اول)
+	if excess > 0 {
+		if !customerID.Valid || customerID.String == "" {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"پرداخت بیش از مبلغ فاکتور نیازمند مشتری است")
+		}
+		if err := s.settlePriorDebtTx(ctx, tx, customerID.String, date, period.ID, excess); err != nil {
+			return Result{}, err
 		}
 	}
 
@@ -833,6 +863,62 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		Subtotal: subtotal, Discount: discount, Total: total,
 		Paid: paid, Due: due, Cost: totalCost, Provisional: provisional,
 	}, nil
+}
+
+// settlePriorDebtTx مبلغ اضافهٔ دریافتی را به قدیمی‌ترین مطالبات باز مشتری
+// تخصیص می‌دهد و سند دریافت را در همان تراکنش فروش ثبت می‌کند. اگر مبلغ از
+// مجموع بدهی بیشتر باشد، باقی‌مانده به‌صورت پیش‌دریافت مشتری می‌ماند.
+func (s *Service) settlePriorDebtTx(ctx context.Context, tx *sql.Tx, customerID, date, periodID string, amount int64) error {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, balance FROM receivables
+		  WHERE contact_id = ? AND balance > 0 AND status IN ('open', 'partial')
+		  ORDER BY created_at`, customerID)
+	if err != nil {
+		return fmt.Errorf("cannot list open receivables: %w", err)
+	}
+	type openRecv struct {
+		id      string
+		balance int64
+	}
+	var open []openRecv
+	for rows.Next() {
+		var r openRecv
+		if err := rows.Scan(&r.id, &r.balance); err != nil {
+			rows.Close()
+			return fmt.Errorf("cannot scan receivable: %w", err)
+		}
+		open = append(open, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	allocs := []cash.Allocation{}
+	remaining := amount
+	for _, r := range open {
+		if remaining <= 0 {
+			break
+		}
+		take := r.balance
+		if take > remaining {
+			take = remaining
+		}
+		allocs = append(allocs, cash.Allocation{ReceivableID: r.id, Amount: take})
+		remaining -= take
+	}
+
+	if _, err := cash.New(s.db).ReceiveTx(ctx, tx, cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     customerID,
+		Amount:        amount,
+		FinancialDate: date,
+		Description:   "تسویه بدهی قبلی همراه فروش",
+		Allocations:   allocs,
+	}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Return برگشت (کلی یا جزئی) از فروش را ثبت می‌کند.
