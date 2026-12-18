@@ -56,6 +56,17 @@ func newServer(t *testing.T) (*httptest.Server, string, string) {
 
 func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[string]any) {
 	t.Helper()
+	return doJSONWithHeaders(t, method, url, body, nil)
+}
+
+// doJSONWithKey درخواست مالی با هدر Idempotency-Key ارسال می‌کند.
+func doJSONWithKey(t *testing.T, method, url, key string, body any) (*http.Response, map[string]any) {
+	t.Helper()
+	return doJSONWithHeaders(t, method, url, body, map[string]string{"Idempotency-Key": key})
+}
+
+func doJSONWithHeaders(t *testing.T, method, url string, body any, headers map[string]string) (*http.Response, map[string]any) {
+	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&buf).Encode(body); err != nil {
@@ -67,6 +78,9 @@ func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[str
 		t.Fatalf("cannot create request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
@@ -883,7 +897,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	f := newFixture(t)
 
 	// دریافت ۱۰۰٬۰۰۰ در صندوق نقدی
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-transfer-receipt-1", map[string]any{
 		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 100000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -914,7 +928,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	}
 
 	// دریافت ۵۰٬۰۰۰ روی کارت‌خوان و تسویه ۴۵٬۰۰۰ با کارمزد ۵٬۰۰۰
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-transfer-receipt-2", map[string]any{
 		"cashAccountId": "pos-main", "contactId": f.customerID, "amount": 50000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1194,7 +1208,7 @@ func TestExpenseEndpoints(t *testing.T) {
 	f := newFixture(t)
 
 	// تأمین نقدینگی صندوق با یک دریافت
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-expense-receipt-1", map[string]any{
 		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 200000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1221,7 +1235,7 @@ func TestExpenseEndpoints(t *testing.T) {
 		t.Fatalf("expense accounts: %d (%d rows)", resp.StatusCode, len(list))
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/expenses", "api-expense-create-1", map[string]any{
 		"expenseAccountCode": "5101",
 		"cashAccountId":      "cash-main",
 		"amount":             50000,
@@ -1265,7 +1279,7 @@ func TestExpenseEndpoints(t *testing.T) {
 	}
 
 	// مبلغ بیش از موجودی صندوق → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/expenses", "api-expense-too-large-1", map[string]any{
 		"expenseAccountCode": "5101",
 		"cashAccountId":      "cash-main",
 		"amount":             999999999,
@@ -1276,7 +1290,7 @@ func TestExpenseEndpoints(t *testing.T) {
 	}
 
 	// حساب غیرهزینه (مثلاً صندوق ۱۱۰۱) → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/expenses", "api-expense-non-expense-1", map[string]any{
 		"expenseAccountCode": "1101",
 		"cashAccountId":      "cash-main",
 		"amount":             1000,
