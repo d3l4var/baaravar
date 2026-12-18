@@ -720,7 +720,10 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if key == "" { writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است"); return }
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.exp.Create(r.Context(), expenses.Request{
 		IdempotencyKey: key, ExpenseAccountCode: payload.ExpenseAccountCode,
 		CashAccountID:      payload.CashAccountID,
