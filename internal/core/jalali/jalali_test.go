@@ -34,11 +34,12 @@ func TestFromGregorianReferenceDates(t *testing.T) {
 
 func TestLastDayOfYear(t *testing.T) {
 	cases := []struct {
-		year int
-		want int
+		year    int
+		want    int
+		wantEnd string
 	}{
-		{1403, 30}, // leap year
-		{1404, 29}, // common year
+		{1403, 30, "2025-03-20"}, // leap year
+		{1404, 29, "2026-03-20"}, // common year
 	}
 	for _, tc := range cases {
 		got, err := LastDayOfYear(tc.year)
@@ -47,6 +48,13 @@ func TestLastDayOfYear(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Fatalf("LastDayOfYear(%d) = %d, want %d", tc.year, got, tc.want)
+		}
+		end, err := ToGregorian(tc.year, 12, got)
+		if err != nil {
+			t.Fatalf("ToGregorian(%d/12/%d): %v", tc.year, got, err)
+		}
+		if end != tc.wantEnd {
+			t.Fatalf("year %d end = %s, want %s", tc.year, end, tc.wantEnd)
 		}
 	}
 }
