@@ -59,6 +59,19 @@ func jalCal(jy int) (cal, error) {
 	return cal{leap: leap, gy: gy, march: march}, nil
 }
 
+// LastDayOfYear تعداد روزهای سال شمسی را برای تعیین انتهای دوره مالی برمی‌گرداند.
+// در سال کبیسه اسفند ۳۰ روز و در سال عادی ۲۹ روز است.
+func LastDayOfYear(jy int) (int, error) {
+\tr, err := jalCal(jy)
+\tif err != nil {
+\t\treturn 0, err
+\t}
+\tif r.leap == 0 {
+\t\treturn 30, nil
+\t}
+\treturn 29, nil
+}
+
 func g2d(gy, gm, gd int) int {
 	d := div((gy+div(gm-8, 6)+100100)*1461, 4) +
 		div(153*mod(gm+9, 12)+2, 5) + gd - 34840408
