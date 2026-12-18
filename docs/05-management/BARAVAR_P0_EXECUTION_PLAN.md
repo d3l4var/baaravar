@@ -167,3 +167,43 @@ Validation note (updated 2026-12-18): verified on branch head `0fe08dd`. The two
 - `TestConcurrentDuplicateReceiptsProduceSingleEffect` — 8 concurrent requests with one key all return 201 and share one `transactionId`; exactly one cash transaction, journal entry and business event exist.
 
 Service-level tests `TestReceiveRequestIdempotencyReplaysResult`, `TestReceiveRequestIdempotencyRejectsChangedPayload`, `TestCreateRequestIdempotencyReplaysResult` and `TestCreateRequestIdempotencyRejectsChangedPayload` also pass. Full `go test -race -count=1 ./...` is green on host and in container `baaravar`; fresh `migrate up` (44 migrations) + `health-check` pass.
+
+
+### Cheque lifecycle audit — 2026-12-19
+
+Read-only audit of `internal/cheques/service.go`, the cheque HTTP handlers in `internal/api/server.go`, and the frontend API methods in `frontend/src/api.ts` confirms that the cheque lifecycle is not yet request-idempotent:
+
+- Top-level mutations are `POST /api/cheques`, `POST /api/cheques/{id}/collect`, `POST /api/cheques/{id}/bounce`, and `POST /api/cheques/{id}/settle`. None currently reads or requires `Idempotency-Key`.
+- `cheques.Create` creates a new cheque ID and event key (`cheque:<new-id>`) inside its transaction. A retried HTTP request therefore creates a second cheque/event/journal effect.
+- `transition` checks `status != in_hand` before recording the event. A retry after a successful first request therefore returns a state conflict rather than the original response. Its event key is derived from event type and cheque ID, not the client request.
+- Both Create and transition commit, then call `s.Get` outside the transaction. To persist/replay the exact response atomically, introduce a transaction-aware cheque reader (or construct the complete response inside the transaction) and call `idempotency.Complete` before commit.
+- Frontend methods `createCheque`, `collectCheque`, `bounceCheque`, and `settleCheque` still use ordinary `request`, not `requestIdempotent`.
+
+Implementation contract for the cheque slice:
+
+1. Add request keys to `CreateRequest`; pass a key into each transition operation.
+2. Scope keys independently by `cheque.create`, `cheque.collect`, `cheque.bounce`, and `cheque.settle`. Hash the normalized semantic payload; transition hashes must include cheque ID and action.
+3. In each existing service transaction, perform replay lookup before creating a cheque or applying the current-status guard. Same key/same payload returns the exact previously committed `Cheque`; same key/different payload returns conflict without state change.
+4. Keep event, accounting post, cheque row/status update, audit entry, and serialized response in the same SQLite transaction.
+5. Add API tests for missing key, replay, changed-payload conflict, and no duplicate journal/event/cheque effects; add service tests for all four operations. Add a concurrent duplicate-create test if SQLite transaction behavior permits deterministic coverage.
+6. Update all four frontend methods to use `requestIdempotent` with stable operation scopes.
+
+### Stock mutation boundary audit — 2026-12-19
+
+Read-only audit of `internal/stockadj/service.go`, `internal/stocktake/service.go`, and their API routes confirms the correct transaction boundaries:
+
+- `POST /api/stock-adjustments` calls `stockadj.Create`, which owns one transaction and delegates the actual inventory, costing, accounting, event, and audit work to `CreateTx`. Request idempotency belongs in `Create`; `CreateTx` must remain a transaction-aware internal primitive and must not open a nested idempotency boundary.
+- `POST /api/stocktakes/{id}/post` calls `stocktake.Post`. This method owns one transaction, loads all count differences, invokes `stockadj.CreateTx` once per difference, and marks the stocktake posted before committing. The entire posting operation must have one `stocktake.post` key and one persisted `Detail` response; do not key each generated adjustment independently.
+- Both endpoints currently lack HTTP key enforcement, and frontend `createStockAdjustment` / `postStocktake` still use ordinary `request`.
+- `POST /api/stocktakes` creates a draft snapshot but does not post inventory or accounting. It is not part of the current financial-effect idempotency slice; duplicate draft creation can be considered separately as a UX consistency improvement.
+- `PUT /api/stocktakes/{id}/items` changes a draft count but does not post stock/accounting effects. It is not included in the current P0.1 financial-effect boundary; the service should still enforce draft-only edits consistently (including `SetUnitCost`).
+
+Implementation contract for stock mutations:
+
+1. Add a key to `stockadj.Request` for the public `Create` path. Hash all semantic fields including kind, product, quantity, unit cost, financial date, reason, and location. Replay and persist the `Result` in the same transaction. Leave `CreateTx` key-free for compound callers.
+2. Add a key parameter to `stocktake.Post`. Hash the stocktake ID and operation; the count snapshot is already persisted in the draft and is the authoritative input. Replay lookup must happen before the `status != draft` check so a successful retry returns the original `Detail`.
+3. Add transaction-aware detail loading so the exact response can be serialized and stored before commit. Preserve one transaction for all generated adjustments, inventory movements, costing layers, journal entries, audit records, and the final stocktake status.
+4. Add API/service replay and conflict tests. Assert stock quantities, stock movements/documents, costing layers, journal entries/lines, business events, and idempotency rows are unchanged on replay/conflict; assert ledger balance and inventory valuation/account 1301 consistency.
+5. Update frontend `createStockAdjustment` and `postStocktake` to use `requestIdempotent`; require keys at the two HTTP routes.
+
+No cheque or stock source code has been changed in this audit step. The contracts above are implementation requirements, not completed functionality.
