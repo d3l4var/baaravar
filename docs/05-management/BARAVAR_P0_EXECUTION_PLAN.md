@@ -1,0 +1,106 @@
+# BARAVAR P0 — Financial Integrity & Reliability
+
+Status: execution plan  
+Base: `main` at `1166fce1f4f629b31b0ef7b090157e87477c8ae9`  
+Working branch: `fix/p0-financial-integrity`  
+Scope: correctness and recoverability; no feature expansion.
+
+## Objective
+
+Prevent duplicate financial effects, ensure every supported runtime starts with a valid fiscal period, and protect the local accounting database and its backups. The work is complete only when the acceptance criteria below are demonstrated by automated tests and CI.
+
+## P0.1 — Request-level idempotency for financial mutations
+
+### Observed design gap
+
+Several financial services generate a new document/event ID inside the service and derive the event idempotency key from that newly generated ID. This makes the event unique per attempt, not per user request. Retrying a timed-out request can therefore create a second cash transaction, expense, stock adjustment, or cheque operation.
+
+The event-level uniqueness mechanism is useful but does not replace request-level idempotency.
+
+### Required contract
+
+- Accept an `Idempotency-Key` on every externally initiated money- or stock-affecting mutation.
+- Scope the key by operation/route and persist a canonical request hash.
+- Persist the serialized successful response in the same SQLite transaction as the business mutation.
+- Same key + same request hash: return the original response without repeating effects.
+- Same key + different request hash: return a conflict; do not mutate data.
+- A failed transaction must not leave a completed idempotency record.
+- Internal compound operations must continue to be atomic and must not accidentally create a second idempotency boundary.
+- Keep the single-user/local-first deployment model; no Redis or network dependency.
+
+### Initial endpoint inventory
+
+Cash receive/pay, expense create, stock adjustment, cheque lifecycle mutations, cash adjustment, POS settlement/transfer, and any other API mutation that changes balances or ledger entries. Audit the full route registry before implementation; this list is not assumed exhaustive.
+
+### Acceptance tests
+
+1. Replaying the same request key and payload returns the same resource/result identifiers.
+2. Replaying it does not change cash balances, stock quantities, receivable/payable balances, journal line counts, or event counts.
+3. Reusing the key with a different payload returns conflict and leaves all state unchanged.
+4. A simulated failure before commit leaves no completed idempotency record and allows a safe retry.
+5. Concurrent duplicate requests with the same key produce exactly one business effect.
+6. Existing clients and internal service calls remain compatible under an explicit documented policy.
+
+## P0.2 — Fiscal-period correctness and startup parity
+
+### Known defects / gaps to resolve
+
+- `EnsureYearPeriod` hardcodes the Jalali year end as Esfand 29; leap years require Esfand 30.
+- The CLI server initializes the current period, while the Wails desktop startup path currently does not.
+- The product requirement is a configurable fiscal-year range, not a permanently fixed Jalali calendar year.
+
+### Required behavior
+
+- Calculate the last day of a Jalali year from the first day of the next Jalali year minus one day; do not hardcode Esfand 29/30.
+- Make period initialization a shared startup operation used by CLI and Wails.
+- Add validated fiscal-period create/edit capabilities for custom start/end dates, with overlap prevention and rules for periods containing posted documents.
+- Preserve closed-period immutability and existing close/reopen controls.
+- Do not silently rewrite historical periods or posted financial documents during migration.
+
+### Acceptance tests
+
+1. Jalali leap and non-leap years produce the correct Gregorian start/end boundaries.
+2. A transaction dated Esfand 30 in a leap year resolves to the correct open period.
+3. Fresh CLI and Wails databases both have a usable current period before financial operations are enabled.
+4. Custom periods can be created, non-overlapping ranges are accepted, overlaps are rejected.
+5. Existing databases upgrade without changing historical period boundaries or posted ledger data.
+
+## P0.3 — Local data and backup permissions
+
+- Create application data and backup directories with owner-only permissions where supported (typically 0700).
+- Create database, backup, temporary restore, and exported sensitive files with owner-only permissions (typically 0600).
+- Apply permissions to existing files safely on startup/backup/restore without following symlinks.
+- Ensure restore is atomic: validate backup, restore to a protected temporary file, fsync where supported, then replace the live database safely.
+- Document platform-specific limitations, especially Windows ACL behavior.
+- Encryption at rest remains a separate explicit decision; permissions alone are not encryption.
+
+### Acceptance tests
+
+1. Unix fresh-install directory and file modes are restrictive.
+2. Backup and restore preserve restrictive modes.
+3. Failed restore leaves the previous database usable.
+4. Symlink/path traversal cases cannot overwrite files outside the application data directory.
+
+## P0.4 — Release and operational verification
+
+- Add a Wails desktop release artifact to the release pipeline for supported target platforms, or explicitly mark a platform unsupported until its build is validated.
+- Separate CI smoke checks from production acceptance: a window opening is not proof of a usable accounting workflow.
+- Add a desktop end-to-end smoke scenario that creates/opens a database, verifies fiscal-period availability, and posts a reversible test transaction against isolated test data.
+- Add upgrade tests from representative released migration states to the current schema.
+- Keep real barcode scanner and weak-hardware tests as physical acceptance tests; do not claim them as CI-verified.
+
+## Execution order
+
+1. Inventory all financial mutation routes and current idempotency support.
+2. Implement request-level idempotency infrastructure and apply it to all money/stock mutation routes.
+3. Fix shared fiscal initialization and Jalali leap-year boundaries; then implement custom periods.
+4. Harden file/backup permissions and restore behavior.
+5. Close desktop packaging, upgrade-test, and operational acceptance gaps.
+
+## Definition of done
+
+- All P0 acceptance tests pass in CI.
+- Existing accounting critical scenario and full Go race test suite remain green.
+- No changes are made directly to `main`; changes are reviewed through a pull request.
+- Documentation, migrations, and implementation agree on the behavior delivered.
+- No claim of real hardware or low-spec performance validation is made without recorded test evidence.
