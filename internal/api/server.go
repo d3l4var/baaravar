@@ -1544,7 +1544,10 @@ func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if key == "" { writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است"); return }
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.Receive(r.Context(), cash.Request{
 		IdempotencyKey: key,
 		CashAccountID:  payload.CashAccountID,
@@ -1618,7 +1621,10 @@ func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if key == "" { writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است"); return }
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.Pay(r.Context(), cash.Request{
 		IdempotencyKey: key,
 		CashAccountID:  payload.CashAccountID,
