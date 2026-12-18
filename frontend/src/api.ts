@@ -652,11 +652,7 @@ export const api = {
     amount: number
     financialDate: string
     description?: string
-  }) =>
-    request<CashResult>('/api/cash/transfers', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => requestIdempotent<CashResult>('cash.transfer', '/api/cash/transfers', payload),
   settlePOS: (payload: {
     posAccountId: string
     bankAccountId: string
@@ -664,11 +660,7 @@ export const api = {
     fee: number
     financialDate: string
     description?: string
-  }) =>
-    request<CashResult>('/api/cash/pos-settlements', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => requestIdempotent<CashResult>('pos.settlement', '/api/cash/pos-settlements', payload),
   units: () => request<Unit[]>('/api/units'),
   productUnits: (productId: string) =>
     request<ProductUnit[]>(`/api/products/${productId}/units`),

@@ -132,6 +132,8 @@ func TestFinancialEndpointsRequireIdempotencyKey(t *testing.T) {
 		{"/api/cash/receipts", map[string]any{"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 1000, "financialDate": testsupport.FinancialDate}},
 		{"/api/cash/payments", map[string]any{"cashAccountId": "cash-main", "contactId": f.supplierID, "amount": 1000, "financialDate": testsupport.FinancialDate}},
 		{"/api/expenses", map[string]any{"expenseAccountCode": "5101", "cashAccountId": "cash-main", "amount": 1000, "financialDate": testsupport.FinancialDate}},
+		{"/api/cash/transfers", map[string]any{"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 1000, "financialDate": testsupport.FinancialDate}},
+		{"/api/cash/pos-settlements", map[string]any{"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 1000, "fee": 0, "financialDate": testsupport.FinancialDate}},
 	}
 	before := snapshotCounts(t, f)
 	for _, tc := range paths {
@@ -255,6 +257,115 @@ func TestConcurrentDuplicateReceiptsProduceSingleEffect(t *testing.T) {
 		after.businessEvents != before.businessEvents+1 ||
 		after.cashBalance != before.cashBalance+70000 {
 		t.Fatalf("concurrent duplicates must produce one effect: before=%+v after=%+v", before, after)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-006: transfer replay must not move money twice or duplicate the journal entry.
+func TestTransferIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-idmp-transfer-fund-1", map[string]any{
+		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 100000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("fund receipt: %d (%v)", resp.StatusCode, body)
+	}
+	before := snapshotCounts(t, f)
+	payload := map[string]any{
+		"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 40000,
+		"financialDate": testsupport.FinancialDate, "description": "انتقال تکراری",
+	}
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", "api-idmp-transfer-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first transfer: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.cashTransactions != before.cashTransactions+2 ||
+		afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first transfer must create one journal entry and two cash rows: before=%+v after=%+v", before, afterFirst)
+	}
+
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", "api-idmp-transfer-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("replayed transfer: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["transactionId"] != first["transactionId"] || replay["eventId"] != first["eventId"] {
+		t.Fatalf("transfer replay must return original identifiers: first=%v replay=%v", first, replay)
+	}
+	afterReplay := snapshotCounts(t, f)
+	if afterReplay != afterFirst {
+		t.Fatalf("transfer replay must not change state: before=%+v after=%+v", afterFirst, afterReplay)
+	}
+	if afterReplay.cashBalance != before.cashBalance-40000 {
+		t.Fatalf("cash must decrease once: before=%d after=%d", before.cashBalance, afterReplay.cashBalance)
+	}
+	var bankBalance int64
+	if err := f.db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'bank-main'`).Scan(&bankBalance); err != nil {
+		t.Fatalf("cannot read bank balance: %v", err)
+	}
+	if bankBalance != 40000 {
+		t.Fatalf("bank must increase once: expected 40000, got %d", bankBalance)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-007: POS settlement replay must not duplicate settlement or bank fee.
+func TestPOSSettlementIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-idmp-pos-fund-1", map[string]any{
+		"cashAccountId": "pos-main", "contactId": f.customerID, "amount": 50000,
+		"financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("pos receipt: %d (%v)", resp.StatusCode, body)
+	}
+	before := snapshotCounts(t, f)
+	payload := map[string]any{
+		"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 45000, "fee": 5000,
+		"financialDate": testsupport.FinancialDate, "description": "تسویه تکراری",
+	}
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", "api-idmp-pos-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first settlement: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.cashTransactions != before.cashTransactions+2 ||
+		afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first settlement must create one journal entry and two cash rows: before=%+v after=%+v", before, afterFirst)
+	}
+
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", "api-idmp-pos-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("replayed settlement: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["transactionId"] != first["transactionId"] || replay["eventId"] != first["eventId"] {
+		t.Fatalf("settlement replay must return original identifiers: first=%v replay=%v", first, replay)
+	}
+	afterReplay := snapshotCounts(t, f)
+	if afterReplay != afterFirst {
+		t.Fatalf("settlement replay must not change state: before=%+v after=%+v", afterFirst, afterReplay)
+	}
+	var posBalance, bankBalance int64
+	if err := f.db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'pos-main'`).Scan(&posBalance); err != nil {
+		t.Fatalf("cannot read pos balance: %v", err)
+	}
+	if err := f.db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'bank-main'`).Scan(&bankBalance); err != nil {
+		t.Fatalf("cannot read bank balance: %v", err)
+	}
+	if posBalance != 0 || bankBalance != 45000 {
+		t.Fatalf("settlement must apply once: pos=%d bank=%d", posBalance, bankBalance)
+	}
+	var feeTotal int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE account_code = '5201'`).Scan(&feeTotal); err != nil {
+		t.Fatalf("cannot sum bank fee: %v", err)
+	}
+	if feeTotal != 5000 {
+		t.Fatalf("bank fee must be booked once: expected 5000, got %d", feeTotal)
 	}
 	assertLedgerBalanced(t, f)
 }

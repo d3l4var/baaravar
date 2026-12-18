@@ -139,11 +139,19 @@ The first transaction-scoped request-idempotency slice is now implemented on thi
 
 Compatibility boundary: service-level callers that omit a request key retain the legacy event-level behavior. The three HTTP endpoints above enforce request keys. This is intentionally a first slice, not a claim that all financial mutation paths are protected.
 
+### Request-idempotency coverage — transfers and POS settlement (2026-12-18)
+
+`cash.Transfer` and `cash.SettlePOS` now take an `Idempotency-Key` and share the same transaction-scoped boundary as receipts/payments/expenses:
+
+- `move()` computes a scoped key (`cash.transfer` / `pos.settlement`), hashes an explicit exported payload struct (the internal `moveRequest` has no exported fields, so hashing it directly would produce an identical `{}` hash for every request and defeat payload-conflict detection), checks `idempotency.Replay` inside the business transaction, records the business event with the request key/hash, and stores the serialized result with `idempotency.Complete` before commit.
+- `POST /api/cash/transfers` and `POST /api/cash/pos-settlements` require `Idempotency-Key` (400 `idempotency_key_required` without it); the frontend `api.transfer` and `api.settlePOS` use `requestIdempotent`.
+- Service tests: `TestTransferRequestIdempotencyReplaysResult`, `TestTransferRequestIdempotencyRejectsChangedPayload`, `TestPOSSettlementRequestIdempotencyReplaysResult`, `TestPOSSettlementRequestIdempotencyRejectsChangedPayload`.
+- API tests: `TestTransferIdempotencyReplayHasNoDuplicateEffect` (one journal entry, two cash rows, cash −40,000 and bank +40,000 once, ledger balanced), `TestPOSSettlementIdempotencyReplayHasNoDuplicateEffect` (pos 0 / bank 45,000, bank fee 5,000 booked once), and both routes added to `TestFinancialEndpointsRequireIdempotencyKey`.
+
 ### Remaining request-idempotency coverage
 
 Not yet covered by request-level replay and still P0:
 
-- Cash transfers and POS settlements.
 - Cheque creation and state transitions.
 - Stock adjustments and stocktake posting (compound operation).
 - Sales/purchases, posting, returns, and their internal cash/inventory side effects.

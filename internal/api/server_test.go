@@ -906,7 +906,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	}
 
 	// انتقال ۴۰٬۰۰۰ به بانک
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", "api-transfer-move-1", map[string]any{
 		"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 40000,
 		"financialDate": testsupport.FinancialDate, "description": "واریز به بانک",
 	})
@@ -935,7 +935,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("pos receipt: %d (%v)", resp.StatusCode, body)
 	}
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", "api-pos-settle-1", map[string]any{
 		"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 45000, "fee": 5000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -962,7 +962,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	}
 
 	// انتقال به همان حساب رد می‌شود
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", "api-transfer-invalid-1", map[string]any{
 		"fromAccountId": "cash-main", "toAccountId": "cash-main", "amount": 1000,
 		"financialDate": testsupport.FinancialDate,
 	})

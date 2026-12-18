@@ -1577,8 +1577,14 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.Transfer(r.Context(), cash.TransferRequest{
-		FromAccountID: payload.FromAccountID, ToAccountID: payload.ToAccountID,
+		IdempotencyKey: key,
+		FromAccountID:  payload.FromAccountID, ToAccountID: payload.ToAccountID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description,
 	})
@@ -1603,8 +1609,14 @@ func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.SettlePOS(r.Context(), cash.POSSettlementRequest{
-		POSAccountID: payload.POSAccountID, BankAccountID: payload.BankAccountID,
+		IdempotencyKey: key,
+		POSAccountID:   payload.POSAccountID, BankAccountID: payload.BankAccountID,
 		Amount: payload.Amount, Fee: payload.Fee,
 		FinancialDate: payload.FinancialDate, Description: payload.Description,
 	})
