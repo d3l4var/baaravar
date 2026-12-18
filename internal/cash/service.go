@@ -18,8 +18,8 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
-	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/idempotency"
+	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
@@ -33,12 +33,12 @@ type Allocation struct {
 // Request درخواست دریافت یا پرداخت
 type Request struct {
 	IdempotencyKey string
-	CashAccountID string // cash-main | pos-main | ...
-	ContactID     string
-	Amount        int64
-	FinancialDate string
-	Description   string
-	Allocations   []Allocation
+	CashAccountID  string // cash-main | pos-main | ...
+	ContactID      string
+	Amount         int64
+	FinancialDate  string
+	Description    string
+	Allocations    []Allocation
 }
 
 // Result نتیجه تراکنش نقدی
