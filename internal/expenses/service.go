@@ -85,11 +85,15 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		opKey = idempotency.Key("expense.create", req.IdempotencyKey)
 		var err error
 		contentHash, err = idempotency.Hash(req)
-		if err != nil { return Result{}, err }
+		if err != nil {
+			return Result{}, err
+		}
 		var replay Result
 		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
 			return Result{}, err
-		} else if found { return replay, nil }
+		} else if found {
+			return replay, nil
+	}
 	}
 
 	// حساب هزینه باید از نوع expense و غیرکنترلی باشد
@@ -207,7 +211,9 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	result := Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}
-	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil { return Result{}, err }
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+		return Result{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit expense: %w", err)
 	}
