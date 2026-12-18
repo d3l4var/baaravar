@@ -124,7 +124,7 @@ Implementation consequence: do not add a response-cache middleware around handle
 - Added tests for Jalali years 1403 and 1404, including Gregorian end-date expectations (2025-03-20 and 2026-03-20).
 - Added current-period initialization to Wails startup after migrations, aligning its startup path with the CLI server.
 
-Validation status: source files and branch diff were re-fetched from GitHub after the writes. No local Go toolchain execution was available in this session, and GitHub reported no push-triggered workflow run for the latest commit. These changes are therefore **not yet test- or CI-verified**.
+Validation status (updated 2026-12-18): verified locally on the host and inside the Incus container `baaravar` on branch head `0fe08dd`. `internal/core/jalali` tests pass (`TestLastDayOfYear` covers 1403 leap and 1404 common years), and the full `go test -race -count=1 ./...` suite is green on both environments. Desktop startup parity is covered by code inspection only — the Wails shell is not built or exercised in this round.
 
 
 ### P0.1 implementation slice — 2026-12-18
@@ -150,4 +150,12 @@ Not yet covered by request-level replay and still P0:
 
 These operations must be integrated at their top-level transaction boundary. Do not independently wrap nested service calls where that would split one business operation across multiple idempotency records.
 
-Validation note: the source changes have been pushed to the branch and GitHub Actions has been triggered. The latest-head workflow result must be checked before treating this slice as verified. No local Go test run was performed in this session.
+Validation note (updated 2026-12-18): verified on branch head `0fe08dd`. The two API tests that previously failed (missing `Idempotency-Key` header on receipts/expenses) were fixed, and API-level proof tests were added in `internal/api/idempotency_test.go`:
+
+- `TestReceiptIdempotencyReplayHasNoDuplicateEffect` — replay returns the same `transactionId`/`eventId`; `cash_transactions`, `journal_entries`, `business_events` and `operation_idempotency` counts and the cash balance are unchanged; ledger stays balanced.
+- `TestReceiptIdempotencyPayloadConflictLeavesStateUnchanged` — same key with a changed amount returns 409 and mutates nothing.
+- `TestFinancialEndpointsRequireIdempotencyKey` — receipts, payments and expenses reject requests without the header with 400 `idempotency_key_required`.
+- `TestExpenseIdempotencyReplayHasNoDuplicateEffect` — expense replay returns the same `expenseId`/`documentNo` with one expense, one cash transaction and one journal entry.
+- `TestConcurrentDuplicateReceiptsProduceSingleEffect` — 8 concurrent requests with one key all return 201 and share one `transactionId`; exactly one cash transaction, journal entry and business event exist.
+
+Service-level tests `TestReceiveRequestIdempotencyReplaysResult`, `TestReceiveRequestIdempotencyRejectsChangedPayload`, `TestCreateRequestIdempotencyReplaysResult` and `TestCreateRequestIdempotencyRejectsChangedPayload` also pass. Full `go test -race -count=1 ./...` is green on host and in container `baaravar`; fresh `migrate up` (44 migrations) + `health-check` pass.
