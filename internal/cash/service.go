@@ -19,6 +19,7 @@ import (
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
@@ -31,6 +32,7 @@ type Allocation struct {
 
 // Request درخواست دریافت یا پرداخت
 type Request struct {
+	IdempotencyKey string
 	CashAccountID string // cash-main | pos-main | ...
 	ContactID     string
 	Amount        int64
@@ -100,6 +102,20 @@ func (s *Service) ReceiveTx(ctx context.Context, tx *sql.Tx, req Request) (Resul
 }
 
 func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt bool) (Result, error) {
+	opKey := ""
+	contentHash := ""
+	if req.IdempotencyKey != "" {
+		scope := "cash.receipt"
+		if !isReceipt { scope = "cash.payment" }
+		opKey = idempotency.Key(scope, req.IdempotencyKey)
+		var err error
+		contentHash, err = idempotency.Hash(req)
+		if err != nil { return Result{}, err }
+		var replay Result
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Result{}, err
+		} else if found { return replay, nil }
+	}
 	if req.Amount <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ تراکنش باید مثبت باشد")
 	}
@@ -149,8 +165,8 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   string(eventType) + ":" + txID,
-		ContentHash:      events.HashContent(txID, fmt.Sprint(req.Amount)),
+		IdempotencyKey:   func() string { if opKey != "" { return opKey }; return string(eventType) + ":" + txID }(),
+		ContentHash:      func() string { if contentHash != "" { return contentHash }; return events.HashContent(txID, fmt.Sprint(req.Amount)) }(),
 	})
 	if err != nil {
 		return Result{}, err
@@ -234,6 +250,7 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		delta, now, req.CashAccountID); err != nil {
 		return Result{}, fmt.Errorf("cannot update cash account balance: %w", err)
 	}
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil { return Result{}, err }
 	return result, nil
 }
 
