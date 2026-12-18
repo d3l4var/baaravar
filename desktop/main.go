@@ -13,10 +13,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
+	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -49,6 +51,12 @@ func main() {
 	}
 	if err := sqlite.NewMigrator(db, migDir).Up(); err != nil {
 		log.Fatalf("اجرای Migration: %v", err)
+	}
+
+	// همان مقداردهی دوره مالی که در اجرای CLI انجام می‌شود؛ بدون آن
+	// نصب تازه از پوسته دسکتاپ امکان ثبت سند مالی نخواهد داشت.
+	if _, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+		log.Fatalf("آماده‌سازی دوره مالی جاری: %v", err)
 	}
 
 	// پشتیبان‌گیری خودکار در پس‌زمینه
