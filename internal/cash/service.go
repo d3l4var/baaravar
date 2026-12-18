@@ -106,15 +106,21 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 	contentHash := ""
 	if req.IdempotencyKey != "" {
 		scope := "cash.receipt"
-		if !isReceipt { scope = "cash.payment" }
+		if !isReceipt {
+			scope = "cash.payment"
+		}
 		opKey = idempotency.Key(scope, req.IdempotencyKey)
 		var err error
 		contentHash, err = idempotency.Hash(req)
-		if err != nil { return Result{}, err }
+		if err != nil {
+			return Result{}, err
+		}
 		var replay Result
 		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
 			return Result{}, err
-		} else if found { return replay, nil }
+		} else if found {
+			return replay, nil
+		}
 	}
 	if req.Amount <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ تراکنش باید مثبت باشد")
@@ -250,7 +256,9 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		delta, now, req.CashAccountID); err != nil {
 		return Result{}, fmt.Errorf("cannot update cash account balance: %w", err)
 	}
-	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil { return Result{}, err }
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+		return Result{}, err
+	}
 	return result, nil
 }
 
