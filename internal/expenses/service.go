@@ -79,13 +79,18 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer tx.Rollback()
 
-	opKey := idempotency.Key("expense.create", req.IdempotencyKey)
-	contentHash, err := idempotency.Hash(req)
-	if err != nil { return Result{}, err }
-	var replay Result
-	if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
-		return Result{}, err
-	} else if found { return replay, nil }
+	opKey := ""
+	contentHash := ""
+	if req.IdempotencyKey != "" {
+		opKey = idempotency.Key("expense.create", req.IdempotencyKey)
+		var err error
+		contentHash, err = idempotency.Hash(req)
+		if err != nil { return Result{}, err }
+		var replay Result
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Result{}, err
+		} else if found { return replay, nil }
+	}
 
 	// حساب هزینه باید از نوع expense و غیرکنترلی باشد
 	var accountType string
@@ -146,8 +151,8 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   opKey,
-		ContentHash:      contentHash,
+		IdempotencyKey:   func() string { if opKey != "" { return opKey }; return "expense.recorded:" + expenseID }(),
+		ContentHash:      func() string { if contentHash != "" { return contentHash }; return events.HashContent(expenseID, req.ExpenseAccountCode, fmt.Sprint(req.Amount)) }(),
 	})
 	if err != nil {
 		return Result{}, err
