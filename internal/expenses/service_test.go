@@ -18,8 +18,8 @@ func expenseFixture(t *testing.T) (context.Context, *sql.DB, string, string) {
 	customerID := testsupport.CreateCustomer(t, db, "مشتری")
 	if _, err := cash.New(db).Receive(ctx, cash.Request{
 		CashAccountID: "cash-main",
-		ContactID: customerID,
-		Amount: 100000,
+		ContactID:     customerID,
+		Amount:        100000,
 		FinancialDate: testsupport.FinancialDate,
 	}); err != nil {
 		t.Fatalf("cannot fund cash account: %v", err)
@@ -41,12 +41,12 @@ func TestCreateRequestIdempotencyReplaysResult(t *testing.T) {
 	}
 
 	req := expenses.Request{
-		IdempotencyKey: "expense-retry-001",
+		IdempotencyKey:     "expense-retry-001",
 		ExpenseAccountCode: accountCode,
-		CashAccountID: "cash-main",
-		Amount: 30000,
-		FinancialDate: testsupport.FinancialDate,
-		Description: "تست ایدمپوتنسی هزینه",
+		CashAccountID:      "cash-main",
+		Amount:             30000,
+		FinancialDate:      testsupport.FinancialDate,
+		Description:        "تست ایدمپوتنسی هزینه",
 	}
 	first, err := expenses.New(db).Create(ctx, req)
 	if err != nil {
@@ -79,11 +79,11 @@ func TestCreateRequestIdempotencyReplaysResult(t *testing.T) {
 func TestCreateRequestIdempotencyRejectsChangedPayload(t *testing.T) {
 	ctx, db, _, accountCode := expenseFixture(t)
 	req := expenses.Request{
-		IdempotencyKey: "expense-conflict-001",
+		IdempotencyKey:     "expense-conflict-001",
 		ExpenseAccountCode: accountCode,
-		CashAccountID: "cash-main",
-		Amount: 30000,
-		FinancialDate: testsupport.FinancialDate,
+		CashAccountID:      "cash-main",
+		Amount:             30000,
+		FinancialDate:      testsupport.FinancialDate,
 	}
 	if _, err := expenses.New(db).Create(ctx, req); err != nil {
 		t.Fatalf("first expense failed: %v", err)
