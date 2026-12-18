@@ -38,7 +38,9 @@ func Replay(ctx context.Context, tx *sql.Tx, key, hash string, dst any) (bool, e
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
-	if err != nil { return false, fmt.Errorf("cannot read idempotency record: %w", err) }
+	if err != nil {
+		return false, fmt.Errorf("cannot read idempotency record: %w", err)
+	}
 	if existingHash != hash {
 		return false, domainerrors.NewWithDetail(domainerrors.CodeConflict,
 			"این کلید ایدمپوتنسی قبلاً برای درخواست دیگری استفاده شده است", key)
