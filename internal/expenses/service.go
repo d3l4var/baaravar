@@ -148,6 +148,14 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
+	eventKey := "expense.recorded:" + expenseID
+	if opKey != "" {
+		eventKey = opKey
+	}
+	eventHash := events.HashContent(expenseID, req.ExpenseAccountCode, fmt.Sprint(req.Amount))
+	if contentHash != "" {
+		eventHash = contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypeExpenseRecorded,
 		SourceDocumentID: expenseID,
@@ -155,8 +163,8 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   func() string { if opKey != "" { return opKey }; return "expense.recorded:" + expenseID }(),
-		ContentHash:      func() string { if contentHash != "" { return contentHash }; return events.HashContent(expenseID, req.ExpenseAccountCode, fmt.Sprint(req.Amount)) }(),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Result{}, err
