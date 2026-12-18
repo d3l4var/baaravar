@@ -317,3 +317,67 @@ func TestTransferBetweenCashAccounts(t *testing.T) {
 		t.Fatal("expected error for same-account transfer")
 	}
 }
+
+// CASH-IDMP-001: retrying the same receipt request replays the original result.
+func TestReceiveRequestIdempotencyReplaysResult(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	req := cash.Request{
+		IdempotencyKey: "receipt-retry-001",
+		CashAccountID:  "cash-main",
+		ContactID:      customerID,
+		Amount:         50000,
+		FinancialDate:  testsupport.FinancialDate,
+		Description:    "تست ایدمپوتنسی",
+	}
+
+	first, err := cash.New(db).Receive(ctx, req)
+	if err != nil {
+		t.Fatalf("first receipt failed: %v", err)
+	}
+	second, err := cash.New(db).Receive(ctx, req)
+	if err != nil {
+		t.Fatalf("receipt replay failed: %v", err)
+	}
+	if first != second {
+		t.Fatalf("replay must return the original result: first=%+v second=%+v", first, second)
+	}
+
+	var transactionCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM cash_transactions WHERE transaction_type = 'receipt'`).Scan(&transactionCount); err != nil {
+		t.Fatalf("cannot count receipts: %v", err)
+	}
+	if transactionCount != 1 {
+		t.Fatalf("expected one cash transaction after retry, got %d", transactionCount)
+	}
+	if got := balanceOf(t, db, "1101"); got != 50000 {
+		t.Fatalf("expected cash balance 50000 after retry, got %d", got)
+	}
+}
+
+// CASH-IDMP-002: reusing a request key with a different payload must conflict.
+func TestReceiveRequestIdempotencyRejectsChangedPayload(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	customerID := testsupport.CreateCustomer(t, db, "مشتری")
+	req := cash.Request{
+		IdempotencyKey: "receipt-conflict-001",
+		CashAccountID:  "cash-main",
+		ContactID:      customerID,
+		Amount:         50000,
+		FinancialDate:  testsupport.FinancialDate,
+	}
+	if _, err := cash.New(db).Receive(ctx, req); err != nil {
+		t.Fatalf("first receipt failed: %v", err)
+	}
+
+	req.Amount = 60000
+	_, err := cash.New(db).Receive(ctx, req)
+	if err == nil {
+		t.Fatal("expected conflict when reusing key with changed payload")
+	}
+	if !domainerrors.Is(err, domainerrors.CodeConflict) {
+		t.Fatalf("expected conflict code, got %v", err)
+	}
+}
