@@ -725,7 +725,8 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.exp.Create(r.Context(), expenses.Request{
-		IdempotencyKey: key, ExpenseAccountCode: payload.ExpenseAccountCode,
+		IdempotencyKey:     key,
+		ExpenseAccountCode: payload.ExpenseAccountCode,
 		CashAccountID:      payload.CashAccountID,
 		Amount:             payload.Amount,
 		FinancialDate:      payload.FinancialDate,
@@ -1545,7 +1546,9 @@ func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" { writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است"); return }
 	res, err := s.cash.Receive(r.Context(), cash.Request{
-		IdempotencyKey: key, CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
+		IdempotencyKey: key,
+		CashAccountID:  payload.CashAccountID,
+		ContactID:      payload.ContactID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
 	})
