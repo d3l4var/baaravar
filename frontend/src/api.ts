@@ -432,14 +432,18 @@ const pendingIdempotencyKeys = new Map<string, string>()
 
 // A deterministic payload fingerprint lets an uncertain retry reuse its key.
 // The full payload is never written to browser storage.
-function requestFingerprint(value: unknown): string {
-  const input = JSON.stringify(value)
+async function requestFingerprint(value: unknown): Promise<string> {
+  const input = new TextEncoder().encode(JSON.stringify(value))
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', input)
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  }
+  // Fallback for older embedded webviews without SubtleCrypto.
   let a = 0x811c9dc5
   let b = 0x9e3779b9
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i)
-    a = Math.imul(a ^ code, 0x01000193)
-    b = Math.imul(b ^ code, 0x85ebca6b)
+  for (const byte of input) {
+    a = Math.imul(a ^ byte, 0x01000193)
+    b = Math.imul(b ^ byte, 0x85ebca6b)
   }
   return `${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}`
 }
@@ -451,7 +455,8 @@ function newRequestKey(): string {
 }
 
 async function requestIdempotent<T>(scope: string, path: string, payload: unknown): Promise<T> {
-  const storageKey = `${IDEMPOTENCY_STORAGE_PREFIX}${scope}:${requestFingerprint(payload)}`
+  const fingerprint = await requestFingerprint(payload)
+  const storageKey = `${IDEMPOTENCY_STORAGE_PREFIX}${scope}:${fingerprint}`
   let key = pendingIdempotencyKeys.get(storageKey)
   try {
     key = key ?? window.sessionStorage.getItem(storageKey) ?? undefined
