@@ -135,7 +135,7 @@ The first transaction-scoped request-idempotency slice is now implemented on thi
 - Applied it to `cash.Receive`, `cash.Pay`, and `expenses.Create`. The idempotency record, business event, ledger effects, cash-balance changes, and stored result are committed in the same SQLite transaction.
 - The HTTP handlers for `POST /api/cash/receipts`, `POST /api/cash/payments`, and `POST /api/expenses` require `Idempotency-Key`.
 - The frontend API layer creates and stores a per-operation key in session storage, keyed by operation scope and a SHA-256 payload fingerprint. It retains the key after uncertain/failed requests and clears it only after a successful response, allowing a retry to replay rather than duplicate the operation.
-- Added cash-service tests for same-key/same-payload replay and same-key/changed-payload conflict.
+- Added cash- and expense-service tests for same-key/same-payload replay, single-effect accounting, and same-key/changed-payload conflict.
 
 Compatibility boundary: service-level callers that omit a request key retain the legacy event-level behavior. The three HTTP endpoints above enforce request keys. This is intentionally a first slice, not a claim that all financial mutation paths are protected.
 
