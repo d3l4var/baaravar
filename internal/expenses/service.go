@@ -80,7 +80,7 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		} else if found {
 			return replay, nil
-	}
+		}
 	}
 
 	if req.Amount <= 0 {
