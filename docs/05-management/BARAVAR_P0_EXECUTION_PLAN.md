@@ -116,7 +116,7 @@ The route registry and service implementations were re-read on the working branc
 - The operation_idempotency.result column exists, but events.Record inserts an empty result. It currently protects event uniqueness inside the event transaction; it does not persist/replay a complete HTTP operation response.
 - Stocktake is a compound stock mutation path and must be included in the idempotency boundary design rather than independently wrapping each generated adjustment.
 
-Implementation consequence: do not add a response-cache middleware around handlers. The request key, canonical payload hash, business effect, and serialized result must be committed through the same transaction. The first implementation slice must define a transaction-aware operation contract and explicitly distinguish top-level API operations from internal compound service calls.
+Implementation consequence: do not add a response-cache middleware around handlers. The request key, canonical payload hash, business effect, and serialized result must be committed through the same transaction. The first transaction-aware slice is recorded below; it distinguishes top-level API operations from internal compound service calls and currently covers cash receipts/payments and expense creation only.
 
 ### P0.2 changes made on this branch
 
