@@ -15,11 +15,13 @@ import (
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
 // Request درخواست ثبت هزینه
 type Request struct {
+	IdempotencyKey string
 	ExpenseAccountCode string // مثلاً 5101
 	CashAccountID      string // صندوق یا بانک پرداخت‌کننده
 	Amount             int64
@@ -76,6 +78,14 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	opKey := idempotency.Key("expense.create", req.IdempotencyKey)
+	contentHash, err := idempotency.Hash(req)
+	if err != nil { return Result{}, err }
+	var replay Result
+	if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+		return Result{}, err
+	} else if found { return replay, nil }
 
 	// حساب هزینه باید از نوع expense و غیرکنترلی باشد
 	var accountType string
@@ -136,8 +146,8 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   "expense.recorded:" + expenseID,
-		ContentHash:      events.HashContent(expenseID, req.ExpenseAccountCode, fmt.Sprint(req.Amount)),
+		IdempotencyKey:   opKey,
+		ContentHash:      contentHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -191,10 +201,12 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}); err != nil {
 		return Result{}, err
 	}
+	result := Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil { return Result{}, err }
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit expense: %w", err)
 	}
-	return Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}, nil
+	return result, nil
 }
 
 // List هزینه‌ها را در بازه برمی‌گرداند.
