@@ -14,14 +14,14 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
-	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/idempotency"
+	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
 // Request درخواست ثبت هزینه
 type Request struct {
-	IdempotencyKey string
+	IdempotencyKey     string
 	ExpenseAccountCode string // مثلاً 5101
 	CashAccountID      string // صندوق یا بانک پرداخت‌کننده
 	Amount             int64
