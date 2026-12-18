@@ -52,7 +52,7 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	}
 
 	// وصول
-	if _, err := svc.Collect(ctx, c.ID); err != nil {
+	if _, err := svc.Collect(ctx, c.ID, ""); err != nil {
 		t.Fatalf("cannot collect: %v", err)
 	}
 	if net("1101") != 50000 {
@@ -62,7 +62,7 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 		t.Fatalf("1202 must be cleared after collection, got %d", net("1202"))
 	}
 	// تعیین تکلیف دوباره رد می‌شود
-	if _, err := svc.Collect(ctx, c.ID); err == nil {
+	if _, err := svc.Collect(ctx, c.ID, ""); err == nil {
 		t.Fatal("collecting twice must be rejected")
 	}
 
@@ -74,7 +74,7 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create second cheque: %v", err)
 	}
-	if _, err := svc.Bounce(ctx, c2.ID); err != nil {
+	if _, err := svc.Bounce(ctx, c2.ID, ""); err != nil {
 		t.Fatalf("cannot bounce: %v", err)
 	}
 	if net("1202") != 0 {
@@ -119,7 +119,7 @@ func TestChequePaidSettle(t *testing.T) {
 		t.Fatalf("2101 must be debited 30000, got %d", net("2101"))
 	}
 
-	if _, err := svc.Settle(ctx, c.ID); err != nil {
+	if _, err := svc.Settle(ctx, c.ID, ""); err != nil {
 		t.Fatalf("cannot settle: %v", err)
 	}
 	if net("2102") != 0 {

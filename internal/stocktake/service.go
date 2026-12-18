@@ -9,6 +9,7 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/stockadj"
@@ -180,21 +181,47 @@ func (s *Service) SetUnitCost(ctx context.Context, takeID, productID string, cos
 	if cost < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
 	}
-	_, err := s.db.ExecContext(ctx,
+	var status string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
+		if err == sql.ErrNoRows {
+			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
+		}
+		return fmt.Errorf("cannot load stocktake: %w", err)
+	}
+	if status != "draft" {
+		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+			"شمارش قطعی‌شده قابل ویرایش نیست", status)
+	}
+	res, err := s.db.ExecContext(ctx,
 		`UPDATE stocktake_items SET unit_cost = ? WHERE stocktake_id = ? AND product_id = ?`,
 		cost, takeID, productID)
 	if err != nil {
 		return fmt.Errorf("cannot update unit cost: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+			"این کالا در سند شمارش نیست", productID)
 	}
 	return nil
 }
 
 // Detail سند شمارش را با اقلام برمی‌گرداند.
 func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
+	return detailTx(ctx, s.db, takeID)
+}
+
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// detailTx سند شمارش را درون تراکنش می‌خواند تا پاسخ اتمیک با commit ذخیره شود.
+func detailTx(ctx context.Context, q rowQuerier, takeID string) (Detail, error) {
 	var d Detail
 	var notes sql.NullString
 	var postedAt sql.NullInt64
-	if err := s.db.QueryRowContext(ctx,
+	if err := q.QueryRowContext(ctx,
 		`SELECT id, document_no, financial_date, status, notes, created_at, posted_at
 		   FROM stocktakes WHERE id = ?`, takeID).
 		Scan(&d.Header.ID, &d.Header.DocumentNo, &d.Header.FinancialDate,
@@ -206,7 +233,7 @@ func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
 	}
 	d.Header.Notes = notes.String
 
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := q.QueryContext(ctx,
 		`SELECT si.product_id, p.sku, p.name, si.expected_qty, si.counted_qty, si.unit_cost
 		   FROM stocktake_items si
 		   JOIN products p ON p.id = si.product_id
@@ -235,12 +262,37 @@ func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
 
 // Post مغایرت‌ها را قطعی می‌کند: برای هر اختلاف یک سند تعدیل انبار در همان
 // تراکنش صادر می‌شود (اضافه‌شمارش = in، کسری = out). پیش‌نویس بدون اثر است.
-func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
+func (s *Service) Post(ctx context.Context, takeID, idempotencyKey string) (Detail, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Detail{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	// بررسی تکرار پیش از کنترل وضعیت: تکرار درخواست موفق باید پاسخ قبلی را
+	// برگرداند، نه خطای «قبلاً قطعی شده».
+	opKey := ""
+	contentHash := ""
+	if idempotencyKey != "" {
+		opKey = idempotency.Key("stocktake.post", idempotencyKey)
+		contentHash, err = idempotency.Hash(struct {
+			StocktakeID string `json:"stocktakeId"`
+		}{StocktakeID: takeID})
+		if err != nil {
+			return Detail{}, err
+		}
+		var replay Detail
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Detail{}, err
+		} else if found {
+			return replay, nil
+		}
+		// انبارگردانی رویداد واحد ندارد؛ اثرش چند تعدیل انبار است، پس رکورد
+		// ایدمپوتنسی سطح عملیات مستقیماً در همین تراکنش ساخته می‌شود.
+		if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
+			return Detail{}, err
+		}
+	}
 
 	var date, status string
 	if err := tx.QueryRowContext(ctx,
@@ -327,10 +379,17 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 	}); err != nil {
 		return Detail{}, err
 	}
+	posted, err := detailTx(ctx, tx, takeID)
+	if err != nil {
+		return Detail{}, err
+	}
+	if err := idempotency.Complete(ctx, tx, opKey, posted); err != nil {
+		return Detail{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Detail{}, fmt.Errorf("cannot commit stocktake: %w", err)
 	}
-	return s.Detail(ctx, takeID)
+	return posted, nil
 }
 
 // List سندهای شمارش اخیر

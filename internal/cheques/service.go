@@ -11,6 +11,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
@@ -44,14 +45,15 @@ type Cheque struct {
 
 // CreateRequest درخواست ثبت چک
 type CreateRequest struct {
-	Direction     string // received | paid
-	ContactID     string
-	Amount        int64
-	DueDate       string
-	ChequeNo      string
-	BankName      string
-	FinancialDate string
-	Notes         string
+	IdempotencyKey string
+	Direction      string // received | paid
+	ContactID      string
+	Amount         int64
+	DueDate        string
+	ChequeNo       string
+	BankName       string
+	FinancialDate  string
+	Notes          string
 }
 
 // Create چک را ثبت می‌کند. چک تا وصول/تسویه نقد نیست و فقط سند تعهد می‌خورد.
@@ -78,12 +80,34 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 	}
 	defer tx.Rollback()
 
+	opKey := ""
+	contentHash := ""
+	if req.IdempotencyKey != "" {
+		opKey = idempotency.Key("cheque.create", req.IdempotencyKey)
+		contentHash, err = idempotency.Hash(req)
+		if err != nil {
+			return Cheque{}, err
+		}
+		var replay Cheque
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Cheque{}, err
+		} else if found {
+			return replay, nil
+		}
+	}
+
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 	if err != nil {
 		return Cheque{}, err
 	}
 
 	id := ids.New("chq")
+	eventKey := "cheque:" + id
+	eventHash := events.HashContent(id, req.Direction, fmt.Sprint(req.Amount))
+	if opKey != "" {
+		eventKey = opKey
+		eventHash = contentHash
+	}
 	eventType := events.EventTypeChequeReceived
 	if req.Direction == "paid" {
 		eventType = events.EventTypeChequePaid
@@ -95,8 +119,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   "cheque:" + id,
-		ContentHash:      events.HashContent(id, req.Direction, fmt.Sprint(req.Amount)),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Cheque{}, err
@@ -133,19 +157,47 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 	}); err != nil {
 		return Cheque{}, err
 	}
+	created, err := getTx(ctx, tx, id)
+	if err != nil {
+		return Cheque{}, err
+	}
+	if err := idempotency.Complete(ctx, tx, opKey, created); err != nil {
+		return Cheque{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Cheque{}, fmt.Errorf("cannot commit cheque: %w", err)
 	}
-	return s.Get(ctx, id)
+	return created, nil
 }
 
 // transition وضعیت چک را با سند حسابداری متناظر تغییر می‌دهد.
-func (s *Service) transition(ctx context.Context, id, action string) (Cheque, error) {
+func (s *Service) transition(ctx context.Context, id, action, idempotencyKey string) (Cheque, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Cheque{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	// بررسی تکرار پیش از کنترل وضعیت انجام می‌شود تا ارسال مجدد یک درخواست
+	// موفق، پاسخ قبلی را برگرداند و به خطای «قبلاً تعیین تکلیف شده» نخورد.
+	opKey := ""
+	contentHash := ""
+	if idempotencyKey != "" {
+		opKey = idempotency.Key("cheque."+action, idempotencyKey)
+		contentHash, err = idempotency.Hash(struct {
+			ChequeID string `json:"chequeId"`
+			Action   string `json:"action"`
+		}{ChequeID: id, Action: action})
+		if err != nil {
+			return Cheque{}, err
+		}
+		var replay Cheque
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Cheque{}, err
+		} else if found {
+			return replay, nil
+		}
+	}
 
 	var direction, status, dueDate string
 	var amount int64
@@ -183,6 +235,12 @@ func (s *Service) transition(ctx context.Context, id, action string) (Cheque, er
 	if err != nil {
 		return Cheque{}, err
 	}
+	eventKey := string(eventType) + ":" + id
+	eventHash := events.HashContent(id, string(eventType), fmt.Sprint(amount))
+	if opKey != "" {
+		eventKey = opKey
+		eventHash = contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        eventType,
 		SourceDocumentID: id,
@@ -190,8 +248,8 @@ func (s *Service) transition(ctx context.Context, id, action string) (Cheque, er
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    date,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   string(eventType) + ":" + id,
-		ContentHash:      events.HashContent(id, string(eventType), fmt.Sprint(amount)),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Cheque{}, err
@@ -218,32 +276,46 @@ func (s *Service) transition(ctx context.Context, id, action string) (Cheque, er
 	}); err != nil {
 		return Cheque{}, err
 	}
+	updated, err := getTx(ctx, tx, id)
+	if err != nil {
+		return Cheque{}, err
+	}
+	if err := idempotency.Complete(ctx, tx, opKey, updated); err != nil {
+		return Cheque{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Cheque{}, fmt.Errorf("cannot commit cheque: %w", err)
 	}
-	return s.Get(ctx, id)
+	return updated, nil
 }
 
 // Collect وصول چک دریافتی
-func (s *Service) Collect(ctx context.Context, id string) (Cheque, error) {
-	return s.transition(ctx, id, "collect")
+func (s *Service) Collect(ctx context.Context, id, idempotencyKey string) (Cheque, error) {
+	return s.transition(ctx, id, "collect", idempotencyKey)
 }
 
 // Bounce برگشت چک دریافتی
-func (s *Service) Bounce(ctx context.Context, id string) (Cheque, error) {
-	return s.transition(ctx, id, "bounce")
+func (s *Service) Bounce(ctx context.Context, id, idempotencyKey string) (Cheque, error) {
+	return s.transition(ctx, id, "bounce", idempotencyKey)
 }
 
 // Settle تسویه چک پرداختی
-func (s *Service) Settle(ctx context.Context, id string) (Cheque, error) {
-	return s.transition(ctx, id, "settle")
+func (s *Service) Settle(ctx context.Context, id, idempotencyKey string) (Cheque, error) {
+	return s.transition(ctx, id, "settle", idempotencyKey)
 }
 
 // Get یک چک
 func (s *Service) Get(ctx context.Context, id string) (Cheque, error) {
+	return getTx(ctx, s.db, id)
+}
+
+// getTx چک را درون یک تراکنش یا اتصال می‌خواند تا پاسخ اتمیک با commit ذخیره شود.
+func getTx(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (Cheque, error) {
 	var c Cheque
 	var chequeNo, bankName, notes sql.NullString
-	if err := s.db.QueryRowContext(ctx,
+	if err := q.QueryRowContext(ctx,
 		`SELECT c.id, c.direction, c.contact_id, COALESCE(ct.name, ''), c.amount, c.due_date,
 		        c.cheque_no, c.bank_name, c.status, c.financial_date, c.notes, c.created_at
 		   FROM cheques c LEFT JOIN contacts ct ON ct.id = c.contact_id

@@ -76,7 +76,7 @@ func TestStocktakeDraftAndPost(t *testing.T) {
 		t.Fatalf("draft must not change stock: %d -> %d", qtyBefore, qtyAfterDraft)
 	}
 
-	posted, err := svc.Post(ctx, d.Header.ID)
+	posted, err := svc.Post(ctx, d.Header.ID, "")
 	if err != nil {
 		t.Fatalf("cannot post stocktake: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestStocktakeDraftAndPost(t *testing.T) {
 	}
 
 	// قطعی‌سازی دوباره باید رد شود
-	if _, err := svc.Post(ctx, d.Header.ID); err == nil {
+	if _, err := svc.Post(ctx, d.Header.ID, ""); err == nil {
 		t.Fatal("posting a posted stocktake must be rejected")
 	}
 }
@@ -148,7 +148,7 @@ func TestStocktakeNoDifferences(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_documents`).Scan(&before); err != nil {
 		t.Fatalf("cannot count docs: %v", err)
 	}
-	if _, err := svc.Post(ctx, d.Header.ID); err != nil {
+	if _, err := svc.Post(ctx, d.Header.ID, ""); err != nil {
 		t.Fatalf("cannot post: %v", err)
 	}
 	var after int

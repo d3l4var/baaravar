@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
+	"github.com/d3l4var/baaravar/internal/core/ids"
 )
 
 // Key scopes a client-supplied key to one operation family.
@@ -53,6 +55,23 @@ func Replay(ctx context.Context, tx *sql.Tx, key, hash string, dst any) (bool, e
 		return false, fmt.Errorf("cannot decode stored idempotency result: %w", err)
 	}
 	return true, nil
+}
+
+// Begin inserts a pending idempotency record for a compound operation that has no
+// single business event of its own (e.g. stocktake posting, whose effects are
+// several stock adjustments). It must run inside the business transaction;
+// Complete fills the result before commit.
+func Begin(ctx context.Context, tx *sql.Tx, key, hash string) error {
+	if key == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO operation_idempotency (id, idempotency_key, content_hash, event_id, result, processed_at)
+		 VALUES (?, ?, ?, NULL, '', ?)`,
+		ids.New("idem"), key, hash, time.Now().UTC().UnixMilli()); err != nil {
+		return fmt.Errorf("cannot insert idempotency record: %w", err)
+	}
+	return nil
 }
 
 // Complete stores the response in the business transaction before it commits.

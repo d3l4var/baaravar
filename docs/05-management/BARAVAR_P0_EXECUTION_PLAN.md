@@ -152,8 +152,6 @@ Compatibility boundary: service-level callers that omit a request key retain the
 
 Not yet covered by request-level replay and still P0:
 
-- Cheque creation and state transitions.
-- Stock adjustments and stocktake posting (compound operation).
 - Sales/purchases, posting, returns, and their internal cash/inventory side effects.
 
 These operations must be integrated at their top-level transaction boundary. Do not independently wrap nested service calls where that would split one business operation across multiple idempotency records.
@@ -207,3 +205,15 @@ Implementation contract for stock mutations:
 5. Update frontend `createStockAdjustment` and `postStocktake` to use `requestIdempotent`; require keys at the two HTTP routes.
 
 No cheque or stock source code has been changed in this audit step. The contracts above are implementation requirements, not completed functionality.
+
+### Cheque lifecycle and stock mutations — implementation slice (2026-12-19)
+
+Implemented per the audit contracts above:
+
+- `cheques.CreateRequest` takes `IdempotencyKey` (scope `cheque.create`); `Collect`, `Bounce`, `Settle` take a key (scopes `cheque.collect`, `cheque.bounce`, `cheque.settle`). Replay lookup runs before the `in_hand` status guard, so a retry of a successful transition returns the original `Cheque` instead of a state conflict. The cheque row is read inside the transaction (`getTx`) and the serialized response is stored with `idempotency.Complete` before commit.
+- `stockadj.Request` takes `IdempotencyKey` (scope `stock.adjustment`); `Create` hashes all semantic fields and replays/stores `Result` in its transaction. `CreateTx` stays key-free for compound callers.
+- `stocktake.Post(ctx, takeID, idempotencyKey)` uses one `stocktake.post` key for the whole compound operation; replay runs before the `draft` guard, and `detailTx` loads the response inside the transaction. Because a stocktake posting has no single business event of its own, `idempotency.Begin` inserts the operation-level record (with `event_id NULL`) in the same transaction and `Complete` fills the result.
+- `stocktake.SetUnitCost` now enforces the draft-only guard and not-found check like `SetCount`.
+- HTTP routes `POST /api/cheques`, `POST /api/cheques/{id}/{collect,bounce,settle}`, `POST /api/stock-adjustments`, and `POST /api/stocktakes/{id}/post` require `Idempotency-Key`; frontend `createCheque`, `collectCheque`, `bounceCheque`, `settleCheque`, `createStockAdjustment`, `postStocktake` use `requestIdempotent`.
+- Service tests: `TestCreateChequeIdempotencyReplaysResult`, `TestCreateChequeIdempotencyRejectsChangedPayload`, `TestCollectChequeIdempotencyReplaysResult`, `TestCollectChequeIdempotencyRejectsChangedCheque`, `TestCreateAdjustmentIdempotencyReplaysResult`, `TestCreateAdjustmentIdempotencyRejectsChangedPayload`, `TestPostStocktakeIdempotencyReplaysResult`, `TestPostStocktakeIdempotencyRejectsChangedDocument`, `TestSetUnitCostRejectedAfterPost`.
+- API tests: `TestChequeCreateIdempotencyReplayHasNoDuplicateEffect`, `TestChequeCollectIdempotencyReplayHasNoDuplicateEffect`, `TestStockAdjustmentIdempotencyReplayHasNoDuplicateEffect`, `TestStocktakePostIdempotencyReplayHasNoDuplicateEffect`, plus cheque-create and stock-adjustment routes in `TestFinancialEndpointsRequireIdempotencyKey`.

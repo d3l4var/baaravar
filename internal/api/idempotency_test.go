@@ -134,6 +134,8 @@ func TestFinancialEndpointsRequireIdempotencyKey(t *testing.T) {
 		{"/api/expenses", map[string]any{"expenseAccountCode": "5101", "cashAccountId": "cash-main", "amount": 1000, "financialDate": testsupport.FinancialDate}},
 		{"/api/cash/transfers", map[string]any{"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 1000, "financialDate": testsupport.FinancialDate}},
 		{"/api/cash/pos-settlements", map[string]any{"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 1000, "fee": 0, "financialDate": testsupport.FinancialDate}},
+		{"/api/cheques", map[string]any{"direction": "received", "contactId": f.customerID, "amount": 1000, "dueDate": testsupport.FinancialDate, "financialDate": testsupport.FinancialDate}},
+		{"/api/stock-adjustments", map[string]any{"kind": "in", "productId": f.productID, "quantity": 1, "unitCost": 80000, "financialDate": testsupport.FinancialDate}},
 	}
 	before := snapshotCounts(t, f)
 	for _, tc := range paths {
@@ -366,6 +368,178 @@ func TestPOSSettlementIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
 	}
 	if feeTotal != 5000 {
 		t.Fatalf("bank fee must be booked once: expected 5000, got %d", feeTotal)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-008: cheque creation replay must not create a second cheque or journal entry.
+func TestChequeCreateIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	before := snapshotCounts(t, f)
+	payload := map[string]any{
+		"direction": "received", "contactId": f.customerID, "amount": 50000,
+		"dueDate": testsupport.FinancialDate, "chequeNo": "123456", "bankName": "ملت",
+		"financialDate": testsupport.FinancialDate,
+	}
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques", "api-idmp-cheque-create-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first cheque: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first cheque must post one entry and one event: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques", "api-idmp-cheque-create-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("replayed cheque: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["id"] != first["id"] {
+		t.Fatalf("cheque replay must return the same id: first=%v replay=%v", first["id"], replay["id"])
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("cheque replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var chequeRows int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM cheques`).Scan(&chequeRows); err != nil {
+		t.Fatalf("cannot count cheques: %v", err)
+	}
+	if chequeRows != 1 {
+		t.Fatalf("expected one cheque row, got %d", chequeRows)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-009: cheque collect replay must return the original result and post once.
+func TestChequeCollectIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, created := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques", "api-idmp-cheque-fund-1", map[string]any{
+		"direction": "received", "contactId": f.customerID, "amount": 50000,
+		"dueDate": testsupport.FinancialDate, "financialDate": testsupport.FinancialDate,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create cheque: %d (%v)", resp.StatusCode, created)
+	}
+	chequeID, _ := created["id"].(string)
+	before := snapshotCounts(t, f)
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques/"+chequeID+"/collect", "api-idmp-cheque-collect-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first collect: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first collect must post one entry: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques/"+chequeID+"/collect", "api-idmp-cheque-collect-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("replayed collect: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["status"] != "collected" {
+		t.Fatalf("collect replay must return collected status, got %v", replay["status"])
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("collect replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var cashNet int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(jl.debit),0)-COALESCE(SUM(jl.credit),0)
+		FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
+		WHERE jl.account_code = '1101' AND je.status = 'posted'`).Scan(&cashNet); err != nil {
+		t.Fatalf("cannot read cash ledger: %v", err)
+	}
+	if cashNet != 50000 {
+		t.Fatalf("cash ledger must increase once on collection: expected 50000, got %d", cashNet)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-010: stock adjustment replay must not duplicate stock movement or entry.
+func TestStockAdjustmentIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	before := snapshotCounts(t, f)
+	payload := map[string]any{
+		"kind": "in", "productId": f.productID, "quantity": 2, "unitCost": 90000,
+		"financialDate": testsupport.FinancialDate, "reason": "اضافه‌شمارش",
+	}
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-idmp-adj-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first adjustment: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first adjustment must post one entry: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-idmp-adj-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("replayed adjustment: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["stockDocumentId"] != first["stockDocumentId"] {
+		t.Fatalf("adjustment replay must return the same document: first=%v replay=%v", first["stockDocumentId"], replay["stockDocumentId"])
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("adjustment replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var qty int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(quantity_delta),0) FROM stock_movements WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 12 {
+		t.Fatalf("stock must be 10 + 2 once, got %d", qty)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-011: stocktake post replay must not duplicate compound adjustments.
+func TestStocktakePostIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, created := doJSON(t, http.MethodPost, f.srv.URL+"/api/stocktakes", map[string]any{
+		"financialDate": testsupport.FinancialDate, "notes": "شمارش تست",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create stocktake: %d (%v)", resp.StatusCode, created)
+	}
+	header, _ := created["header"].(map[string]any)
+	takeID, _ := header["id"].(string)
+	if takeID == "" {
+		t.Fatalf("stocktake response missing header id: %v", created)
+	}
+	resp, body := doJSON(t, http.MethodPut, f.srv.URL+"/api/stocktakes/"+takeID+"/items", map[string]any{
+		"productId": f.productID, "counted": 7,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("set count: %d (%v)", resp.StatusCode, body)
+	}
+	before := snapshotCounts(t, f)
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stocktakes/"+takeID+"/post", "api-idmp-stocktake-post-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first post: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first post must create one adjustment: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stocktakes/"+takeID+"/post", "api-idmp-stocktake-post-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("replayed post: %d (%v)", resp.StatusCode, replay)
+	}
+	replayHeader, _ := replay["header"].(map[string]any)
+	if replayHeader["status"] != "posted" {
+		t.Fatalf("post replay must return posted document, got %v", replayHeader["status"])
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("post replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var qty int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(quantity_delta),0) FROM stock_movements WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 7 {
+		t.Fatalf("stock must reflect one count: expected 7, got %d", qty)
 	}
 	assertLedgerBalanced(t, f)
 }

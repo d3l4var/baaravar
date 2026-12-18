@@ -708,9 +708,10 @@ export const api = {
     financialDate: string
     reason?: string
   }) =>
-    request<{ stockDocumentId: string; kind: string; quantity: number; value: number }>(
+    requestIdempotent<{ stockDocumentId: string; kind: string; quantity: number; value: number }>(
+      'stock.adjustment',
       '/api/stock-adjustments',
-      { method: 'POST', body: JSON.stringify(payload) },
+      payload,
     ),
   alerts: () => request<LowStockAlert[]>('/api/alerts/low-stock'),
   syncAlerts: () =>
@@ -878,13 +879,13 @@ export const api = {
     financialDate?: string
     notes?: string
   }) =>
-    request<Cheque>('/api/cheques', { method: 'POST', body: JSON.stringify(payload) }),
+    requestIdempotent<Cheque>('cheque.create', '/api/cheques', payload),
   collectCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/collect`, { method: 'POST' }),
+    requestIdempotent<Cheque>('cheque.collect', `/api/cheques/${id}/collect`, { chequeId: id }),
   bounceCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/bounce`, { method: 'POST' }),
+    requestIdempotent<Cheque>('cheque.bounce', `/api/cheques/${id}/bounce`, { chequeId: id }),
   settleCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/settle`, { method: 'POST' }),
+    requestIdempotent<Cheque>('cheque.settle', `/api/cheques/${id}/settle`, { chequeId: id }),
   stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
   stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
   createStocktake: (payload: { financialDate: string; notes?: string }) =>
@@ -898,7 +899,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   postStocktake: (id: string) =>
-    request<StocktakeDetail>(`/api/stocktakes/${id}/post`, { method: 'POST' }),
+    requestIdempotent<StocktakeDetail>('stocktake.post', `/api/stocktakes/${id}/post`, { stocktakeId: id }),
   importProducts: (csv: string) =>
     request<ImportResult>('/api/products/import', {
       method: 'POST',
