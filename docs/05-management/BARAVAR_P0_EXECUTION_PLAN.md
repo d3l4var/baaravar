@@ -125,3 +125,29 @@ Implementation consequence: do not add a response-cache middleware around handle
 - Added current-period initialization to Wails startup after migrations, aligning its startup path with the CLI server.
 
 Validation status: source files and branch diff were re-fetched from GitHub after the writes. No local Go toolchain execution was available in this session, and GitHub reported no push-triggered workflow run for the latest commit. These changes are therefore **not yet test- or CI-verified**.
+
+
+### P0.1 implementation slice — 2026-12-18
+
+The first transaction-scoped request-idempotency slice is now implemented on this branch:
+
+- Added `internal/core/idempotency` with scoped keys, canonical JSON payload hashing, transactional replay lookup, and serialized-result persistence.
+- Applied it to `cash.Receive`, `cash.Pay`, and `expenses.Create`. The idempotency record, business event, ledger effects, cash-balance changes, and stored result are committed in the same SQLite transaction.
+- The HTTP handlers for `POST /api/cash/receipts`, `POST /api/cash/payments`, and `POST /api/expenses` require `Idempotency-Key`.
+- The frontend API layer creates and stores a per-operation key in session storage, keyed by operation scope and a SHA-256 payload fingerprint. It retains the key after uncertain/failed requests and clears it only after a successful response, allowing a retry to replay rather than duplicate the operation.
+- Added cash-service tests for same-key/same-payload replay and same-key/changed-payload conflict.
+
+Compatibility boundary: service-level callers that omit a request key retain the legacy event-level behavior. The three HTTP endpoints above enforce request keys. This is intentionally a first slice, not a claim that all financial mutation paths are protected.
+
+### Remaining request-idempotency coverage
+
+Not yet covered by request-level replay and still P0:
+
+- Cash transfers and POS settlements.
+- Cheque creation and state transitions.
+- Stock adjustments and stocktake posting (compound operation).
+- Sales/purchases, posting, returns, and their internal cash/inventory side effects.
+
+These operations must be integrated at their top-level transaction boundary. Do not independently wrap nested service calls where that would split one business operation across multiple idempotency records.
+
+Validation note: the source changes have been pushed to the branch and GitHub Actions has been triggered. The latest-head workflow result must be checked before treating this slice as verified. No local Go test run was performed in this session.
