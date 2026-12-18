@@ -1,6 +1,6 @@
 # BARAVAR P0 — Financial Integrity & Reliability
 
-Status: execution plan  
+Status: active — P0.2 partial implementation; P0.1 audit in progress  
 Base: `main` at `1166fce1f4f629b31b0ef7b090157e87477c8ae9`  
 Working branch: `fix/p0-financial-integrity`  
 Scope: correctness and recoverability; no feature expansion.
@@ -104,3 +104,24 @@ Cash receive/pay, expense create, stock adjustment, cheque lifecycle mutations, 
 - No changes are made directly to `main`; changes are reviewed through a pull request.
 - Documentation, migrations, and implementation agree on the behavior delivered.
 - No claim of real hardware or low-spec performance validation is made without recorded test evidence.
+
+## Verified implementation notes — 2026-12-18
+
+### P0.1 route/service audit
+
+The route registry and service implementations were re-read on the working branch. Confirmed findings:
+
+- Sales and purchasing request structs already expose an optional IdempotencyKey, but the HTTP handlers do not map the request header into those fields. Their direct Post methods create a new draft before recording the event; a retry with a reused key is not a successful replay and currently returns a conflict rather than the original result.
+- Cash receive/pay, transfer, POS settlement, cheque creation/transitions, expense creation, and stock adjustment derive event keys from newly generated transaction/document IDs. These keys therefore change across client retries.
+- The operation_idempotency.result column exists, but events.Record inserts an empty result. It currently protects event uniqueness inside the event transaction; it does not persist/replay a complete HTTP operation response.
+- Stocktake is a compound stock mutation path and must be included in the idempotency boundary design rather than independently wrapping each generated adjustment.
+
+Implementation consequence: do not add a response-cache middleware around handlers. The request key, canonical payload hash, business effect, and serialized result must be committed through the same transaction. The first implementation slice must define a transaction-aware operation contract and explicitly distinguish top-level API operations from internal compound service calls.
+
+### P0.2 changes made on this branch
+
+- Added jalali.LastDayOfYear, based on the existing Jalali calendar calculation (jalCal), and changed fiscal.EnsureYearPeriod to use the calculated last day instead of a fixed Esfand 29.
+- Added tests for Jalali years 1403 and 1404, including Gregorian end-date expectations (2025-03-20 and 2026-03-20).
+- Added current-period initialization to Wails startup after migrations, aligning its startup path with the CLI server.
+
+Validation status: source files and branch diff were re-fetched from GitHub after the writes. No local Go toolchain execution was available in this session, and GitHub reported no push-triggered workflow run for the latest commit. These changes are therefore **not yet test- or CI-verified**.
