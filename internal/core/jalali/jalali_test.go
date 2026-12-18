@@ -33,22 +33,22 @@ func TestFromGregorianReferenceDates(t *testing.T) {
 }
 
 func TestLastDayOfYear(t *testing.T) {
-\tcases := []struct {
-\t\tyear int
-\t\twant int
-\t}{
-\t\t{1403, 30}, // leap year
-\t\t{1404, 29}, // common year
-\t}
-\tfor _, tc := range cases {
-\t\tgot, err := LastDayOfYear(tc.year)
-\t\tif err != nil {
-\t\t\tt.Fatalf("LastDayOfYear(%d): %v", tc.year, err)
-\t\t}
-\t\tif got != tc.want {
-\t\t\tt.Fatalf("LastDayOfYear(%d) = %d, want %d", tc.year, got, tc.want)
-\t\t}
-\t}
+	cases := []struct {
+		year int
+		want int
+	}{
+		{1403, 30}, // leap year
+		{1404, 29}, // common year
+	}
+	for _, tc := range cases {
+		got, err := LastDayOfYear(tc.year)
+		if err != nil {
+			t.Fatalf("LastDayOfYear(%d): %v", tc.year, err)
+		}
+		if got != tc.want {
+			t.Fatalf("LastDayOfYear(%d) = %d, want %d", tc.year, got, tc.want)
+		}
+	}
 }
 
 func TestRoundTrip1200Days(t *testing.T) {
