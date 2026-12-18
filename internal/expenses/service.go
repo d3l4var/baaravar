@@ -60,19 +60,6 @@ func New(db *sql.DB) *Service { return &Service{db: db, acc: accounting.New(db)}
 
 // Create هزینه را ثبت می‌کند.
 func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
-	if req.Amount <= 0 {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"مبلغ هزینه باید بزرگ‌تر از صفر باشد")
-	}
-	if req.FinancialDate == "" {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"تاریخ مالی الزامی است")
-	}
-	if req.ExpenseAccountCode == "" {
-		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"حساب هزینه الزامی است")
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
@@ -94,6 +81,19 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		} else if found {
 			return replay, nil
 	}
+	}
+
+	if req.Amount <= 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ هزینه باید بزرگ‌تر از صفر باشد")
+	}
+	if req.FinancialDate == "" {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تاریخ مالی الزامی است")
+	}
+	if req.ExpenseAccountCode == "" {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"حساب هزینه الزامی است")
 	}
 
 	// حساب هزینه باید از نوع expense و غیرکنترلی باشد
