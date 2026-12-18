@@ -164,6 +164,14 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 	if !isReceipt {
 		eventType = events.EventTypeCashPaid
 	}
+	eventKey := string(eventType) + ":" + txID
+	if opKey != "" {
+		eventKey = opKey
+	}
+	eventHash := events.HashContent(txID, fmt.Sprint(req.Amount))
+	if contentHash != "" {
+		eventHash = contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        eventType,
 		SourceDocumentID: txID,
@@ -171,8 +179,8 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   func() string { if opKey != "" { return opKey }; return string(eventType) + ":" + txID }(),
-		ContentHash:      func() string { if contentHash != "" { return contentHash }; return events.HashContent(txID, fmt.Sprint(req.Amount)) }(),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Result{}, err
