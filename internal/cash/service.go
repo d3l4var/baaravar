@@ -153,7 +153,12 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 				"مبلغ تخصیص باید مثبت باشد")
 		}
-		allocatedTotal += a.Amount
+		var addErr error
+		allocatedTotal, addErr = money.AddInt64(allocatedTotal, a.Amount)
+		if addErr != nil {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"مجموع تخصیص‌ها از محدوده مجاز بیشتر است")
+		}
 	}
 	if allocatedTotal > req.Amount {
 		return Result{}, domainerrors.ErrAllocationExceeds("", allocatedTotal, req.Amount)
@@ -460,6 +465,10 @@ func (s *Service) SettlePOS(ctx context.Context, req POSSettlementRequest) (Resu
 	if req.Fee < 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "کارمزد نمی‌تواند منفی باشد")
 	}
+	moveAmount, err := money.AddInt64(req.Amount, req.Fee)
+	if err != nil {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مجموع مبلغ تسویه و کارمزد از محدوده مجاز بیشتر است")
+	}
 	return s.move(ctx, moveRequest{
 		scope:          "pos.settlement",
 		idempotencyKey: req.IdempotencyKey,
@@ -467,7 +476,7 @@ func (s *Service) SettlePOS(ctx context.Context, req POSSettlementRequest) (Resu
 		toID:           req.BankAccountID,
 		fromType:       "pos",
 		toType:         "bank",
-		moveAmount:     req.Amount + req.Fee,
+		moveAmount:     moveAmount,
 		creditAmount:   req.Amount,
 		eventAmount:    req.Amount,
 		fee:            req.Fee,
