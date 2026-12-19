@@ -428,18 +428,24 @@ func (e *Engine) buildLines(ctx context.Context, tx *sql.Tx, rule postingRule, r
 		out = append(out, l)
 	}
 
-	// مبالغ منفی با جابه‌جایی بدهکار/بستانکار ثبت می‌شوند تا CHECK دیتابیس
-	// (debit >= 0 و credit >= 0) نقض نشود. جابه‌جایی، سند را همچنان متوازن نگه می‌دارد.
-	hasNegative := false
-	for _, l := range out {
-		if l.debit < 0 || l.credit < 0 {
-			hasNegative = true
-			break
+	// مبالغ منفی با جابه‌جایی بدهکار/بستانکار ثبت می‌شوند. مقدار مطلق
+	// باید checked باشد؛ -MinInt64 در int64 قابل نمایش نیست.
+	for i := range out {
+		if out[i].debit < 0 {
+			abs, err := money.Money(out[i].debit).AbsChecked()
+			if err != nil {
+				return nil, fmt.Errorf("negative debit amount overflow: %w", err)
+			}
+			out[i].debit = 0
+			out[i].credit = int64(abs)
 		}
-	}
-	if hasNegative {
-		for i := range out {
-			out[i].debit, out[i].credit = -out[i].credit, -out[i].debit
+		if out[i].credit < 0 {
+			abs, err := money.Money(out[i].credit).AbsChecked()
+			if err != nil {
+				return nil, fmt.Errorf("negative credit amount overflow: %w", err)
+			}
+			out[i].credit = 0
+			out[i].debit = int64(abs)
 		}
 	}
 	return out, nil
