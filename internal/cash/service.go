@@ -1044,8 +1044,10 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 	if err != nil {
 		return Account{}, err
 	}
-	if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
-		return Account{}, err
+	if diff == 0 {
+		if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
+			return Account{}, err
+		}
 	}
 	if err := idempotency.Complete(ctx, tx, opKey, account); err != nil {
 		return Account{}, err
