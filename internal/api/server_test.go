@@ -1379,7 +1379,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	f := newFixture(t)
 
 	// موجودی اولیه ۲۰ عدد با بهای ۷۰٬۰۰۰
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-opening-1", map[string]any{
 		"kind":          "opening",
 		"productId":     f.productID,
 		"quantity":      20,
@@ -1401,7 +1401,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	}
 
 	// ضایعات ۲ عدد → مانده ۲۸
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-damage-1", map[string]any{
 		"kind":          "damage",
 		"productId":     f.productID,
 		"quantity":      2,
@@ -1432,7 +1432,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	}
 
 	// ورود بدون بهای واحد → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-no-cost-1", map[string]any{
 		"kind": "in", "productId": f.productID, "quantity": 1,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1441,7 +1441,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	}
 
 	// مقدار صفر → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-zero-1", map[string]any{
 		"kind": "damage", "productId": f.productID, "quantity": 0,
 		"financialDate": testsupport.FinancialDate,
 	})
