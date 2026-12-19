@@ -1315,7 +1315,12 @@ func (s *Server) syncAlerts(ctx context.Context) {
 }
 
 func (s *Server) handlePostSale(w http.ResponseWriter, r *http.Request) {
-	res, err := s.sales.PostDraft(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	res, err := s.sales.PostDraft(r.Context(), r.PathValue("id"), key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -1392,11 +1397,17 @@ func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
 			PurchaseItemID: it.PurchaseItemID, Quantity: it.Quantity,
 		})
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.purch.Return(r.Context(), purchasing.ReturnRequest{
-		PurchaseID:    r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		IdempotencyKey: key,
+		PurchaseID:     r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		Items:          items,
+		Notes:          payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1470,11 +1481,17 @@ func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
 			SaleItemID: it.SaleItemID, Quantity: it.Quantity, QualityStatus: it.QualityStatus,
 		})
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.sales.Return(r.Context(), sales.ReturnRequest{
-		SaleID:        r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		IdempotencyKey: key,
+		SaleID:         r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		Items:          items,
+		Notes:          payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1528,7 +1545,12 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handlePostPurchase(w http.ResponseWriter, r *http.Request) {
-	res, err := s.purch.PostDraft(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	res, err := s.purch.PostDraft(r.Context(), r.PathValue("id"), key)
 	if err != nil {
 		writeDomainError(w, err)
 		return

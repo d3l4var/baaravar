@@ -543,3 +543,262 @@ func TestStocktakePostIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
 	}
 	assertLedgerBalanced(t, f)
 }
+
+// IDMP-API-012: sale draft posting replay must not duplicate sale, stock or journal effects.
+func TestSalePostIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, draft := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     200000,
+		"items":         []map[string]any{{"productId": f.productID, "quantity": 2, "unitPrice": 100000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create sale draft: %d (%v)", resp.StatusCode, draft)
+	}
+	saleID, _ := draft["saleId"].(string)
+	before := snapshotCounts(t, f)
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-idmp-sale-post-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first sale post: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+2 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first sale post must create two entries (revenue+cost) and one event: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-idmp-sale-post-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("replayed sale post: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["saleId"] != first["saleId"] || replay["documentNo"] != first["documentNo"] {
+		t.Fatalf("sale replay must return original identifiers: first=%v replay=%v", first, replay)
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("sale replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var qty int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(quantity_delta),0) FROM stock_movements WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 8 {
+		t.Fatalf("stock must decrease once: expected 8, got %d", qty)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-013: purchase draft posting replay must not duplicate purchase, stock or journal effects.
+func TestPurchasePostIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, draft := doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     240000,
+		"items":         []map[string]any{{"productId": f.productID, "quantity": 3, "unitPrice": 80000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create purchase draft: %d (%v)", resp.StatusCode, draft)
+	}
+	purchaseID, _ := draft["purchaseId"].(string)
+	before := snapshotCounts(t, f)
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-idmp-purchase-post-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first purchase post: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+2 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first purchase post must create two entries and one event: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-idmp-purchase-post-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("replayed purchase post: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["purchaseId"] != first["purchaseId"] || replay["documentNo"] != first["documentNo"] {
+		t.Fatalf("purchase replay must return original identifiers: first=%v replay=%v", first, replay)
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("purchase replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var qty int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(quantity_delta),0) FROM stock_movements WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 13 {
+		t.Fatalf("stock must increase once: expected 13, got %d", qty)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-014: sale return replay must not duplicate return, stock or journal effects.
+func TestSaleReturnIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, draft := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     200000,
+		"items":         []map[string]any{{"productId": f.productID, "quantity": 2, "unitPrice": 100000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create sale draft: %d (%v)", resp.StatusCode, draft)
+	}
+	saleID, _ := draft["saleId"].(string)
+	resp, posted := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-idmp-sale-return-fund-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("post sale: %d (%v)", resp.StatusCode, posted)
+	}
+	var itemID string
+	if err := f.db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, saleID).Scan(&itemID); err != nil {
+		t.Fatalf("cannot read sale item: %v", err)
+	}
+	before := snapshotCounts(t, f)
+	payload := map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"items":         []map[string]any{{"saleItemId": itemID, "quantity": 1, "qualityStatus": "sellable"}},
+	}
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/returns", "api-idmp-sale-return-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first sale return: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+2 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first sale return must create two entries and one event: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/returns", "api-idmp-sale-return-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("replayed sale return: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["returnId"] != first["returnId"] || replay["documentNo"] != first["documentNo"] {
+		t.Fatalf("return replay must return original identifiers: first=%v replay=%v", first, replay)
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("sale return replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var returnRows int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM sales_returns`).Scan(&returnRows); err != nil {
+		t.Fatalf("cannot count returns: %v", err)
+	}
+	if returnRows != 1 {
+		t.Fatalf("expected one sales return row, got %d", returnRows)
+	}
+	var qty int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(quantity_delta),0) FROM stock_movements WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 9 {
+		t.Fatalf("stock must be 10-2+1 once, got %d", qty)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-API-015: purchase return replay must not duplicate return, stock or journal effects.
+func TestPurchaseReturnIdempotencyReplayHasNoDuplicateEffect(t *testing.T) {
+	f := newFixture(t)
+	resp, draft := doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     240000,
+		"items":         []map[string]any{{"productId": f.productID, "quantity": 3, "unitPrice": 80000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create purchase draft: %d (%v)", resp.StatusCode, draft)
+	}
+	purchaseID, _ := draft["purchaseId"].(string)
+	resp, posted := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-idmp-purchase-return-fund-1", map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("post purchase: %d (%v)", resp.StatusCode, posted)
+	}
+	var itemID string
+	if err := f.db.QueryRow(`SELECT id FROM purchase_items WHERE purchase_id = ?`, purchaseID).Scan(&itemID); err != nil {
+		t.Fatalf("cannot read purchase item: %v", err)
+	}
+	before := snapshotCounts(t, f)
+	payload := map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"items":         []map[string]any{{"purchaseItemId": itemID, "quantity": 1}},
+	}
+
+	resp, first := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", "api-idmp-purchase-return-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first purchase return: %d (%v)", resp.StatusCode, first)
+	}
+	afterFirst := snapshotCounts(t, f)
+	if afterFirst.journalEntries != before.journalEntries+1 ||
+		afterFirst.businessEvents != before.businessEvents+1 {
+		t.Fatalf("first purchase return must create one entry and one event: before=%+v after=%+v", before, afterFirst)
+	}
+	resp, replay := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", "api-idmp-purchase-return-1", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("replayed purchase return: %d (%v)", resp.StatusCode, replay)
+	}
+	if replay["returnId"] != first["returnId"] || replay["documentNo"] != first["documentNo"] {
+		t.Fatalf("return replay must return original identifiers: first=%v replay=%v", first, replay)
+	}
+	if got := snapshotCounts(t, f); got != afterFirst {
+		t.Fatalf("purchase return replay must not change state: before=%+v after=%+v", afterFirst, got)
+	}
+	var returnRows int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM purchase_returns`).Scan(&returnRows); err != nil {
+		t.Fatalf("cannot count returns: %v", err)
+	}
+	if returnRows != 1 {
+		t.Fatalf("expected one purchase return row, got %d", returnRows)
+	}
+	var qty int64
+	if err := f.db.QueryRow(`SELECT COALESCE(SUM(quantity_delta),0) FROM stock_movements WHERE product_id = ?`, f.productID).Scan(&qty); err != nil {
+		t.Fatalf("cannot read stock: %v", err)
+	}
+	if qty != 12 {
+		t.Fatalf("stock must be 10+3-1 once, got %d", qty)
+	}
+	assertLedgerBalanced(t, f)
+}
+
+// IDMP-016: sale/purchase post and return routes must reject requests without a key.
+func TestSaleAndPurchaseRoutesRequireIdempotencyKey(t *testing.T) {
+	f := newFixture(t)
+	resp, saleDraft := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/drafts", map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     100000,
+		"items":         []map[string]any{{"productId": f.productID, "quantity": 1, "unitPrice": 100000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create sale draft: %d (%v)", resp.StatusCode, saleDraft)
+	}
+	saleID, _ := saleDraft["saleId"].(string)
+	resp, purchaseDraft := doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/drafts", map[string]any{
+		"supplierId":    f.supplierID,
+		"financialDate": testsupport.FinancialDate,
+		"paidTotal":     80000,
+		"items":         []map[string]any{{"productId": f.productID, "quantity": 1, "unitPrice": 80000}},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create purchase draft: %d (%v)", resp.StatusCode, purchaseDraft)
+	}
+	purchaseID, _ := purchaseDraft["purchaseId"].(string)
+	before := snapshotCounts(t, f)
+
+	cases := []struct {
+		path    string
+		payload map[string]any
+	}{
+		{"/api/sales/" + saleID + "/post", map[string]any{}},
+		{"/api/purchases/" + purchaseID + "/post", map[string]any{}},
+		{"/api/sales/" + saleID + "/returns", map[string]any{"financialDate": testsupport.FinancialDate, "items": []map[string]any{{"saleItemId": "x", "quantity": 1, "qualityStatus": "sellable"}}}},
+		{"/api/purchases/" + purchaseID + "/returns", map[string]any{"financialDate": testsupport.FinancialDate, "items": []map[string]any{{"purchaseItemId": "x", "quantity": 1}}}},
+	}
+	for _, tc := range cases {
+		resp, body := doJSON(t, http.MethodPost, f.srv.URL+tc.path, tc.payload)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s without key: expected 400, got %d (%v)", tc.path, resp.StatusCode, body)
+		}
+		if body["code"] != "idempotency_key_required" {
+			t.Fatalf("%s without key: unexpected code %v", tc.path, body["code"])
+		}
+	}
+	if got := snapshotCounts(t, f); got != before {
+		t.Fatalf("rejected requests must not mutate state: before=%+v after=%+v", before, got)
+	}
+}

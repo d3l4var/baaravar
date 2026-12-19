@@ -586,7 +586,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   postSale: (saleId: string) =>
-    request<SaleResult>(`/api/sales/${saleId}/post`, { method: 'POST' }),
+    requestIdempotent<SaleResult>('sale.post_draft', `/api/sales/${saleId}/post`, { saleId }),
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
   cashAccounts: () => request<CashAccount[]>('/api/cash/accounts'),
@@ -926,7 +926,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   postPurchase: (purchaseId: string) =>
-    request<PurchaseResult>(`/api/purchases/${purchaseId}/post`, { method: 'POST' }),
+    requestIdempotent<PurchaseResult>('purchase.post_draft', `/api/purchases/${purchaseId}/post`, { purchaseId }),
   deletePurchaseDraft: (purchaseId: string) =>
     request<void>(`/api/purchases/${purchaseId}`, { method: 'DELETE' }),
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
@@ -69,10 +70,11 @@ type ReturnItem struct {
 
 // ReturnRequest درخواست برگشت از فروش
 type ReturnRequest struct {
-	SaleID        string
-	FinancialDate string
-	Items         []ReturnItem
-	Notes         string
+	IdempotencyKey string
+	SaleID         string
+	FinancialDate  string
+	Items          []ReturnItem
+	Notes          string
 }
 
 // ReturnResult نتیجه برگشت
@@ -306,24 +308,41 @@ func (s *Service) Post(ctx context.Context, req SaleRequest) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	key := req.IdempotencyKey
 	var result Result
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if req.IdempotencyKey != "" {
+			opKey = idempotency.Key("sale.post", req.IdempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(req)
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay Result
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
 		saleID, docNo, err := s.createDraftTx(ctx, tx, req, totals)
 		if err != nil {
 			return err
 		}
-		if key == "" {
-			key = "sale.posted:" + saleID
+		eventKey := "sale.posted:" + saleID
+		if opKey != "" {
+			eventKey = opKey
 		}
-		result, err = s.postDraftTx(ctx, tx, saleID, key)
+		result, err = s.postDraftTx(ctx, tx, saleID, eventKey, contentHash)
 		if err != nil {
 			return err
 		}
 		if result.DocumentNo == "" {
 			result.DocumentNo = docNo
 		}
-		return nil
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return Result{}, err
@@ -350,12 +369,38 @@ func (s *Service) CreateDraft(ctx context.Context, req SaleRequest) (string, str
 }
 
 // PostDraft پیش‌نویس را قطعی می‌کند و اثرات انبار/بهای تمام‌شده/حسابداری را اعمال می‌کند.
-func (s *Service) PostDraft(ctx context.Context, saleID string) (Result, error) {
+func (s *Service) PostDraft(ctx context.Context, saleID, idempotencyKey string) (Result, error) {
 	var result Result
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if idempotencyKey != "" {
+			opKey = idempotency.Key("sale.post_draft", idempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(struct {
+				SaleID string `json:"saleId"`
+			}{SaleID: saleID})
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay Result
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
+		eventKey := "sale.posted:" + saleID
+		if opKey != "" {
+			eventKey = opKey
+		}
 		var err error
-		result, err = s.postDraftTx(ctx, tx, saleID, "sale.posted:"+saleID)
-		return err
+		result, err = s.postDraftTx(ctx, tx, saleID, eventKey, contentHash)
+		if err != nil {
+			return err
+		}
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return Result{}, err
@@ -644,7 +689,7 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 	return saleID, docNo, nil
 }
 
-func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempotencyKey string) (Result, error) {
+func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempotencyKey, contentHash string) (Result, error) {
 	var (
 		docNo      string
 		customerID sql.NullString
@@ -683,6 +728,9 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 			"دوره مالی سند با تاریخ مالی هم‌خوانی ندارد", periodID)
 	}
 
+	if contentHash == "" {
+		contentHash = events.HashContent(saleID, fmt.Sprint(total))
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypeSalePosted,
 		SourceDocumentID: saleID,
@@ -691,7 +739,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		FinancialDate:    date,
 		FiscalPeriodID:   period.ID,
 		IdempotencyKey:   idempotencyKey,
-		ContentHash:      events.HashContent(saleID, fmt.Sprint(total)),
+		ContentHash:      contentHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -934,6 +982,23 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 	returnID := ids.New("sret")
 	var result ReturnResult
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if req.IdempotencyKey != "" {
+			opKey = idempotency.Key("sale.return", req.IdempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(req)
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay ReturnResult
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 		if err != nil {
 			return err
@@ -968,6 +1033,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		if err != nil {
 			return err
 		}
+		eventKey := "sale.returned:" + returnID
+		eventHash := events.HashContent(returnID, req.SaleID, fmt.Sprint(len(req.Items)))
+		if opKey != "" {
+			eventKey = opKey
+			eventHash = contentHash
+		}
 		ev, err := events.Record(ctx, tx, events.BusinessEvent{
 			EventType:        events.EventTypeSaleReversed,
 			SourceDocumentID: returnID,
@@ -975,8 +1046,8 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			OccurredAt:       time.Now().UTC(),
 			FinancialDate:    req.FinancialDate,
 			FiscalPeriodID:   period.ID,
-			IdempotencyKey:   "sale.returned:" + returnID,
-			ContentHash:      events.HashContent(returnID, req.SaleID, fmt.Sprint(len(req.Items))),
+			IdempotencyKey:   eventKey,
+			ContentHash:      eventHash,
 		})
 		if err != nil {
 			return err
@@ -1189,7 +1260,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return err
 		}
 		result = ReturnResult{ReturnID: returnID, DocumentNo: docNo, ReturnTotal: returnTotal, RecoveredCost: recoveredTotal}
-		return nil
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return ReturnResult{}, err

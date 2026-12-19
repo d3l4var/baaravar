@@ -114,7 +114,7 @@ func TestDraftItemEditingUpdatesTotals(t *testing.T) {
 		t.Fatalf("cannot remove item: %v", err)
 	}
 
-	res, err := svc.PostDraft(ctx, draftID)
+	res, err := svc.PostDraft(ctx, draftID, "")
 	if err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}

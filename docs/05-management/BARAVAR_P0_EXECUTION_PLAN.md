@@ -150,11 +150,9 @@ Compatibility boundary: service-level callers that omit a request key retain the
 
 ### Remaining request-idempotency coverage
 
-Not yet covered by request-level replay and still P0:
+None of the financial mutation paths listed in this plan remain uncovered. Draft creation (`POST /api/sales/drafts`, `POST /api/purchases/drafts`, `POST /api/stocktakes`) and draft editing (`PUT /api/stocktakes/{id}/items`, `POST /api/sales/{id}/items`) intentionally stay key-free: they create no stock, costing, or accounting effect.
 
-- Sales/purchases, posting, returns, and their internal cash/inventory side effects.
-
-These operations must be integrated at their top-level transaction boundary. Do not independently wrap nested service calls where that would split one business operation across multiple idempotency records.
+All financial mutation paths must be integrated at their top-level transaction boundary. Do not independently wrap nested service calls where that would split one business operation across multiple idempotency records.
 
 Validation note (updated 2026-12-18): verified on branch head `0fe08dd`. The two API tests that previously failed (missing `Idempotency-Key` header on receipts/expenses) were fixed, and API-level proof tests were added in `internal/api/idempotency_test.go`:
 
@@ -217,3 +215,13 @@ Implemented per the audit contracts above:
 - HTTP routes `POST /api/cheques`, `POST /api/cheques/{id}/{collect,bounce,settle}`, `POST /api/stock-adjustments`, and `POST /api/stocktakes/{id}/post` require `Idempotency-Key`; frontend `createCheque`, `collectCheque`, `bounceCheque`, `settleCheque`, `createStockAdjustment`, `postStocktake` use `requestIdempotent`.
 - Service tests: `TestCreateChequeIdempotencyReplaysResult`, `TestCreateChequeIdempotencyRejectsChangedPayload`, `TestCollectChequeIdempotencyReplaysResult`, `TestCollectChequeIdempotencyRejectsChangedCheque`, `TestCreateAdjustmentIdempotencyReplaysResult`, `TestCreateAdjustmentIdempotencyRejectsChangedPayload`, `TestPostStocktakeIdempotencyReplaysResult`, `TestPostStocktakeIdempotencyRejectsChangedDocument`, `TestSetUnitCostRejectedAfterPost`.
 - API tests: `TestChequeCreateIdempotencyReplayHasNoDuplicateEffect`, `TestChequeCollectIdempotencyReplayHasNoDuplicateEffect`, `TestStockAdjustmentIdempotencyReplayHasNoDuplicateEffect`, `TestStocktakePostIdempotencyReplayHasNoDuplicateEffect`, plus cheque-create and stock-adjustment routes in `TestFinancialEndpointsRequireIdempotencyKey`.
+
+### Sales, purchases and returns — implementation slice (2026-12-19)
+
+- `sales.Post` and `purchasing.Post` (service-level full post) take `SaleRequest.IdempotencyKey` / `PurchaseRequest.IdempotencyKey` under scopes `sale.post` / `purchase.post`. The request hash is stored as the business-event `content_hash`, so a retry with the same key and payload replays the stored `Result` instead of creating a second draft/invoice.
+- `sales.PostDraft(ctx, saleID, key)` and `purchasing.PostDraft(ctx, purchaseID, key)` use scopes `sale.post_draft` / `purchase.post_draft` with hash `{saleId}` / `{purchaseId}`. Replay runs before the draft-status guard, so retrying a successful posting returns the original `Result` rather than a conflict.
+- `sales.Return` and `purchasing.Return` take `ReturnRequest.IdempotencyKey` under scopes `sale.return` / `purchase.return`; the request hash covers the full payload (document ID, date, items, quality status, notes).
+- HTTP routes `POST /api/sales/{id}/post`, `POST /api/purchases/{id}/post`, `POST /api/sales/{id}/returns`, `POST /api/purchases/{id}/returns` require `Idempotency-Key`; frontend `postSale` and `postPurchase` use `requestIdempotent` (the frontend has no return UI yet).
+- Service tests: `TestPostSaleIdempotencyReplaysResult`, `TestPostSaleIdempotencyRejectsChangedPayload`, `TestPostDraftIdempotencyReplaysResult`, `TestPostDraftIdempotencyRejectsChangedDocument`, `TestReturnSaleIdempotencyReplaysResult`, `TestReturnSaleIdempotencyRejectsChangedPayload`, and the six purchasing equivalents (`TestPostPurchaseIdempotency*`, `TestPostPurchaseDraftIdempotency*`, `TestReturnPurchaseIdempotency*`).
+- API tests: `TestSalePostIdempotencyReplayHasNoDuplicateEffect`, `TestPurchasePostIdempotencyReplayHasNoDuplicateEffect`, `TestSaleReturnIdempotencyReplayHasNoDuplicateEffect`, `TestPurchaseReturnIdempotencyReplayHasNoDuplicateEffect`, and `TestSaleAndPurchaseRoutesRequireIdempotencyKey`.
+- `TestSalePostIsIdempotent` was updated: with a request key, a duplicate post now replays the original result (previously it asserted a conflict).

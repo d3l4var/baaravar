@@ -103,7 +103,7 @@ func TestDraftPostingAfterPeriodCloseFailsCleanly(t *testing.T) {
 		t.Fatalf("cannot close period: %v", err)
 	}
 
-	_, err = sales.New(db).PostDraft(ctx, saleID)
+	_, err = sales.New(db).PostDraft(ctx, saleID, "")
 	if err == nil {
 		t.Fatal("expected period_closed error")
 	}

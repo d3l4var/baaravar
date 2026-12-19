@@ -250,7 +250,7 @@ func TestPostPurchaseDraftAppliesEffects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create draft: %v", err)
 	}
-	res, err := svc.PostDraft(context.Background(), purchaseID)
+	res, err := svc.PostDraft(context.Background(), purchaseID, "")
 	if err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
@@ -288,10 +288,10 @@ func TestPostPurchaseDraftTwiceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), purchaseID); err != nil {
+	if _, err := svc.PostDraft(context.Background(), purchaseID, ""); err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), purchaseID); err == nil {
+	if _, err := svc.PostDraft(context.Background(), purchaseID, ""); err == nil {
 		t.Fatal("expected conflict on second post")
 	}
 	if got := stockOf(t, db, productID); got != 2 {

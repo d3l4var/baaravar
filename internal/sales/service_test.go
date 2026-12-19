@@ -313,15 +313,17 @@ func TestSalePostIsIdempotent(t *testing.T) {
 		PaidTotal:      100000,
 		IdempotencyKey: "sale.posted:external-1",
 	}
-	if _, err := svc.Post(context.Background(), req); err != nil {
+	first, err := svc.Post(context.Background(), req)
+	if err != nil {
 		t.Fatalf("first post failed: %v", err)
 	}
-	_, err := svc.Post(context.Background(), req)
-	if err == nil {
-		t.Fatal("expected conflict on duplicate post")
+	// با کلید درخواست، ارسال مجدد همان پاسخ قبلی را بازپخش می‌کند (نه خطا).
+	second, err := svc.Post(context.Background(), req)
+	if err != nil {
+		t.Fatalf("duplicate post must replay, got error: %v", err)
 	}
-	if !domainerrors.Is(err, domainerrors.CodeConflict) {
-		t.Fatalf("expected conflict, got %v", err)
+	if first != second {
+		t.Fatalf("replay must return original result: first=%+v second=%+v", first, second)
 	}
 	if got := stockOf(t, db, productID); got != 9 {
 		t.Fatalf("stock must change only once (9), got %d", got)
@@ -416,7 +418,7 @@ func TestPostDraftAppliesEffects(t *testing.T) {
 		t.Fatalf("cannot create draft: %v", err)
 	}
 
-	res, err := svc.PostDraft(context.Background(), saleID)
+	res, err := svc.PostDraft(context.Background(), saleID, "")
 	if err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
@@ -454,10 +456,10 @@ func TestPostDraftTwiceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), saleID); err != nil {
+	if _, err := svc.PostDraft(context.Background(), saleID, ""); err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), saleID); err == nil {
+	if _, err := svc.PostDraft(context.Background(), saleID, ""); err == nil {
 		t.Fatal("expected conflict on second post")
 	}
 	if got := stockOf(t, db, productID); got != 4 {
