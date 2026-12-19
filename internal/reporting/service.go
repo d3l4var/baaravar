@@ -85,13 +85,11 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		   JOIN accounts a ON a.code = jl.account_code
-		  WHERE je.status = 'posted'
-		    AND je.source_event_type <> 'fiscal_period.closed'
+		  WHERE jl.source_event_type <> 'fiscal_period.closed'
 		    AND a.account_type = 'expense'
 		    AND jl.account_code <> '5001'
-		    AND je.financial_date >= ? AND je.financial_date <= ?`, from, to).Scan(&operating); err != nil {
+		    AND jl.financial_date >= ? AND jl.financial_date <= ?`, from, to).Scan(&operating); err != nil {
 		return PnL{}, fmt.Errorf("cannot compute operating expenses: %w", err)
 	}
 	p.OperatingExpenses = operating
@@ -245,10 +243,8 @@ func (s *Service) cashBalanceAsOf(ctx context.Context, date string, exclusive bo
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE je.status = 'posted'
-		    AND jl.account_code IN (`+cashAccountsSQL+`)
-		    AND je.financial_date `+op+` ?`, date).Scan(&bal); err != nil {
+		  WHERE jl.account_code IN (`+cashAccountsSQL+`)
+		    AND jl.financial_date `+op+` ?`, date).Scan(&bal); err != nil {
 		return 0, fmt.Errorf("cannot compute cash balance: %w", err)
 	}
 	return bal, nil
@@ -321,9 +317,8 @@ func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalan
 		`SELECT jl.account_code, a.name,
 		        COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		   JOIN accounts a ON a.code = jl.account_code
-		  WHERE je.status = 'posted' AND je.financial_date <= ?
+		  WHERE jl.financial_date <= ?
 		  GROUP BY jl.account_code, a.name
 		  ORDER BY jl.account_code`, asOf)
 	if err != nil {
@@ -509,10 +504,8 @@ func (s *Service) accountNet(ctx context.Context, from, to string, codes []strin
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT jl.account_code, COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE je.status = 'posted'
-		    AND je.source_event_type <> 'fiscal_period.closed'
-		    AND je.financial_date >= ? AND je.financial_date <= ?
+		  WHERE jl.source_event_type <> 'fiscal_period.closed'
+		    AND jl.financial_date >= ? AND jl.financial_date <= ?
 		  GROUP BY jl.account_code`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("cannot aggregate accounts: %w", err)
@@ -586,9 +579,8 @@ func (s *Service) DayClosing(ctx context.Context, date string) (ZReport, error) 
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		   JOIN accounts a ON a.code = jl.account_code
-		  WHERE je.status = 'posted' AND je.financial_date = ?
+		  WHERE jl.financial_date = ?
 		    AND a.account_type = 'expense' AND jl.account_code <> '5001'`,
 		date).Scan(&expenses); err != nil {
 		return ZReport{}, fmt.Errorf("cannot aggregate day expenses: %w", err)
@@ -766,10 +758,8 @@ func (s *Service) BalanceSheet(ctx context.Context, asOf string) (BalanceSheet, 
 		        COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
 		   FROM accounts a
 		   JOIN journal_lines jl ON jl.account_code = a.code
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		  WHERE a.level >= 2
-		    AND je.status = 'posted'
-		    AND je.financial_date <= ?
+		    AND jl.financial_date <= ?
 		  GROUP BY a.code, a.name, a.account_type, a.nature
 		  ORDER BY a.code`, asOf)
 	if err != nil {
@@ -968,8 +958,7 @@ func (s *Service) AccountLedger(ctx context.Context, code, from, to string) (Acc
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = ? AND je.status = 'posted' AND je.financial_date < ?`,
+		  WHERE jl.account_code = ? AND jl.financial_date < ?`,
 		code, from).Scan(&out.OpeningBalance); err != nil {
 		return AccountLedger{}, fmt.Errorf("cannot compute opening balance: %w", err)
 	}

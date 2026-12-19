@@ -385,8 +385,7 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.credit), 0) - COALESCE(SUM(jl.debit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = '2300' AND je.status = 'posted'
+		  WHERE jl.account_code = '2300'
 		    AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`,
 		contactID).Scan(&credit); err != nil {
 		return Balance{}, fmt.Errorf("cannot sum customer credit: %w", err)
@@ -394,8 +393,7 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = '1401' AND je.status = 'posted'
+		  WHERE jl.account_code = '1401'
 		    AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`,
 		contactID).Scan(&prepaid); err != nil {
 		return Balance{}, fmt.Errorf("cannot sum supplier prepaid: %w", err)

@@ -187,11 +187,13 @@ func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, li
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO journal_lines
 			 (id, journal_entry_id, line_order, account_id, account_code, debit, credit,
-			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type,
+			  created_at, financial_date, source_event_type)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ids.New("jl"), entryID, l.order, l.accountID, l.accountCode, l.debit, l.credit,
 			desc, nullString(l.dimensionType), nullString(l.dimensionRefID),
 			nullString(meta.SourceDocumentID), nullString(meta.SourceDocumentType), now,
+			meta.FinancialDate, meta.EventType,
 		); err != nil {
 			return "", fmt.Errorf("cannot insert journal line: %w", err)
 		}
@@ -475,8 +477,7 @@ func (e *Engine) Balance(ctx context.Context, accountCode, asOf string) (int64, 
 	err := e.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = ? AND je.status = 'posted' AND je.financial_date <= ?`,
+		  WHERE jl.account_code = ? AND jl.financial_date <= ?`,
 		accountCode, asOf).Scan(&bal)
 	if err != nil {
 		return 0, fmt.Errorf("cannot compute account balance: %w", err)
@@ -489,8 +490,7 @@ func (e *Engine) TrialBalance(ctx context.Context, asOf string) (debit, credit i
 	err = e.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE je.status = 'posted' AND je.financial_date <= ?`, asOf).Scan(&debit, &credit)
+		  WHERE jl.financial_date <= ?`, asOf).Scan(&debit, &credit)
 	if err != nil {
 		return 0, 0, fmt.Errorf("cannot compute trial balance: %w", err)
 	}

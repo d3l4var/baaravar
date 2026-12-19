@@ -105,10 +105,8 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 	rows, err := tx.QueryContext(ctx,
 		`SELECT jl.account_code, COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		   JOIN accounts a ON a.code = jl.account_code
-		  WHERE je.status = 'posted'
-		    AND je.financial_date >= ? AND je.financial_date <= ?
+		  WHERE jl.financial_date >= ? AND jl.financial_date <= ?
 		    AND a.account_type IN ('revenue', 'contra_revenue', 'cost', 'expense')
 		    AND jl.account_code <> ?
 		  GROUP BY jl.account_code
