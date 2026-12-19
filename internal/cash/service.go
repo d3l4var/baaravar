@@ -1196,7 +1196,8 @@ func RecordCashMovement(ctx context.Context, tx *sql.Tx, m CashMovement) error {
 		  ORDER BY CASE WHEN id = 'cash-main' THEN 0 ELSE 1 END, id LIMIT 1`,
 		m.AccountCode).Scan(&accountID)
 	if err == sql.ErrNoRows {
-		return nil
+		return domainerrors.NewWithDetail(domainerrors.CodeCashAccountNotFound,
+			"حساب صندوق فعال برای ثبت گردش یافت نشد", m.AccountCode)
 	}
 	if err != nil {
 		return fmt.Errorf("cannot load cash account for movement: %w", err)
