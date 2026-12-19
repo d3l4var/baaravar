@@ -106,3 +106,44 @@ func TestBalanceReflectsReceivableAndPayment(t *testing.T) {
 		t.Fatalf("unexpected supplier balance: %+v", supplierBal)
 	}
 }
+
+
+func TestBalanceRecognizesCustomerCreditAndSupplierPrepayment(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	customerID := testsupport.CreateCustomer(t, db, "مشتری پیش‌پرداخت")
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده پیش‌پرداخت")
+
+	if _, err := cash.New(db).Receive(ctx, cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     customerID,
+		Amount:        250000,
+		FinancialDate: testsupport.FinancialDate,
+	}); err != nil {
+		t.Fatalf("cannot record customer prepayment: %v", err)
+	}
+	if _, err := cash.New(db).Pay(ctx, cash.Request{
+		CashAccountID: "cash-main",
+		ContactID:     supplierID,
+		Amount:        175000,
+		FinancialDate: testsupport.FinancialDate,
+	}); err != nil {
+		t.Fatalf("cannot record supplier prepayment: %v", err)
+	}
+
+	svc := contacts.New(db)
+	customer, err := svc.GetBalance(ctx, customerID)
+	if err != nil {
+		t.Fatalf("cannot read customer balance: %v", err)
+	}
+	if customer.Credit != 250000 || customer.Net != 250000 || !customer.HasFinancial {
+		t.Fatalf("customer credit must count as financial history: %+v", customer)
+	}
+	supplier, err := svc.GetBalance(ctx, supplierID)
+	if err != nil {
+		t.Fatalf("cannot read supplier balance: %v", err)
+	}
+	if supplier.Prepaid != 175000 || supplier.Net != -175000 || !supplier.HasFinancial {
+		t.Fatalf("supplier prepayment must count as financial history: %+v", supplier)
+	}
+}
