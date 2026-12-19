@@ -21,7 +21,7 @@ func TestReceiveRejectsQuantityUnitCostMultiplicationOverflow(t *testing.T) {
 	_, err = costing.New(db).Receive(context.Background(), tx, costing.Receipt{
 		EventID: "evt-cost-overflow-1", ProductID: productID,
 		FinancialDate: testsupport.FinancialDate,
-		Quantity: math.MaxInt64, UnitCost: 2,
+		Quantity:      math.MaxInt64, UnitCost: 2,
 	})
 	if err == nil {
 		t.Fatal("expected receipt total multiplication overflow")
@@ -46,7 +46,7 @@ func TestReceiveRejectsMovingAverageQuantityOverflow(t *testing.T) {
 	_, err = costing.New(db).Receive(context.Background(), tx, costing.Receipt{
 		EventID: "evt-cost-overflow-2", ProductID: productID,
 		FinancialDate: testsupport.FinancialDate,
-		Quantity: 1, UnitCost: 1,
+		Quantity:      1, UnitCost: 1,
 	})
 	if err == nil {
 		t.Fatal("expected moving-average quantity overflow")
