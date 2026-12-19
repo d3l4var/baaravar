@@ -628,10 +628,7 @@ export const api = {
     id: string,
     payload: { actualBalance: number; reason?: string; financialDate: string },
   ) =>
-    request<CashAccount>(`/api/cash/accounts/${id}/balance`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    requestIdempotent<CashAccount>('cash.adjust', `/api/cash/accounts/${id}/balance`, payload),
   receipt: (payload: {
     cashAccountId: string
     contactId?: string
