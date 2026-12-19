@@ -555,3 +555,56 @@ func TestPOSSettlementRequestIdempotencyRejectsChangedPayload(t *testing.T) {
 		t.Fatalf("conflict must not settle again: expected bank 990000, got %d", got)
 	}
 }
+
+
+// CASH-IDMP-007: retrying a balance adjustment after later activity must replay,
+// not re-apply the old target balance.
+func TestAdjustBalanceIdempotencyReplaysAfterSubsequentMovement(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	svc := cash.New(db)
+	req := cash.AdjustRequest{
+		IdempotencyKey: "cash-adjust-retry-001",
+		ActualBalance:  100000,
+		Reason:         "شمارش صندوق",
+		FinancialDate:  testsupport.FinancialDate,
+	}
+	first, err := svc.AdjustBalance(ctx, "cash-main", req)
+	if err != nil {
+		t.Fatalf("first adjustment failed: %v", err)
+	}
+	if first.Balance != 100000 {
+		t.Fatalf("expected adjustment snapshot 100000, got %d", first.Balance)
+	}
+	if _, err := svc.Transfer(ctx, cash.TransferRequest{
+		IdempotencyKey: "cash-adjust-follow-up-transfer",
+		FromAccountID:  "cash-main",
+		ToAccountID:    "bank-main",
+		Amount:         30000,
+		FinancialDate:  testsupport.FinancialDate,
+	}); err != nil {
+		t.Fatalf("follow-up transfer failed: %v", err)
+	}
+
+	replay, err := svc.AdjustBalance(ctx, "cash-main", req)
+	if err != nil {
+		t.Fatalf("adjustment replay failed: %v", err)
+	}
+	if replay.Balance != first.Balance {
+		t.Fatalf("replay must return original result: first=%+v replay=%+v", first, replay)
+	}
+	var current int64
+	if err := db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'cash-main'`).Scan(&current); err != nil {
+		t.Fatalf("cannot read cash balance: %v", err)
+	}
+	if current != 70000 {
+		t.Fatalf("retry must not re-apply old target balance; expected 70000, got %d", current)
+	}
+	var adjustments int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM cash_transactions WHERE transaction_type = 'adjustment'`).Scan(&adjustments); err != nil {
+		t.Fatalf("cannot count adjustments: %v", err)
+	}
+	if adjustments != 1 {
+		t.Fatalf("expected one adjustment after replay, got %d", adjustments)
+	}
+}
