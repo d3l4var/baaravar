@@ -715,8 +715,11 @@ func (s *Service) Accounts(ctx context.Context) ([]Account, error) {
 func (s *Service) RebuildBalances(ctx context.Context, tx *sql.Tx) (int, error) {
 	const computed = `COALESCE((SELECT SUM(CASE
 	        WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement') THEN t.amount
+	        WHEN t.transaction_type = 'adjustment'
+	             AND e.event_type = 'cash.adjustment_increase' THEN t.amount
 	        ELSE -t.amount END)
 	      FROM cash_transactions t
+	      LEFT JOIN business_events e ON e.id = t.business_event_id
 	     WHERE t.cash_account_id = cash_accounts.id AND t.status = 'posted'), 0)`
 
 	var mismatches int
