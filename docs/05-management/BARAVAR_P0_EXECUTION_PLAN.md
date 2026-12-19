@@ -255,3 +255,8 @@ Implemented per the audit contracts above:
 ### Financial correctness audit (2026-12-19)
 
 A post-P0 audit of accounting/data integrity is recorded in [FINANCIAL_INTEGRITY_AUDIT.md](./FINANCIAL_INTEGRITY_AUDIT.md): cash-account projection now mirrors every ledger cash movement (sales, purchase payments, cheque collection/settlement), partial returns use cumulative proportional allocation so full returns reverse exactly, purchase returns reduce the supplier payable at invoice price with the cost difference booked to 6001, and cheque creation/bounce now maintain the receivables/payables subledger (migration 0045). Invariant tests live in `tests/audit`.
+
+### Performance baseline and restore/upgrade verification (2026-12-19)
+
+- [PERFORMANCE_BASELINE.md](./PERFORMANCE_BASELINE.md): benchmark at 10,000 products / 50,000 sales (`scripts/bench`), product-list N+1 fixed via `product_prices(product_unit_id, ...)` index (74s → 0.4s), journal-line denormalized date/event columns + covering indexes cut reports ~2.5x.
+- [RESTORE_UPGRADE_VERIFICATION.md](./RESTORE_UPGRADE_VERIFICATION.md): backup→restore round-trip, restore of an older-schema backup followed by upgrade, and rejection of databases created by a newer app version.

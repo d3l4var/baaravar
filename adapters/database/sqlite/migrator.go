@@ -196,6 +196,21 @@ func (m *Migrator) Up() error {
 		return err
 	}
 
+	// اگر پایگاه‌داده Migrationهایی دارد که این نسخه از برنامه نمی‌شناسد،
+	// یعنی با نسخهٔ جدیدتری ساخته شده است؛ اجرای نسخهٔ قدیمی روی طرح جدید
+	// می‌تواند داده را خراب کند، پس باید صریحاً متوقف شود.
+	known := make(map[int]struct{}, len(files))
+	for _, file := range files {
+		known[file.Version] = struct{}{}
+	}
+	for version := range applied {
+		if _, ok := known[version]; !ok {
+			return fmt.Errorf(
+				"database contains migration %d which this version does not know; it was created by a newer version of baravar — upgrade the application instead of downgrading the database",
+				version)
+		}
+	}
+
 	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند
 	for _, file := range files {
 		if info, ok := applied[file.Version]; ok {
