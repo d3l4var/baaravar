@@ -580,7 +580,6 @@ func TestDraftEditRejectedAfterPosting(t *testing.T) {
 	}
 }
 
-
 // SALE-RET-006: duplicate item IDs in one return request must be aggregated
 // against the same original quantity and rejected atomically when excessive.
 func TestSaleReturnDuplicateItemIDCannotExceedOriginalQuantity(t *testing.T) {
@@ -632,7 +631,6 @@ func TestSaleReturnDuplicateItemIDCannotExceedOriginalQuantity(t *testing.T) {
 		t.Fatalf("failed return must not persist a return document, got %d", returns)
 	}
 }
-
 
 // SALE-CASH-001: a posted cash sale must rollback if its cash subledger account
 // is inactive or missing; a GL-only cash posting is not acceptable.
