@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/audit"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 )
@@ -399,13 +400,24 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 		return Balance{}, fmt.Errorf("cannot sum supplier prepaid: %w", err)
 	}
 
+	net, err := money.AddInt64(receivable, credit)
+	if err == nil {
+		net, err = money.AddInt64(net, -payable)
+	}
+	if err == nil {
+		net, err = money.AddInt64(net, -prepaid)
+	}
+	if err != nil {
+		return Balance{}, fmt.Errorf("contact net balance overflow: %w", err)
+	}
+
 	return Balance{
 		ContactID:    contactID,
 		Receivable:   receivable,
 		Payable:      payable,
 		Credit:       credit,
 		Prepaid:      prepaid,
-		Net:          receivable + credit - payable - prepaid,
-		HasFinancial: receivable != 0 || payable != 0,
+		Net:          net,
+		HasFinancial: receivable != 0 || payable != 0 || credit != 0 || prepaid != 0,
 	}, nil
 }
