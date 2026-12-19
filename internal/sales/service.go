@@ -1124,11 +1124,27 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			); err != nil {
 				return fmt.Errorf("cannot insert sales return item: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE sale_items SET returned_quantity = returned_quantity + ? WHERE id = ?`,
-				ri.Quantity, orig.id); err != nil {
+			update, err := tx.ExecContext(ctx,
+				`UPDATE sale_items
+				    SET returned_quantity = returned_quantity + ?
+				  WHERE id = ? AND returned_quantity = ?
+				    AND returned_quantity + ? <= quantity`,
+				ri.Quantity, orig.id, orig.returned, ri.Quantity)
+			if err != nil {
 				return fmt.Errorf("cannot update returned quantity: %w", err)
 			}
+			updated, err := update.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("cannot verify returned quantity update: %w", err)
+			}
+			if updated != 1 {
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, orig.returned+ri.Quantity)
+			}
+			// A request may contain the same SaleItemID more than once.
+			// Advance the in-memory projection so each subsequent line sees
+			// quantities already consumed by earlier lines in this transaction.
+			orig.returned += ri.Quantity
+			byID[orig.id] = orig
 
 			if err := s.cost.Restore(ctx, tx, costing.RestoreRequest{
 				EventID:            ev.EventID,
