@@ -32,7 +32,8 @@ func TestReceiveRejectsMovingAverageQuantityOverflow(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	productID := testsupport.CreateProduct(t, db, "SKU-COST-OVERFLOW-2", "کالای مرزی دوم", costing.MethodMovingAverage)
 	if _, err := db.Exec(`INSERT INTO moving_average_values
-		(product_id, quantity_total, value_total, updated_at) VALUES (?, ?, 0, 0)`,
+		(product_id, quantity_total, value_total, updated_at) VALUES (?, ?, 0, 0)
+		ON CONFLICT(product_id) DO UPDATE SET quantity_total = excluded.quantity_total, value_total = 0, updated_at = 0`,
 		productID, int64(math.MaxInt64)); err != nil {
 		t.Fatalf("cannot seed moving average: %v", err)
 	}
