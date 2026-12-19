@@ -608,3 +608,50 @@ func TestAdjustBalanceIdempotencyReplaysAfterSubsequentMovement(t *testing.T) {
 		t.Fatalf("expected one adjustment after replay, got %d", adjustments)
 	}
 }
+
+
+// CASH-REBUILD-001: adjustment direction must survive a cash-balance rebuild.
+func TestRebuildBalancesPreservesAdjustmentDirection(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	svc := cash.New(db)
+	if _, err := svc.AdjustBalance(ctx, "cash-main", cash.AdjustRequest{
+		IdempotencyKey: "rebuild-adjust-in",
+		ActualBalance:  50000,
+		FinancialDate:  testsupport.FinancialDate,
+		Reason:         "افزایش",
+	}); err != nil {
+		t.Fatalf("increase adjustment failed: %v", err)
+	}
+	if _, err := svc.AdjustBalance(ctx, "cash-main", cash.AdjustRequest{
+		IdempotencyKey: "rebuild-adjust-out",
+		ActualBalance:  20000,
+		FinancialDate:  testsupport.FinancialDate,
+		Reason:         "کاهش",
+	}); err != nil {
+		t.Fatalf("decrease adjustment failed: %v", err)
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("cannot begin rebuild transaction: %v", err)
+	}
+	mismatches, err := svc.RebuildBalances(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("rebuild failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("cannot commit rebuild: %v", err)
+	}
+	if mismatches != 0 {
+		t.Fatalf("expected no mismatch before rebuild, got %d", mismatches)
+	}
+	var got int64
+	if err := db.QueryRow(`SELECT current_balance FROM cash_accounts WHERE id = 'cash-main'`).Scan(&got); err != nil {
+		t.Fatalf("cannot read rebuilt balance: %v", err)
+	}
+	if got != 20000 {
+		t.Fatalf("expected rebuilt balance 20000 after +50000/-30000, got %d", got)
+	}
+}
