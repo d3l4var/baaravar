@@ -984,9 +984,6 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 	if err != nil {
 		return Account{}, fmt.Errorf("cash adjustment amount overflow: %w", err)
 	}
-	if diffValue < 0 {
-		diff = -diff
-	}
 	now := time.Now().UTC().UnixMilli()
 	if diffValue != 0 {
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
