@@ -402,12 +402,14 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 
 	net, err := money.AddInt64(receivable, credit)
 	if err == nil {
-		net, err = money.Money(net).Sub(money.Money(payable))
-		net = int64(net)
+		var netMoney money.Money
+		netMoney, err = money.Money(net).Sub(money.Money(payable))
+		net = int64(netMoney)
 	}
 	if err == nil {
-		net, err = money.Money(net).Sub(money.Money(prepaid))
-		net = int64(net)
+		var netMoney money.Money
+		netMoney, err = money.Money(net).Sub(money.Money(prepaid))
+		net = int64(netMoney)
 	}
 	if err != nil {
 		return Balance{}, fmt.Errorf("contact net balance overflow: %w", err)
