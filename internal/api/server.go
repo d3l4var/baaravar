@@ -533,6 +533,22 @@ func (s *Server) handleUpcomingCheques(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+// decodeOptionalFinancialDate تاریخ مالی اختیاری بدنهٔ درخواست را می‌خواند.
+// نبود بدنه یا نبود فیلد یعنی «تاریخ امروز».
+func decodeOptionalFinancialDate(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if r.ContentLength <= 0 {
+		return "", true
+	}
+	var payload struct {
+		FinancialDate string `json:"financialDate"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "بدنهٔ درخواست نامعتبر است")
+		return "", false
+	}
+	return strings.TrimSpace(payload.FinancialDate), true
+}
+
 func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		Direction     string `json:"direction"`
@@ -571,7 +587,11 @@ func (s *Server) handleCollectCheque(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
 		return
 	}
-	c, err := s.chq.Collect(r.Context(), r.PathValue("id"), key)
+	date, ok := decodeOptionalFinancialDate(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.chq.CollectOn(r.Context(), r.PathValue("id"), date, key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -585,7 +605,11 @@ func (s *Server) handleBounceCheque(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
 		return
 	}
-	c, err := s.chq.Bounce(r.Context(), r.PathValue("id"), key)
+	date, ok := decodeOptionalFinancialDate(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.chq.BounceOn(r.Context(), r.PathValue("id"), date, key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -599,7 +623,11 @@ func (s *Server) handleSettleCheque(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
 		return
 	}
-	c, err := s.chq.Settle(r.Context(), r.PathValue("id"), key)
+	date, ok := decodeOptionalFinancialDate(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.chq.SettleOn(r.Context(), r.PathValue("id"), date, key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -1903,11 +1931,16 @@ func (s *Server) handleClosePeriod(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReopenPeriod(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	var payload periodActionPayload
 	if r.ContentLength > 0 && !decodeJSON(w, r, &payload) {
 		return
 	}
-	if err := s.closer.Reopen(r.Context(), r.PathValue("id"), payload.Reason, payload.User); err != nil {
+	if err := s.closer.ReopenWithKey(r.Context(), r.PathValue("id"), payload.Reason, payload.User, key); err != nil {
 		writeDomainError(w, err)
 		return
 	}

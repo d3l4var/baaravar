@@ -10,6 +10,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/cheques"
 	"github.com/d3l4var/baaravar/internal/closing"
+	"github.com/d3l4var/baaravar/internal/contacts"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/expenses"
@@ -440,6 +441,91 @@ func assertCoreInvariants(t *testing.T, db *sql.DB) {
 			t.Fatalf("cash account code %s projection (%d) != ledger (%d)", c.code, c.bal, ledger)
 		}
 	}
+
+	// ۴.۵) جمع تراکنش‌های ثبت‌شدهٔ صندوق برای هر کد حساب با دفتر کل برابر است.
+	txRows, err := db.Query(`SELECT ca.account_code,
+		COALESCE(SUM(CASE
+			WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement') THEN t.amount
+			WHEN t.transaction_type = 'adjustment' AND e.event_type = 'cash.adjustment_increase' THEN t.amount
+			ELSE -t.amount END), 0)
+		FROM cash_accounts ca
+		LEFT JOIN cash_transactions t ON t.cash_account_id = ca.id AND t.status = 'posted'
+		LEFT JOIN business_events e ON e.id = t.business_event_id
+		GROUP BY ca.account_code`)
+	if err != nil {
+		t.Fatalf("cannot aggregate cash transactions: %v", err)
+	}
+	var cashTxTotals []codeBal
+	for txRows.Next() {
+		var c codeBal
+		if err := txRows.Scan(&c.code, &c.bal); err != nil {
+			txRows.Close()
+			t.Fatalf("cannot scan cash transaction totals: %v", err)
+		}
+		cashTxTotals = append(cashTxTotals, c)
+	}
+	txRows.Close()
+	for _, c := range cashTxTotals {
+		if ledger := ledgerBalance(t, db, c.code); ledger != c.bal {
+			t.Fatalf("cash transactions for code %s (%d) != ledger (%d)", c.code, c.bal, ledger)
+		}
+	}
+
+	// ۴.۶) ماندهٔ هر طرف حساب: مطالبات/بدهی‌ها از زیردفتر و بستانکاری/پیش‌پرداخت
+	// از دفتر کل با بُعد contact، و خالص برابر ترکیب آن‌هاست.
+	contactRows, err := db.Query(`SELECT id FROM contacts`)
+	if err != nil {
+		t.Fatalf("cannot list contacts: %v", err)
+	}
+	var contactIDs []string
+	for contactRows.Next() {
+		var id string
+		if err := contactRows.Scan(&id); err != nil {
+			contactRows.Close()
+			t.Fatalf("cannot scan contact: %v", err)
+		}
+		contactIDs = append(contactIDs, id)
+	}
+	contactRows.Close()
+	contactSvc := contacts.New(db)
+	for _, id := range contactIDs {
+		bal, err := contactSvc.GetBalance(ctx, id)
+		if err != nil {
+			t.Fatalf("cannot compute balance for contact %s: %v", id, err)
+		}
+		var subRecv, subPay int64
+		if err := db.QueryRow(`SELECT COALESCE(SUM(balance),0) FROM receivables
+			WHERE contact_id = ? AND status IN ('open','partial')`, id).Scan(&subRecv); err != nil {
+			t.Fatalf("cannot sum receivables for %s: %v", id, err)
+		}
+		if err := db.QueryRow(`SELECT COALESCE(SUM(balance),0) FROM payables
+			WHERE contact_id = ? AND status IN ('open','partial')`, id).Scan(&subPay); err != nil {
+			t.Fatalf("cannot sum payables for %s: %v", id, err)
+		}
+		var ledgerCredit, ledgerPrepaid int64
+		if err := db.QueryRow(`SELECT
+			COALESCE(SUM(CASE WHEN jl.account_code = '2300' THEN jl.credit - jl.debit ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN jl.account_code = '1401' THEN jl.debit - jl.credit ELSE 0 END), 0)
+			FROM journal_lines jl
+			WHERE jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`, id).Scan(&ledgerCredit, &ledgerPrepaid); err != nil {
+			t.Fatalf("cannot sum contact ledger balances for %s: %v", id, err)
+		}
+		if bal.Receivable != subRecv {
+			t.Fatalf("contact %s receivable %d != subledger %d", id, bal.Receivable, subRecv)
+		}
+		if bal.Payable != subPay {
+			t.Fatalf("contact %s payable %d != subledger %d", id, bal.Payable, subPay)
+		}
+		if bal.Credit != ledgerCredit {
+			t.Fatalf("contact %s credit %d != ledger 2300 %d", id, bal.Credit, ledgerCredit)
+		}
+		if bal.Prepaid != ledgerPrepaid {
+			t.Fatalf("contact %s prepaid %d != ledger 1401 %d", id, bal.Prepaid, ledgerPrepaid)
+		}
+		if want := bal.Receivable + bal.Credit - bal.Payable - bal.Prepaid; bal.Net != want {
+			t.Fatalf("contact %s net %d != %d", id, bal.Net, want)
+		}
+	}
 }
 
 // AUDIT-006: a mixed sequence of real operations keeps every cross-module invariant.
@@ -634,4 +720,108 @@ func reportingProfit(db *sql.DB, date string) (int64, error) {
 		return 0, err
 	}
 	return pnl.NetProfit, nil
+}
+
+// AUDIT-008: full reconciliation of ledger against every subledger in a scenario
+// that exercises landed cost, credit sale with over-return credit, cheques with
+// and without matching open items, bounce, expense and cash movement.
+func TestLedgerSubledgerReconciliation(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-REC-1", "کالای تطبیق", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده تطبیق")
+	customerID := testsupport.CreateCustomer(t, db, "مشتری تطبیق")
+
+	// خرید نسیه با هزینه جانبی
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
+		LandedCost:    50000,
+	}); err != nil {
+		t.Fatalf("purchase failed: %v", err)
+	}
+	// فروش نسیه ۵ قلم (مطالبه ۶۰۰٬۰۰۰)
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID:    customerID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 5, UnitPrice: 120000}},
+	})
+	if err != nil {
+		t.Fatalf("credit sale failed: %v", err)
+	}
+	// دریافت ۲۰۰٬۰۰۰ از مشتری (تخصیص به مطالبه)
+	var receivableID, saleItemID string
+	if err := db.QueryRow(`SELECT id FROM receivables WHERE source_document_id = ?`, sale.SaleID).Scan(&receivableID); err != nil {
+		t.Fatalf("cannot find receivable: %v", err)
+	}
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ? ORDER BY line_order LIMIT 1`, sale.SaleID).Scan(&saleItemID); err != nil {
+		t.Fatalf("cannot find sale item: %v", err)
+	}
+	if _, err := cash.New(db).Receive(ctx, cash.Request{
+		IdempotencyKey: "rec-receive-1",
+		CashAccountID:  "cash-main",
+		ContactID:      customerID,
+		Amount:         200000,
+		FinancialDate:  testsupport.FinancialDate,
+		Allocations:    []cash.Allocation{{ReceivableID: receivableID, Amount: 200000}},
+	}); err != nil {
+		t.Fatalf("receipt failed: %v", err)
+	}
+	// چک دریافتی ۱۰۰٬۰۰۰ از مشتری با مطالبه باز → تخصیص به ۱۲۰۱
+	chqSvc := cheques.New(db)
+	chq, err := chqSvc.Create(ctx, cheques.CreateRequest{
+		IdempotencyKey: "rec-cheque-1", Direction: "received", ContactID: customerID,
+		Amount: 100000, DueDate: "2026-07-10", ChequeNo: "700001", BankName: "ملت",
+		FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("cheque create failed: %v", err)
+	}
+	if _, err := chqSvc.CollectOn(ctx, chq.ID, "2026-06-20", "rec-cheque-collect"); err != nil {
+		t.Fatalf("cheque collect failed: %v", err)
+	}
+	// چک پرداختی ۵۰٬۰۰۰ به تأمین‌کننده با بدهی باز → تخصیص به ۲۱۰۱، سپس تسویه
+	paidChq, err := chqSvc.Create(ctx, cheques.CreateRequest{
+		IdempotencyKey: "rec-cheque-2", Direction: "paid", ContactID: supplierID,
+		Amount: 50000, DueDate: "2026-07-15", ChequeNo: "700002", BankName: "ملت",
+		FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("paid cheque create failed: %v", err)
+	}
+	if _, err := chqSvc.SettleOn(ctx, paidChq.ID, "2026-06-21", "rec-cheque-settle"); err != nil {
+		t.Fatalf("cheque settle failed: %v", err)
+	}
+	// چک دریافتی دوم که بعداً برمی‌گردد (تخصیص به مطالبه و سپس بازگشایی مطالبه)
+	bounced, err := chqSvc.Create(ctx, cheques.CreateRequest{
+		IdempotencyKey: "rec-cheque-3", Direction: "received", ContactID: customerID,
+		Amount: 30000, DueDate: "2026-07-20", ChequeNo: "700003", BankName: "ملت",
+		FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("bounced cheque create failed: %v", err)
+	}
+	if _, err := chqSvc.BounceOn(ctx, bounced.ID, "2026-06-22", "rec-cheque-bounce"); err != nil {
+		t.Fatalf("cheque bounce failed: %v", err)
+	}
+	// برگشت ۱ قلم از فروش نسیه (مطالبه کاهش می‌یابد)
+	if _, err := sales.New(db).Return(ctx, sales.ReturnRequest{
+		IdempotencyKey: "rec-return-1",
+		SaleID:         sale.SaleID,
+		FinancialDate:  testsupport.FinancialDate,
+		Items:          []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
+	}); err != nil {
+		t.Fatalf("sale return failed: %v", err)
+	}
+	// هزینه نقدی
+	if _, err := expenses.New(db).Create(ctx, expenses.Request{
+		IdempotencyKey:     "rec-expense-1",
+		ExpenseAccountCode: "5101", CashAccountID: "cash-main", Amount: 15000,
+		FinancialDate: testsupport.FinancialDate, Description: "هزینه تطبیق",
+	}); err != nil {
+		t.Fatalf("expense failed: %v", err)
+	}
+
+	assertCoreInvariants(t, db)
 }

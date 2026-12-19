@@ -745,14 +745,15 @@ export const api = {
   createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),
   closePeriod: (id: string, reason: string) =>
-    request<{ netProfit: number; closedAccounts: number }>(`/api/periods/${id}/close`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
-    }),
+    requestIdempotent<{ netProfit: number; closedAccounts: number }>(
+      'period.close',
+      `/api/periods/${id}/close`,
+      { periodId: id, reason },
+    ),
   reopenPeriod: (id: string, reason: string) =>
-    request<unknown>(`/api/periods/${id}/reopen`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
+    requestIdempotent<unknown>('period.reopen', `/api/periods/${id}/reopen`, {
+      periodId: id,
+      reason,
     }),
   settings: () => request<Setting[]>('/api/settings'),
   updateSetting: (payload: { category: string; key: string; value: string }) =>
@@ -877,12 +878,21 @@ export const api = {
     notes?: string
   }) =>
     requestIdempotent<Cheque>('cheque.create', '/api/cheques', payload),
-  collectCheque: (id: string) =>
-    requestIdempotent<Cheque>('cheque.collect', `/api/cheques/${id}/collect`, { chequeId: id }),
-  bounceCheque: (id: string) =>
-    requestIdempotent<Cheque>('cheque.bounce', `/api/cheques/${id}/bounce`, { chequeId: id }),
-  settleCheque: (id: string) =>
-    requestIdempotent<Cheque>('cheque.settle', `/api/cheques/${id}/settle`, { chequeId: id }),
+  collectCheque: (id: string, financialDate?: string) =>
+    requestIdempotent<Cheque>('cheque.collect', `/api/cheques/${id}/collect`, {
+      chequeId: id,
+      financialDate: financialDate || undefined,
+    }),
+  bounceCheque: (id: string, financialDate?: string) =>
+    requestIdempotent<Cheque>('cheque.bounce', `/api/cheques/${id}/bounce`, {
+      chequeId: id,
+      financialDate: financialDate || undefined,
+    }),
+  settleCheque: (id: string, financialDate?: string) =>
+    requestIdempotent<Cheque>('cheque.settle', `/api/cheques/${id}/settle`, {
+      chequeId: id,
+      financialDate: financialDate || undefined,
+    }),
   stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
   stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
   createStocktake: (payload: { financialDate: string; notes?: string }) =>

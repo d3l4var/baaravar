@@ -140,9 +140,18 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 		}
 	}
 	t.total = t.subtotal - t.discount
-	if r.PaidTotal < 0 || r.PaidTotal > t.total {
+	// هزینهٔ جانبی بخشی از مبلغ نهایی فاکتور است؛ مالیات هر قلم بعد از خواندن
+	// تنظیمات مالیاتی در recomputeDraft اضافه و کنترل سقف پرداخت همان‌جا
+	// انجام می‌شود تا اعتبارسنجی با مبلغ نهایی واقعی هم‌خوان باشد.
+	totalWithLanded, addErr := money.AddInt64(t.total, r.LandedCost)
+	if addErr != nil {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ نهایی فاکتور از محدوده مجاز بیشتر است")
+	}
+	t.total = totalWithLanded
+	if r.PaidTotal < 0 {
 		return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", r.PaidTotal, t.total))
+			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
 	}
 	t.due = t.total - r.PaidTotal
 	return t, nil
@@ -724,7 +733,12 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 		if err != nil {
 			return err
 		}
-		lineTotal := lineNet + lineTax
+		lineTotalValue, err := money.Money(lineNet).Add(money.Money(lineTax))
+		if err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"مبلغ سطر فاکتور از محدوده مجاز بیشتر است")
+		}
+		lineTotal := int64(lineTotalValue)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
@@ -783,9 +797,18 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 		if err != nil {
 			return err
 		}
-		subtotal += lineGross
-		discount += lineDiscount
-		taxTotal += lineTax
+		if subtotal, err = money.AddInt64(subtotal, lineGross); err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مبلغ اقلام فاکتور از محدوده مجاز بیشتر است")
+		}
+		if discount, err = money.AddInt64(discount, lineDiscount); err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
+		}
+		if taxTotal, err = money.AddInt64(taxTotal, lineTax); err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مالیات فاکتور از محدوده مجاز بیشتر است")
+		}
 		count++
 	}
 	if err := rows.Err(); err != nil {
@@ -807,7 +830,19 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 	if err := allocateLandedCost(ctx, tx, purchaseID, landedTotal); err != nil {
 		return err
 	}
-	total := subtotal - discount + taxTotal + landedTotal
+	net, err := money.Money(subtotal).Sub(money.Money(discount))
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ خالص فاکتور از محدوده مجاز خارج است")
+	}
+	withTax, err := money.Money(net).Add(money.Money(taxTotal))
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ فاکتور از محدوده مجاز خارج است")
+	}
+	totalValue, err := money.Money(withTax).Add(money.Money(landedTotal))
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ فاکتور از محدوده مجاز خارج است")
+	}
+	total := int64(totalValue)
 	var paid int64
 	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM purchases WHERE id = ?`, purchaseID).Scan(&paid); err != nil {
 		return fmt.Errorf("cannot read draft: %w", err)
@@ -840,24 +875,37 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 // می‌کند؛ باقیمانده گردکردن به آخرین قلم می‌رود تا جمع دقیقاً برابر باشد.
 func allocateLandedCost(ctx context.Context, tx *sql.Tx, purchaseID string, landedTotal int64) error {
 	type line struct {
-		id    string
-		value int64
+		id       string
+		value    int64
+		quantity int64
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, line_total - COALESCE(line_tax, 0) FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
+		`SELECT id, line_total - COALESCE(line_tax, 0), quantity FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return fmt.Errorf("cannot load items for landed cost: %w", err)
 	}
 	var lines []line
 	var sum int64
+	var qtySum int64
 	for rows.Next() {
 		var l line
-		if err := rows.Scan(&l.id, &l.value); err != nil {
+		if err := rows.Scan(&l.id, &l.value, &l.quantity); err != nil {
 			rows.Close()
 			return fmt.Errorf("cannot scan item for landed cost: %w", err)
 		}
 		lines = append(lines, l)
-		sum += l.value
+		sum, err = money.AddInt64(sum, l.value)
+		if err != nil {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"ارزش اقلام فاکتور برای سرشکن هزینه جانبی از محدوده مجاز بیشتر است")
+		}
+		qtySum, err = money.AddInt64(qtySum, l.quantity)
+		if err != nil {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مقدار اقلام فاکتور از محدوده مجاز بیشتر است")
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -868,24 +916,45 @@ func allocateLandedCost(ctx context.Context, tx *sql.Tx, purchaseID string, land
 	if len(lines) == 0 {
 		return nil
 	}
-	if landedTotal <= 0 || sum <= 0 {
+	if landedTotal <= 0 {
 		_, err := tx.ExecContext(ctx,
 			`UPDATE purchase_items SET landed_cost_allocated = 0 WHERE purchase_id = ?`, purchaseID)
 		return err
+	}
+	// اگر ارزش خالص اقلام صفر باشد (کالای رایگان/هدیه)، هزینهٔ جانبی نباید
+	// بی‌صدا حذف شود؛ به نسبت مقدار و در نهایت به‌صورت مساوی سرشکن می‌شود تا
+	// جمع تخصیص‌ها دقیقاً برابر هزینهٔ جانبی و ارزش انبار درست بماند.
+	weightOf := func(l line) int64 { return l.value }
+	weightSum := sum
+	if weightSum <= 0 {
+		weightOf = func(l line) int64 { return l.quantity }
+		weightSum = qtySum
+	}
+	if weightSum <= 0 {
+		weightOf = func(line) int64 { return 1 }
+		weightSum = int64(len(lines))
 	}
 
 	var allocated int64
 	for i, l := range lines {
 		var share int64
 		if i == len(lines)-1 {
-			share = landedTotal - allocated // باقیمانده گردکردن
+			remainder, subErr := money.Money(landedTotal).Sub(money.Money(allocated))
+			if subErr != nil {
+				return subErr
+			}
+			share = int64(remainder)
 		} else {
-			share, err = money.MulDiv(landedTotal, l.value, sum)
+			share, err = money.MulDiv(landedTotal, weightOf(l), weightSum)
 			if err != nil {
 				return err
 			}
 		}
-		allocated += share
+		allocated, err = money.AddInt64(allocated, share)
+		if err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تخصیص هزینه جانبی از محدوده مجاز بیشتر است")
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE purchase_items SET landed_cost_allocated = ? WHERE id = ?`, share, l.id); err != nil {
 			return fmt.Errorf("cannot store landed cost share: %w", err)
@@ -990,7 +1059,12 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		if err != nil {
 			return "", "", err
 		}
-		lineTotal := lineNet + lineTax
+		lineTotalValue, err := money.Money(lineNet).Add(money.Money(lineTax))
+		if err != nil {
+			return "", "", domainerrors.New(domainerrors.CodeValidationFailed,
+				"مبلغ سطر فاکتور از محدوده مجاز بیشتر است")
+		}
+		lineTotal := int64(lineTotalValue)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,

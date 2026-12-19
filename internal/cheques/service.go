@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
@@ -214,7 +215,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 }
 
 // transition وضعیت چک را با سند حسابداری متناظر تغییر می‌دهد.
-func (s *Service) transition(ctx context.Context, id, action, idempotencyKey string) (Cheque, error) {
+func (s *Service) transition(ctx context.Context, id, action, financialDate, idempotencyKey string) (Cheque, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Cheque{}, fmt.Errorf("cannot begin transaction: %w", err)
@@ -228,9 +229,10 @@ func (s *Service) transition(ctx context.Context, id, action, idempotencyKey str
 	if idempotencyKey != "" {
 		opKey = idempotency.Key("cheque."+action, idempotencyKey)
 		contentHash, err = idempotency.Hash(struct {
-			ChequeID string `json:"chequeId"`
-			Action   string `json:"action"`
-		}{ChequeID: id, Action: action})
+			ChequeID      string `json:"chequeId"`
+			Action        string `json:"action"`
+			FinancialDate string `json:"financialDate"`
+		}{ChequeID: id, Action: action, FinancialDate: financialDate})
 		if err != nil {
 			return Cheque{}, err
 		}
@@ -273,7 +275,16 @@ func (s *Service) transition(ctx context.Context, id, action, idempotencyKey str
 	}
 
 	now := time.Now().UTC().UnixMilli()
-	date := time.Now().Format("2006-01-02")
+	// تاریخ مالی عملیات (وصول/برگشت/تسویه) مستقل از تاریخ سررسید چک است؛ اگر
+	// کاربر تاریخی تعیین نکند، تاریخ امروز استفاده می‌شود.
+	date := strings.TrimSpace(financialDate)
+	if date == "" {
+		date = time.Now().Format("2006-01-02")
+	}
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"تاریخ مالی عملیات چک نامعتبر است", date)
+	}
 	period, err := fiscal.RequireOpen(ctx, tx, date)
 	if err != nil {
 		return Cheque{}, err
@@ -399,17 +410,32 @@ func (s *Service) transition(ctx context.Context, id, action, idempotencyKey str
 
 // Collect وصول چک دریافتی
 func (s *Service) Collect(ctx context.Context, id, idempotencyKey string) (Cheque, error) {
-	return s.transition(ctx, id, "collect", idempotencyKey)
+	return s.transition(ctx, id, "collect", "", idempotencyKey)
+}
+
+// CollectOn وصول چک دریافتی با تاریخ مالی مستقل از تاریخ سررسید.
+func (s *Service) CollectOn(ctx context.Context, id, financialDate, idempotencyKey string) (Cheque, error) {
+	return s.transition(ctx, id, "collect", financialDate, idempotencyKey)
 }
 
 // Bounce برگشت چک دریافتی
 func (s *Service) Bounce(ctx context.Context, id, idempotencyKey string) (Cheque, error) {
-	return s.transition(ctx, id, "bounce", idempotencyKey)
+	return s.transition(ctx, id, "bounce", "", idempotencyKey)
+}
+
+// BounceOn برگشت چک دریافتی با تاریخ مالی مستقل.
+func (s *Service) BounceOn(ctx context.Context, id, financialDate, idempotencyKey string) (Cheque, error) {
+	return s.transition(ctx, id, "bounce", financialDate, idempotencyKey)
 }
 
 // Settle تسویه چک پرداختی
 func (s *Service) Settle(ctx context.Context, id, idempotencyKey string) (Cheque, error) {
-	return s.transition(ctx, id, "settle", idempotencyKey)
+	return s.transition(ctx, id, "settle", "", idempotencyKey)
+}
+
+// SettleOn تسویه چک پرداختی با تاریخ مالی مستقل.
+func (s *Service) SettleOn(ctx context.Context, id, financialDate, idempotencyKey string) (Cheque, error) {
+	return s.transition(ctx, id, "settle", financialDate, idempotencyKey)
 }
 
 // Get یک چک
