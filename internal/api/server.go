@@ -916,6 +916,11 @@ func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	var payload struct {
 		ActualBalance int64  `json:"actualBalance"`
 		Reason        string `json:"reason"`
@@ -925,7 +930,7 @@ func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	a, err := s.cash.AdjustBalance(r.Context(), r.PathValue("id"), cash.AdjustRequest{
-		ActualBalance: payload.ActualBalance, Reason: payload.Reason,
+		IdempotencyKey: key, ActualBalance: payload.ActualBalance, Reason: payload.Reason,
 		FinancialDate: payload.FinancialDate,
 	})
 	if err != nil {
