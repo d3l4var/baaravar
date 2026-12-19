@@ -396,6 +396,26 @@ func assertCoreInvariants(t *testing.T, db *sql.DB) {
 		t.Fatalf("cheque payable ledger 2102 (%d) != in-hand paid cheques (%d)", ledger, inHandPaid)
 	}
 
+	// ۳.۶) ترازنامه متوازن است و سود دوره با جمع حساب‌های سود و زیانی دفتر برابر است.
+	bs, err := reporting.New(db).BalanceSheet(ctx, testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("cannot compute balance sheet: %v", err)
+	}
+	if !bs.Balanced {
+		t.Fatalf("balance sheet unbalanced: assets=%d liabilities=%d equity=%d currentProfit=%d",
+			bs.TotalAssets, bs.TotalLiabilities, bs.TotalEquity, bs.CurrentProfit)
+	}
+	var pnlLedger int64
+	if err := db.QueryRow(`SELECT COALESCE(SUM(jl.credit - jl.debit),0)
+		FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
+		JOIN accounts a ON a.code = jl.account_code
+		WHERE je.status = 'posted' AND a.account_type IN ('revenue','contra_revenue','cost','expense')`).Scan(&pnlLedger); err != nil {
+		t.Fatalf("cannot sum P&L ledger: %v", err)
+	}
+	if pnlLedger != bs.CurrentProfit {
+		t.Fatalf("P&L ledger net (%d) != balance-sheet current profit (%d)", pnlLedger, bs.CurrentProfit)
+	}
+
 	// ۴) ماندهٔ نمایشی هر حساب صندوق/بانک با مانده همان کد در دفتر کل برابر است.
 	cashRows, err := db.Query(`SELECT account_code, COALESCE(SUM(current_balance),0) FROM cash_accounts GROUP BY account_code`)
 	if err != nil {
