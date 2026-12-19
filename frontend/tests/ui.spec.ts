@@ -1000,3 +1000,14 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
   // سند تعدیل در گزارش تراکنش‌ها دیده می‌شود
   await expect(page.locator('tbody tr', { hasText: name })).toContainText('تعدیل')
 })
+
+test('اسکن بارکد با ارقام فارسی (کیبورد فارسی بارکدخوان) کالا را پیدا می‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('۶۲۶۰۱۰۲۳۴۵۶۷۴')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+  await expect(page.locator('.alert.error')).toHaveCount(0)
+})

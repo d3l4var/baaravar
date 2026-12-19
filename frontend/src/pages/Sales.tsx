@@ -11,7 +11,7 @@ import {
   type SaleResult,
 } from '../api'
 import { todayISO } from '../jalali'
-import { useBarcodeScanner } from '../useBarcodeScanner'
+import { normalizeBarcode, useBarcodeScanner } from '../useBarcodeScanner'
 import JalaliDateInput from '../components/JalaliDateInput'
 import NumberPadInput from '../components/NumberPadInput'
 
@@ -118,7 +118,7 @@ export default function Sales() {
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
-    await addByCode(barcode.trim())
+    await addByCode(normalizeBarcode(barcode))
   }
 
   // اسکن بارکد بدون فوکوس روی فیلد (بارکدخوان‌ها Enter می‌فرستند)
@@ -128,7 +128,7 @@ export default function Sales() {
 
   // پیشنهاد زنده: با تایپ نام/کد/بارکد، کالاهای مشابه پیشنهاد می‌شوند
   useEffect(() => {
-    const q = barcode.trim()
+    const q = normalizeBarcode(barcode)
     if (q.length < 2) {
       setSugg([])
       return
@@ -145,7 +145,8 @@ export default function Sales() {
     return () => clearTimeout(t)
   }, [barcode])
 
-  async function addByCode(code: string) {
+  async function addByCode(raw: string) {
+    const code = normalizeBarcode(raw)
     if (!code) return
     try {
       let m: ProductMatch

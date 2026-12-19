@@ -360,6 +360,9 @@ func (s *Service) Search(ctx context.Context, q string, limit int) ([]Match, err
 		limit = 10
 	}
 	like := "%" + q + "%"
+	// بارکد همیشه با شکل کانونی (ارقام ASCII) مقایسه می‌شود؛ نام و کد کالا با
+	// همان چیزی که کاربر تایپ کرده تا جست‌وجوی نام فارسی با ارقام فارسی نشکند.
+	likeBarcode := "%" + Normalize(q) + "%"
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.id, p.sku, p.name, u.id, u.name, pu.factor_numerator, pu.factor_denominator, pu.id,
 		        COALESCE((SELECT pr.amount FROM product_prices pr
@@ -375,7 +378,7 @@ func (s *Service) Search(ctx context.Context, q string, limit int) ([]Match, err
 		                     WHERE b.product_id = p.id AND b.barcode LIKE ?))
 		  ORDER BY CASE WHEN p.name LIKE ? THEN 0 ELSE 1 END, p.name
 		  LIMIT ?`,
-		like, like, like, q+"%", limit)
+		like, like, likeBarcode, q+"%", limit)
 	if err != nil {
 		return nil, fmt.Errorf("cannot search products: %w", err)
 	}

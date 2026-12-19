@@ -8,7 +8,24 @@ import (
 
 // Normalize بارکد را برای ذخیره و جست‌وجو یکسان‌سازی می‌کند.
 func Normalize(barcode string) string {
-	return strings.TrimSpace(barcode)
+	// بارکدخوان USB در حالت HID کیبورد سیستم را تایپ می‌کند؛ اگر چیدمان کیبورد
+	// فارسی باشد، ارقام به ۰–۹ فارسی یا ٠–٩ عربی تبدیل می‌شوند. همچنین برخی
+	// اسکنرها/چسب‌ها نویسه‌های نامرئی جهت‌نما دارند. همه به شکل کانونی ASCII
+	// برمی‌گردند تا جست‌وجوی بارکد مستقل از چیدمان کیبورد کار کند.
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(barcode) {
+		switch {
+		case r >= '۰' && r <= '۹':
+			b.WriteRune('0' + (r - '۰'))
+		case r >= '٠' && r <= '٩':
+			b.WriteRune('0' + (r - '٠'))
+		case r == '\u200c' || r == '\u200e' || r == '\u200f' || r == '\ufeff' || r == '\u00a0':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // Validate صحت فرمت بارکد را بر اساس نوع آن بررسی می‌کند.
