@@ -134,6 +134,7 @@ func TestFinancialEndpointsRequireIdempotencyKey(t *testing.T) {
 		{"/api/expenses", map[string]any{"expenseAccountCode": "5101", "cashAccountId": "cash-main", "amount": 1000, "financialDate": testsupport.FinancialDate}},
 		{"/api/cash/transfers", map[string]any{"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 1000, "financialDate": testsupport.FinancialDate}},
 		{"/api/cash/pos-settlements", map[string]any{"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 1000, "fee": 0, "financialDate": testsupport.FinancialDate}},
+		{"/api/cash/accounts/cash-main/balance", map[string]any{"actualBalance": 1000, "reason": "test", "financialDate": testsupport.FinancialDate}},
 		{"/api/cheques", map[string]any{"direction": "received", "contactId": f.customerID, "amount": 1000, "dueDate": testsupport.FinancialDate, "financialDate": testsupport.FinancialDate}},
 		{"/api/stock-adjustments", map[string]any{"kind": "in", "productId": f.productID, "quantity": 1, "unitCost": 80000, "financialDate": testsupport.FinancialDate}},
 	}
