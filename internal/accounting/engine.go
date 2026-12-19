@@ -113,8 +113,14 @@ func (e *Engine) Post(ctx context.Context, tx *sql.Tx, req PostRequest) (string,
 
 	var debitTotal, creditTotal int64
 	for _, l := range lines {
-		debitTotal += l.debit
-		creditTotal += l.credit
+		debitTotal, err = money.AddInt64(debitTotal, l.debit)
+		if err != nil {
+			return "", fmt.Errorf("journal debit total overflow: %w", err)
+		}
+		creditTotal, err = money.AddInt64(creditTotal, l.credit)
+		if err != nil {
+			return "", fmt.Errorf("journal credit total overflow: %w", err)
+		}
 	}
 	if debitTotal != creditTotal {
 		return "", domainerrors.ErrUnbalancedJournal(debitTotal, creditTotal)
@@ -162,8 +168,15 @@ type entryMeta struct {
 func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, lines []builtLine) (string, error) {
 	var debitTotal, creditTotal int64
 	for _, l := range lines {
-		debitTotal += l.debit
-		creditTotal += l.credit
+		var err error
+		debitTotal, err = money.AddInt64(debitTotal, l.debit)
+		if err != nil {
+			return "", fmt.Errorf("journal debit total overflow: %w", err)
+		}
+		creditTotal, err = money.AddInt64(creditTotal, l.credit)
+		if err != nil {
+			return "", fmt.Errorf("journal credit total overflow: %w", err)
+		}
 	}
 	if debitTotal != creditTotal {
 		return "", domainerrors.ErrUnbalancedJournal(debitTotal, creditTotal)
@@ -459,7 +472,15 @@ func amountFor(source string, factor int64, a Amounts) (int64, error) {
 	case "total":
 		base = a.Total
 		if base == 0 {
-			base = a.Subtotal - a.Discount + a.Tax
+			net, err := money.Money(a.Subtotal).Sub(money.Money(a.Discount))
+			if err != nil {
+				return 0, fmt.Errorf("journal total base underflow: %w", err)
+			}
+			total, err := money.AddInt64(int64(net), a.Tax)
+			if err != nil {
+				return 0, fmt.Errorf("journal total base overflow: %w", err)
+			}
+			base = total
 		}
 	case "remainder":
 		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
