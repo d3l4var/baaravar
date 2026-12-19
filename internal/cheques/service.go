@@ -9,6 +9,7 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/idempotency"
@@ -126,14 +127,56 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 		return Cheque{}, err
 	}
 
-	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+	// چک دریافتی مطالبه باز مشتری (۱۲۰۱) را کاهش می‌دهد و مازاد آن بستانکاری
+	// مشتری (۲۳۰۰) می‌شود؛ چک پرداختی بدهی تأمین‌کننده (۲۱۰۱) را کاهش می‌دهد و
+	// مازاد آن پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) می‌شود. زیردفتر مطالبات/بدهی‌ها
+	// هم به همان اندازه کاهش می‌یابد تا مانده طرف حساب با دفتر کل هم‌خوان بماند.
+	subledger := "receivables"
+	openAccount := "1201"
+	excessAccount := "2300"
+	liabilityAccount := "1202"
+	if req.Direction == "paid" {
+		subledger = "payables"
+		openAccount = "2101"
+		excessAccount = "1401"
+		liabilityAccount = "2102"
+	}
+	allocated, err := allocateOpenItems(ctx, tx, subledger, req.ContactID, req.Amount)
+	if err != nil {
+		return Cheque{}, err
+	}
+	remainder := req.Amount - allocated
+	lines := make([]accounting.LineSpec, 0, 3)
+	if req.Direction == "received" {
+		lines = append(lines, accounting.LineSpec{AccountCode: liabilityAccount, Debit: req.Amount})
+		if allocated > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: openAccount, Credit: allocated})
+		}
+		if remainder > 0 {
+			lines = append(lines, accounting.LineSpec{
+				AccountCode: excessAccount, Credit: remainder,
+				DimensionType: "contact", DimensionRefID: req.ContactID,
+			})
+		}
+	} else {
+		if allocated > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: openAccount, Debit: allocated})
+		}
+		if remainder > 0 {
+			lines = append(lines, accounting.LineSpec{
+				AccountCode: excessAccount, Debit: remainder,
+				DimensionType: "contact", DimensionRefID: req.ContactID,
+			})
+		}
+		lines = append(lines, accounting.LineSpec{AccountCode: liabilityAccount, Credit: req.Amount})
+	}
+	if _, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
 		EventID:            ev.EventID,
 		EventType:          string(eventType),
 		FinancialDate:      req.FinancialDate,
 		PeriodID:           period.ID,
 		Description:        "ثبت چک " + req.ChequeNo,
-		Amounts:            accounting.Amounts{Amount: req.Amount, Total: req.Amount},
-		Dimensions:         map[string]string{"contact": req.ContactID},
+		Lines:              lines,
 		SourceDocumentID:   id,
 		SourceDocumentType: "cheque",
 	}); err != nil {
@@ -144,10 +187,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO cheques
 		 (id, direction, contact_id, amount, due_date, cheque_no, bank_name, status,
-		  financial_date, fiscal_period_id, business_event_id, notes, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 'in_hand', ?, ?, ?, ?, ?, ?)`,
+		  financial_date, fiscal_period_id, business_event_id, notes, allocated_amount, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 'in_hand', ?, ?, ?, ?, ?, ?, ?)`,
 		id, req.Direction, req.ContactID, req.Amount, req.DueDate, req.ChequeNo,
-		req.BankName, req.FinancialDate, period.ID, ev.EventID, nullString(req.Notes), now, now); err != nil {
+		req.BankName, req.FinancialDate, period.ID, ev.EventID, nullString(req.Notes), allocated, now, now); err != nil {
 		return Cheque{}, fmt.Errorf("cannot insert cheque: %w", err)
 	}
 
@@ -254,7 +297,51 @@ func (s *Service) transition(ctx context.Context, id, action, idempotencyKey str
 	if err != nil {
 		return Cheque{}, err
 	}
-	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+	if direction == "received" && action == "bounce" {
+		// برگشت چک دریافتی مطالبه مشتری را برمی‌گرداند: بخشی که هنگام ثبت چک
+		// به زیردفتر تخصیص یافته بود دوباره به‌صورت مطالبه باز ثبت می‌شود و
+		// مازاد آن بستانکاری مشتری (۲۳۰۰) را کاهش می‌دهد.
+		var allocated int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(allocated_amount, 0) FROM cheques WHERE id = ?`, id).Scan(&allocated); err != nil {
+			return Cheque{}, fmt.Errorf("cannot read cheque allocation: %w", err)
+		}
+		if allocated > amount {
+			allocated = amount
+		}
+		remainder := amount - allocated
+		lines := make([]accounting.LineSpec, 0, 3)
+		if allocated > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "1201", Debit: allocated})
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO receivables
+				 (id, contact_id, source_document_id, source_document_type, business_event_id,
+				  original_amount, allocated_amount, balance, status, created_at)
+				 VALUES (?, ?, ?, 'cheque', ?, ?, 0, ?, 'open', ?)`,
+				ids.New("recv"), contactID, id, ev.EventID, allocated, allocated, now); err != nil {
+				return Cheque{}, fmt.Errorf("cannot reopen receivable for bounced cheque: %w", err)
+			}
+		}
+		if remainder > 0 {
+			lines = append(lines, accounting.LineSpec{
+				AccountCode: "2300", Debit: remainder,
+				DimensionType: "contact", DimensionRefID: contactID,
+			})
+		}
+		lines = append(lines, accounting.LineSpec{AccountCode: "1202", Credit: amount})
+		if _, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
+			EventID:            ev.EventID,
+			EventType:          string(eventType),
+			FinancialDate:      date,
+			PeriodID:           period.ID,
+			Description:        "برگشت چک دریافتی",
+			Lines:              lines,
+			SourceDocumentID:   id,
+			SourceDocumentType: "cheque",
+		}); err != nil {
+			return Cheque{}, err
+		}
+	} else if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 		EventID:            ev.EventID,
 		EventType:          string(eventType),
 		FinancialDate:      date,
@@ -267,6 +354,27 @@ func (s *Service) transition(ctx context.Context, id, action, idempotencyKey str
 	}); err != nil {
 		return Cheque{}, err
 	}
+	// وصول چک دریافتی و تسویه چک پرداختی، وجه را واقعاً به/از صندوق منتقل
+	// می‌کنند و در دفتر کل روی حساب ۱۱۰۱ ثبت می‌شوند؛ بنابراین باید در دفتر
+	// صندوق (cash_transactions و ماندهٔ نمایشی) هم ثبت شوند تا ماندهٔ صندوق
+	// نمایش‌داده‌شده با دفتر کل هم‌خوان بماند.
+	switch {
+	case direction == "received" && action == "collect":
+		if err := cash.RecordCashMovement(ctx, tx, cash.CashMovement{
+			EventID: ev.EventID, AccountCode: "1101", IsReceipt: true, Amount: amount,
+			FinancialDate: date, PeriodID: period.ID, ContactID: contactID, Description: "وصول چک",
+		}); err != nil {
+			return Cheque{}, err
+		}
+	case direction == "paid" && action == "settle":
+		if err := cash.RecordCashMovement(ctx, tx, cash.CashMovement{
+			EventID: ev.EventID, AccountCode: "1101", IsReceipt: false, Amount: amount,
+			FinancialDate: date, PeriodID: period.ID, ContactID: contactID, Description: "تسویه چک",
+		}); err != nil {
+			return Cheque{}, err
+		}
+	}
+
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE cheques SET status = ?, updated_at = ? WHERE id = ?`, newStatus, now, id); err != nil {
 		return Cheque{}, fmt.Errorf("cannot update cheque: %w", err)
@@ -394,6 +502,61 @@ func (s *Service) Upcoming(ctx context.Context, days int) ([]Cheque, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// allocateOpenItems مانده‌های باز طرف حساب را به ترتیب قدیمی‌ترین تخصیص می‌دهد
+// و مقدار تخصیص‌یافته را برمی‌گرداند. table فقط receivables یا payables است.
+func allocateOpenItems(ctx context.Context, tx *sql.Tx, table, contactID string, amount int64) (int64, error) {
+	if table != "receivables" && table != "payables" {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "جدول زیردفتر نامعتبر است")
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, balance FROM `+table+`
+		  WHERE contact_id = ? AND status IN ('open', 'partial')
+		  ORDER BY created_at, id`, contactID)
+	if err != nil {
+		return 0, fmt.Errorf("cannot read open %s: %w", table, err)
+	}
+	type item struct {
+		id      string
+		balance int64
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.balance); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("cannot scan %s: %w", table, err)
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	var applied, left int64 = 0, amount
+	for _, it := range items {
+		if left == 0 {
+			break
+		}
+		take := left
+		if take > it.balance {
+			take = it.balance
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE `+table+`
+			    SET allocated_amount = allocated_amount + ?,
+			        balance = balance - ?,
+			        status = CASE WHEN balance - ? = 0 THEN 'settled' ELSE 'partial' END
+			  WHERE id = ?`, take, take, take, it.id); err != nil {
+			return 0, fmt.Errorf("cannot allocate %s: %w", table, err)
+		}
+		applied += take
+		left -= take
+	}
+	return applied, nil
 }
 
 func nullString(s string) any {

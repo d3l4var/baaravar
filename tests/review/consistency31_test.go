@@ -9,8 +9,9 @@ import (
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
 
-// REVIEW-091: چک دریافتی به ۱۲۰۲ می‌رود (نه صندوق)؛ وصول آن را به ۱۱۰۱
-// منتقل می‌کند و برگشت به ۱۲۰۱ برمی‌گرداند.
+// REVIEW-091: چک دریافتی به ۱۲۰۲ می‌رود (نه صندوق)؛ چون مشتری مطالبهٔ بازی
+// ندارد، طرف مقابل بستانکاری مشتری (۲۳۰۰) می‌شود؛ وصول آن را به ۱۱۰۱ منتقل
+// می‌کند و برگشت، بستانکاری را برمی‌گرداند.
 func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
@@ -44,8 +45,11 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	if net("1202") != 50000 {
 		t.Fatalf("1202 must be 50000 after receiving cheque, got %d", net("1202"))
 	}
-	if net("1201") != -50000 {
-		t.Fatalf("1201 must be credited 50000, got %d", net("1201"))
+	if net("1201") != 0 {
+		t.Fatalf("1201 must stay untouched without an open receivable, got %d", net("1201"))
+	}
+	if net("2300") != -50000 {
+		t.Fatalf("2300 must be credited 50000 (customer credit), got %d", net("2300"))
 	}
 	if net("1101") != 0 {
 		t.Fatalf("cash must not change before collection, got %d", net("1101"))
@@ -80,9 +84,12 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	if net("1202") != 0 {
 		t.Fatalf("1202 must be zero after bounce, got %d", net("1202"))
 	}
-	// ۱۲۰۱: -۵۰٬۰۰۰ (چک اول) - ۲۰٬۰۰۰ (ثبت چک دوم) + ۲۰٬۰۰۰ (برگشت) = -۵۰٬۰۰۰
-	if net("1201") != -50000 {
-		t.Fatalf("1201 must be -50000 after bounce, got %d", net("1201"))
+	// ۲۳۰۰: -۵۰٬۰۰۰ (چک اول) - ۲۰٬۰۰۰ (ثبت چک دوم) + ۲۰٬۰۰۰ (برگشت) = -۵۰٬۰۰۰
+	if net("2300") != -50000 {
+		t.Fatalf("2300 must be -50000 after bounce, got %d", net("2300"))
+	}
+	if net("1201") != 0 {
+		t.Fatalf("1201 must stay untouched after bounce without allocation, got %d", net("1201"))
 	}
 }
 
@@ -115,8 +122,11 @@ func TestChequePaidSettle(t *testing.T) {
 	if net("2102") != -30000 {
 		t.Fatalf("2102 must be credited 30000, got %d", net("2102"))
 	}
-	if net("2101") != 30000 {
-		t.Fatalf("2101 must be debited 30000, got %d", net("2101"))
+	if net("2101") != 0 {
+		t.Fatalf("2101 must stay untouched without an open payable, got %d", net("2101"))
+	}
+	if net("1401") != 30000 {
+		t.Fatalf("1401 must be debited 30000 (supplier prepayment), got %d", net("1401"))
 	}
 
 	if _, err := svc.Settle(ctx, c.ID, ""); err != nil {

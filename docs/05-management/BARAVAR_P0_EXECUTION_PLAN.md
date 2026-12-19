@@ -251,3 +251,7 @@ Implemented per the audit contracts above:
 - Permission tightening is best-effort when the parent directory is not owned by the user (e.g. `--db /tmp/x.db`): symlinks are still rejected and the database file itself is tightened to 0600, but a chmod permission error on a shared directory does not abort the connection.
 - `.github/workflows/release.yml` gains a `desktop` job that builds the Wails shell on linux/amd64, packages `baaravar-desktop-<version>-linux-amd64.tar.gz` with a SHA-256 file, and attaches it to the GitHub Release.
 - Still physical acceptance, not CI-verified: real barcode scanner behavior, weak-hardware performance, and Windows desktop packaging.
+
+### Financial correctness audit (2026-12-19)
+
+A post-P0 audit of accounting/data integrity is recorded in [FINANCIAL_INTEGRITY_AUDIT.md](./FINANCIAL_INTEGRITY_AUDIT.md): cash-account projection now mirrors every ledger cash movement (sales, purchase payments, cheque collection/settlement), partial returns use cumulative proportional allocation so full returns reverse exactly, purchase returns reduce the supplier payable at invoice price with the cost difference booked to 6001, and cheque creation/bounce now maintain the receivables/payables subledger (migration 0045). Invariant tests live in `tests/audit`.

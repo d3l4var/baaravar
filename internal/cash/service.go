@@ -1111,3 +1111,59 @@ func (s *Service) accountByID(ctx context.Context, id string) (Account, error) {
 	a.IsActive = active == 1
 	return a, nil
 }
+
+// CashMovement اثر نقدی یک عملیات خارج از ماژول صندوق (فروش نقدی/دریافت هم‌زمان،
+// برگشت وجه، پرداخت خرید، وصول یا تسویه چک) را توصیف می‌کند.
+type CashMovement struct {
+	EventID       string
+	AccountCode   string // کد حساب دفتر کل که وجه به آن خورده است (مثلاً 1101)
+	IsReceipt     bool
+	Amount        int64
+	FinancialDate string
+	PeriodID      string
+	ContactID     string
+	Description   string
+}
+
+// RecordCashMovement اثر نقدی را در دفتر صندوق (cash_transactions) و ماندهٔ نمایشی
+// حساب صندوق ثبت می‌کند تا ماندهٔ نمایش‌داده‌شده با دفتر کل هم‌خوان بماند.
+// باید در همان تراکنش عملیات مالی فراخوانی شود. اگر حسابی با کد داده‌شده وجود
+// نداشته باشد، بدون خطا نادیده گرفته می‌شود (دفتر کل همچنان ثبت شده است).
+func RecordCashMovement(ctx context.Context, tx *sql.Tx, m CashMovement) error {
+	if m.Amount <= 0 {
+		return nil
+	}
+	var accountID string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id FROM cash_accounts WHERE account_code = ? AND is_active = 1
+		  ORDER BY CASE WHEN id = 'cash-main' THEN 0 ELSE 1 END, id LIMIT 1`,
+		m.AccountCode).Scan(&accountID)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot load cash account for movement: %w", err)
+	}
+	txType := "receipt"
+	delta := m.Amount
+	if !m.IsReceipt {
+		txType = "payment"
+		delta = -m.Amount
+	}
+	now := time.Now().UTC().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO cash_transactions
+		 (id, business_event_id, cash_account_id, transaction_type, amount, transaction_date,
+		  fiscal_period_id, counterparty_contact_id, description, status, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?)`,
+		ids.New("ct"), m.EventID, accountID, txType, m.Amount, m.FinancialDate, m.PeriodID,
+		nullString(m.ContactID), nullString(m.Description), now); err != nil {
+		return fmt.Errorf("cannot insert cash transaction: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE cash_accounts SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?`,
+		delta, now, accountID); err != nil {
+		return fmt.Errorf("cannot update cash account balance: %w", err)
+	}
+	return nil
+}

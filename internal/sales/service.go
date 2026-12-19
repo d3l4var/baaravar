@@ -864,6 +864,23 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		return Result{}, err
 	}
 
+	// دریافت هم‌زمان (نقدی یا بخش پرداخت‌شدهٔ فروش نسیه) باید در دفتر صندوق
+	// هم ثبت شود تا ماندهٔ نمایشی حساب صندوق با دفتر کل هم‌خوان بماند.
+	if applied > 0 {
+		if err := cash.RecordCashMovement(ctx, tx, cash.CashMovement{
+			EventID:       ev.EventID,
+			AccountCode:   "1101",
+			IsReceipt:     true,
+			Amount:        applied,
+			FinancialDate: date,
+			PeriodID:      period.ID,
+			ContactID:     customerID.String,
+			Description:   "دریافت هم‌زمان با فروش " + docNo,
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+
 	// فروش نسیه: ایجاد مطالبه برای مشتری
 	if due > 0 {
 		if _, err := tx.ExecContext(ctx,
@@ -1084,11 +1101,15 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
-			returnAmount, err := money.MulDiv(orig.lineTotal, ri.Quantity, orig.quantity)
+			// تخصیص تجمعی: سهم این برگشت = سهم تجمعی تا مقدار برگشت‌شدهٔ جدید منهای
+			// سهم تجمعی قبلی. این روش تضمین می‌کند برگشت کاملِ یک قلم (حتی در چند
+			// مرحله) دقیقاً کل مبلغ، مالیات و بهای تمام‌شدهٔ آن را برمی‌گرداند و
+			// ریال باقی‌ماندهٔ گردکردن در دفتر جا نمی‌ماند.
+			returnAmount, err := proportionalShare(orig.lineTotal, orig.returned, ri.Quantity, orig.quantity)
 			if err != nil {
 				return err
 			}
-			recoveredCost, err := money.MulDiv(orig.costAmount, ri.Quantity, orig.quantity)
+			recoveredCost, err := proportionalShare(orig.costAmount, orig.returned, ri.Quantity, orig.quantity)
 			if err != nil {
 				return err
 			}
@@ -1126,8 +1147,8 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    dest,
 				QuantityDelta: ri.Quantity,
 			})
-			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی
-			taxShare, err := money.MulDiv(orig.lineTax, ri.Quantity, orig.quantity)
+			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی (تجمعی، مثل مبلغ)
+			taxShare, err := proportionalShare(orig.lineTax, orig.returned, ri.Quantity, orig.quantity)
 			if err != nil {
 				return err
 			}
@@ -1203,6 +1224,18 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				}
 			}
 		} else {
+			if err := cash.RecordCashMovement(ctx, tx, cash.CashMovement{
+				EventID:       ev.EventID,
+				AccountCode:   "1101",
+				IsReceipt:     false,
+				Amount:        returnTotal,
+				FinancialDate: req.FinancialDate,
+				PeriodID:      period.ID,
+				ContactID:     saleCustomer.String,
+				Description:   "برگشت وجه فروش " + docNo,
+			}); err != nil {
+				return err
+			}
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 				EventID:       ev.EventID,
 				EventType:     "sale.returned",
@@ -1437,6 +1470,27 @@ func receivableStatus(due, paid int64) string {
 		return "partial"
 	}
 	return "open"
+}
+
+// proportionalShare سهم گردش جاری را از کل مبلغ به روش تجمعی برمی‌گرداند:
+// share(total, alreadyReturned, returning, quantity) =
+//
+//	floor(total*(alreadyReturned+returning)/quantity) - floor(total*alreadyReturned/quantity)
+//
+// مجموع سهم‌ها تا برگشت کامل دقیقاً برابر total است.
+func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
+	}
+	upTo, err := money.MulDiv(total, alreadyReturned+returning, quantity)
+	if err != nil {
+		return 0, err
+	}
+	before, err := money.MulDiv(total, alreadyReturned, quantity)
+	if err != nil {
+		return 0, err
+	}
+	return upTo - before, nil
 }
 
 func yearOf(date string) string {
