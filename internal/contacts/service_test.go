@@ -107,7 +107,6 @@ func TestBalanceReflectsReceivableAndPayment(t *testing.T) {
 	}
 }
 
-
 func TestBalanceRecognizesCustomerCreditAndSupplierPrepayment(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
