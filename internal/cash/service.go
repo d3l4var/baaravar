@@ -18,6 +18,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
@@ -31,12 +32,13 @@ type Allocation struct {
 
 // Request درخواست دریافت یا پرداخت
 type Request struct {
-	CashAccountID string // cash-main | pos-main | ...
-	ContactID     string
-	Amount        int64
-	FinancialDate string
-	Description   string
-	Allocations   []Allocation
+	IdempotencyKey string
+	CashAccountID  string // cash-main | pos-main | ...
+	ContactID      string
+	Amount         int64
+	FinancialDate  string
+	Description    string
+	Allocations    []Allocation
 }
 
 // Result نتیجه تراکنش نقدی
@@ -100,6 +102,26 @@ func (s *Service) ReceiveTx(ctx context.Context, tx *sql.Tx, req Request) (Resul
 }
 
 func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt bool) (Result, error) {
+	opKey := ""
+	contentHash := ""
+	if req.IdempotencyKey != "" {
+		scope := "cash.receipt"
+		if !isReceipt {
+			scope = "cash.payment"
+		}
+		opKey = idempotency.Key(scope, req.IdempotencyKey)
+		var err error
+		contentHash, err = idempotency.Hash(req)
+		if err != nil {
+			return Result{}, err
+		}
+		var replay Result
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Result{}, err
+		} else if found {
+			return replay, nil
+		}
+	}
 	if req.Amount <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ تراکنش باید مثبت باشد")
 	}
@@ -142,6 +164,14 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 	if !isReceipt {
 		eventType = events.EventTypeCashPaid
 	}
+	eventKey := string(eventType) + ":" + txID
+	if opKey != "" {
+		eventKey = opKey
+	}
+	eventHash := events.HashContent(txID, fmt.Sprint(req.Amount))
+	if contentHash != "" {
+		eventHash = contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        eventType,
 		SourceDocumentID: txID,
@@ -149,8 +179,8 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   string(eventType) + ":" + txID,
-		ContentHash:      events.HashContent(txID, fmt.Sprint(req.Amount)),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -233,6 +263,9 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		`UPDATE cash_accounts SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?`,
 		delta, now, req.CashAccountID); err != nil {
 		return Result{}, fmt.Errorf("cannot update cash account balance: %w", err)
+	}
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+		return Result{}, err
 	}
 	return result, nil
 }
@@ -377,21 +410,23 @@ func (s *Service) allocatePayable(ctx context.Context, tx *sql.Tx, txID, eventID
 
 // TransferRequest درخواست انتقال بین دو حساب نقدی (صندوق، بانک، کارت‌خوان)
 type TransferRequest struct {
-	FromAccountID string
-	ToAccountID   string
-	Amount        int64
-	FinancialDate string
-	Description   string
+	IdempotencyKey string
+	FromAccountID  string
+	ToAccountID    string
+	Amount         int64
+	FinancialDate  string
+	Description    string
 }
 
 // POSSettlementRequest درخواست تسویه کارت‌خوان به بانک
 type POSSettlementRequest struct {
-	POSAccountID  string
-	BankAccountID string
-	Amount        int64 // مبلغ واریزشده به بانک
-	Fee           int64 // کارمزد بانکی
-	FinancialDate string
-	Description   string
+	IdempotencyKey string
+	POSAccountID   string
+	BankAccountID  string
+	Amount         int64 // مبلغ واریزشده به بانک
+	Fee            int64 // کارمزد بانکی
+	FinancialDate  string
+	Description    string
 }
 
 // Transfer مبلغی را بین دو حساب نقدی جابه‌جا می‌کند (بدون اثر درآمد/هزینه).
@@ -401,15 +436,17 @@ func (s *Service) Transfer(ctx context.Context, req TransferRequest) (Result, er
 			"حساب مبدأ و مقصد باید متفاوت باشند")
 	}
 	return s.move(ctx, moveRequest{
-		fromID:        req.FromAccountID,
-		toID:          req.ToAccountID,
-		moveAmount:    req.Amount,
-		creditAmount:  req.Amount,
-		eventAmount:   req.Amount,
-		eventType:     "cash.transfer",
-		overrideCodes: map[string]string{"1101": "to", "1102": "from"},
-		financialDate: req.FinancialDate,
-		description:   req.Description,
+		scope:          "cash.transfer",
+		idempotencyKey: req.IdempotencyKey,
+		fromID:         req.FromAccountID,
+		toID:           req.ToAccountID,
+		moveAmount:     req.Amount,
+		creditAmount:   req.Amount,
+		eventAmount:    req.Amount,
+		eventType:      "cash.transfer",
+		overrideCodes:  map[string]string{"1101": "to", "1102": "from"},
+		financialDate:  req.FinancialDate,
+		description:    req.Description,
 	})
 }
 
@@ -423,34 +460,38 @@ func (s *Service) SettlePOS(ctx context.Context, req POSSettlementRequest) (Resu
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "کارمزد نمی‌تواند منفی باشد")
 	}
 	return s.move(ctx, moveRequest{
-		fromID:        req.POSAccountID,
-		toID:          req.BankAccountID,
-		fromType:      "pos",
-		toType:        "bank",
-		moveAmount:    req.Amount + req.Fee,
-		creditAmount:  req.Amount,
-		eventAmount:   req.Amount,
-		fee:           req.Fee,
-		eventType:     "pos.settlement",
-		overrideCodes: map[string]string{"1103": "from", "1104": "to"},
-		financialDate: req.FinancialDate,
-		description:   req.Description,
+		scope:          "pos.settlement",
+		idempotencyKey: req.IdempotencyKey,
+		fromID:         req.POSAccountID,
+		toID:           req.BankAccountID,
+		fromType:       "pos",
+		toType:         "bank",
+		moveAmount:     req.Amount + req.Fee,
+		creditAmount:   req.Amount,
+		eventAmount:    req.Amount,
+		fee:            req.Fee,
+		eventType:      "pos.settlement",
+		overrideCodes:  map[string]string{"1103": "from", "1104": "to"},
+		financialDate:  req.FinancialDate,
+		description:    req.Description,
 	})
 }
 
 type moveRequest struct {
-	fromID        string
-	toID          string
-	fromType      string
-	toType        string
-	moveAmount    int64 // کاهش از حساب مبدأ (شامل کارمزد)
-	creditAmount  int64 // افزایش در حساب مقصد
-	eventAmount   int64
-	fee           int64
-	eventType     string
-	overrideCodes map[string]string // کد قاعده → "from" | "to"
-	financialDate string
-	description   string
+	scope          string
+	idempotencyKey string
+	fromID         string
+	toID           string
+	fromType       string
+	toType         string
+	moveAmount     int64 // کاهش از حساب مبدأ (شامل کارمزد)
+	creditAmount   int64 // افزایش در حساب مقصد
+	eventAmount    int64
+	fee            int64
+	eventType      string
+	overrideCodes  map[string]string // کد قاعده → "from" | "to"
+	financialDate  string
+	description    string
 }
 
 func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
@@ -466,6 +507,41 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	opKey := ""
+	contentHash := ""
+	if req.idempotencyKey != "" {
+		opKey = idempotency.Key(req.scope, req.idempotencyKey)
+		// moveRequest فیلدهای صادرشده ندارد؛ برای هش پایدار باید یک ساختار
+		// صریح با فیلدهای صادرشده هش شود، وگرنه همهٔ انتقال‌ها هش یکسان «{}»
+		// می‌گیرند و تشخیص تغییر محتوای درخواست از کار می‌افتد.
+		contentHash, err = idempotency.Hash(struct {
+			Scope         string `json:"scope"`
+			FromID        string `json:"fromId"`
+			ToID          string `json:"toId"`
+			MoveAmount    int64  `json:"moveAmount"`
+			CreditAmount  int64  `json:"creditAmount"`
+			EventAmount   int64  `json:"eventAmount"`
+			Fee           int64  `json:"fee"`
+			EventType     string `json:"eventType"`
+			FinancialDate string `json:"financialDate"`
+			Description   string `json:"description"`
+		}{
+			Scope: req.scope, FromID: req.fromID, ToID: req.toID,
+			MoveAmount: req.moveAmount, CreditAmount: req.creditAmount,
+			EventAmount: req.eventAmount, Fee: req.fee, EventType: req.eventType,
+			FinancialDate: req.financialDate, Description: req.description,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		var replay Result
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Result{}, err
+		} else if found {
+			return replay, nil
+		}
+	}
 
 	from, err := loadCashAccount(ctx, tx, req.fromID)
 	if err != nil {
@@ -512,6 +588,14 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 	// نوع رویداد باید با نوع عملیات هم‌خوان باشد (انتقال/تسویه کارت‌خوان)،
 	// نه همیشه cash.received؛ در غیر این صورت business_events با
 	// journal_entries.source_event_type ناسازگار می‌شود.
+	eventKey := req.eventType + ":" + moveID
+	if opKey != "" {
+		eventKey = opKey
+	}
+	eventHash := events.HashContent(moveID, fmt.Sprint(req.moveAmount), fmt.Sprint(req.creditAmount))
+	if contentHash != "" {
+		eventHash = contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventType(req.eventType),
 		SourceDocumentID: moveID,
@@ -519,8 +603,8 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.financialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   req.eventType + ":" + moveID,
-		ContentHash:      events.HashContent(moveID, fmt.Sprint(req.moveAmount), fmt.Sprint(req.creditAmount)),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -571,10 +655,14 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 		return Result{}, fmt.Errorf("cannot update destination cash account: %w", err)
 	}
 
+	result := Result{TransactionID: moveID, EventID: ev.EventID, Allocated: req.creditAmount}
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+		return Result{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit transfer: %w", err)
 	}
-	return Result{TransactionID: moveID, EventID: ev.EventID, Allocated: req.creditAmount}, nil
+	return result, nil
 }
 
 // Account صندوق یا حساب بانکی با مانده جاری
@@ -1022,4 +1110,60 @@ func (s *Service) accountByID(ctx context.Context, id string) (Account, error) {
 	}
 	a.IsActive = active == 1
 	return a, nil
+}
+
+// CashMovement اثر نقدی یک عملیات خارج از ماژول صندوق (فروش نقدی/دریافت هم‌زمان،
+// برگشت وجه، پرداخت خرید، وصول یا تسویه چک) را توصیف می‌کند.
+type CashMovement struct {
+	EventID       string
+	AccountCode   string // کد حساب دفتر کل که وجه به آن خورده است (مثلاً 1101)
+	IsReceipt     bool
+	Amount        int64
+	FinancialDate string
+	PeriodID      string
+	ContactID     string
+	Description   string
+}
+
+// RecordCashMovement اثر نقدی را در دفتر صندوق (cash_transactions) و ماندهٔ نمایشی
+// حساب صندوق ثبت می‌کند تا ماندهٔ نمایش‌داده‌شده با دفتر کل هم‌خوان بماند.
+// باید در همان تراکنش عملیات مالی فراخوانی شود. اگر حسابی با کد داده‌شده وجود
+// نداشته باشد، بدون خطا نادیده گرفته می‌شود (دفتر کل همچنان ثبت شده است).
+func RecordCashMovement(ctx context.Context, tx *sql.Tx, m CashMovement) error {
+	if m.Amount <= 0 {
+		return nil
+	}
+	var accountID string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id FROM cash_accounts WHERE account_code = ? AND is_active = 1
+		  ORDER BY CASE WHEN id = 'cash-main' THEN 0 ELSE 1 END, id LIMIT 1`,
+		m.AccountCode).Scan(&accountID)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot load cash account for movement: %w", err)
+	}
+	txType := "receipt"
+	delta := m.Amount
+	if !m.IsReceipt {
+		txType = "payment"
+		delta = -m.Amount
+	}
+	now := time.Now().UTC().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO cash_transactions
+		 (id, business_event_id, cash_account_id, transaction_type, amount, transaction_date,
+		  fiscal_period_id, counterparty_contact_id, description, status, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?)`,
+		ids.New("ct"), m.EventID, accountID, txType, m.Amount, m.FinancialDate, m.PeriodID,
+		nullString(m.ContactID), nullString(m.Description), now); err != nil {
+		return fmt.Errorf("cannot insert cash transaction: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE cash_accounts SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?`,
+		delta, now, accountID); err != nil {
+		return fmt.Errorf("cannot update cash account balance: %w", err)
+	}
+	return nil
 }

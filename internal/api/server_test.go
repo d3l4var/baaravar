@@ -56,6 +56,17 @@ func newServer(t *testing.T) (*httptest.Server, string, string) {
 
 func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[string]any) {
 	t.Helper()
+	return doJSONWithHeaders(t, method, url, body, nil)
+}
+
+// doJSONWithKey درخواست مالی با هدر Idempotency-Key ارسال می‌کند.
+func doJSONWithKey(t *testing.T, method, url, key string, body any) (*http.Response, map[string]any) {
+	t.Helper()
+	return doJSONWithHeaders(t, method, url, body, map[string]string{"Idempotency-Key": key})
+}
+
+func doJSONWithHeaders(t *testing.T, method, url string, body any, headers map[string]string) (*http.Response, map[string]any) {
+	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&buf).Encode(body); err != nil {
@@ -67,6 +78,9 @@ func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[str
 		t.Fatalf("cannot create request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
@@ -123,7 +137,7 @@ func TestSaleDraftAndPostViaAPI(t *testing.T) {
 		t.Fatalf("saleId missing: %v", body)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, srv.URL+"/api/sales/"+saleID+"/post", "api-post-1", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on post, got %d (%v)", resp.StatusCode, body)
 	}
@@ -157,7 +171,7 @@ func TestAPIErrorMapping(t *testing.T) {
 		t.Fatalf("expected 400 for empty items, got %d (%v)", resp.StatusCode, body)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/sales/does-not-exist/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, srv.URL+"/api/sales/does-not-exist/post", "api-post-missing-1", nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown sale, got %d (%v)", resp.StatusCode, body)
 	}
@@ -238,7 +252,7 @@ func TestFullCycleViaAPI(t *testing.T) {
 		t.Fatalf("purchase draft: expected 201, got %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-post-2", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: expected 200, got %d (%v)", resp.StatusCode, body)
 	}
@@ -255,7 +269,7 @@ func TestFullCycleViaAPI(t *testing.T) {
 		t.Fatalf("sale draft: expected 201, got %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-3", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: expected 200, got %d (%v)", resp.StatusCode, body)
 	}
@@ -266,7 +280,7 @@ func TestFullCycleViaAPI(t *testing.T) {
 	}
 
 	// برگشت یک قلم
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/returns", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/returns", "api-return-1", map[string]any{
 		"financialDate": testsupport.FinancialDate,
 		"items": []map[string]any{{
 			"saleItemId": saleItemID, "quantity": 1, "qualityStatus": "sellable",
@@ -356,7 +370,7 @@ func TestContactsEndpoints(t *testing.T) {
 		t.Fatalf("sale draft: expected 201, got %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-4", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: expected 200, got %d (%v)", resp.StatusCode, body)
 	}
 
@@ -550,7 +564,7 @@ func TestListSalesEndpoint(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-5", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -614,7 +628,7 @@ func TestSaleDetailAndDailySales(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-6", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -741,7 +755,7 @@ func TestPurchaseListAndDetail(t *testing.T) {
 		t.Fatalf("purchase draft: %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-post-7", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -883,7 +897,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	f := newFixture(t)
 
 	// دریافت ۱۰۰٬۰۰۰ در صندوق نقدی
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-transfer-receipt-1", map[string]any{
 		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 100000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -892,7 +906,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	}
 
 	// انتقال ۴۰٬۰۰۰ به بانک
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", "api-transfer-move-1", map[string]any{
 		"fromAccountId": "cash-main", "toAccountId": "bank-main", "amount": 40000,
 		"financialDate": testsupport.FinancialDate, "description": "واریز به بانک",
 	})
@@ -914,14 +928,14 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	}
 
 	// دریافت ۵۰٬۰۰۰ روی کارت‌خوان و تسویه ۴۵٬۰۰۰ با کارمزد ۵٬۰۰۰
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-transfer-receipt-2", map[string]any{
 		"cashAccountId": "pos-main", "contactId": f.customerID, "amount": 50000,
 		"financialDate": testsupport.FinancialDate,
 	})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("pos receipt: %d (%v)", resp.StatusCode, body)
 	}
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/pos-settlements", "api-pos-settle-1", map[string]any{
 		"posAccountId": "pos-main", "bankAccountId": "bank-main", "amount": 45000, "fee": 5000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -948,7 +962,7 @@ func TestTransferAndPOSSettlement(t *testing.T) {
 	}
 
 	// انتقال به همان حساب رد می‌شود
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/transfers", "api-transfer-invalid-1", map[string]any{
 		"fromAccountId": "cash-main", "toAccountId": "cash-main", "amount": 1000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1005,7 +1019,7 @@ func TestPurchaseReturnEndpoint(t *testing.T) {
 		t.Fatalf("purchase draft: %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-post-8", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1014,7 +1028,7 @@ func TestPurchaseReturnEndpoint(t *testing.T) {
 		t.Fatalf("cannot read item: %v", err)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", "api-return-2", map[string]any{
 		"financialDate": testsupport.FinancialDate,
 		"items": []map[string]any{{
 			"purchaseItemId": itemID, "quantity": 2,
@@ -1040,7 +1054,7 @@ func TestPurchaseReturnEndpoint(t *testing.T) {
 	}
 
 	// برگشت بیش از باقی‌مانده → 409/400
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/returns", "api-return-3", map[string]any{
 		"financialDate": testsupport.FinancialDate,
 		"items": []map[string]any{{
 			"purchaseItemId": itemID, "quantity": 9,
@@ -1106,7 +1120,7 @@ func TestProductUnitsAndNonBaseSale(t *testing.T) {
 		t.Fatalf("purchase: %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", "api-post-9", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1122,7 +1136,7 @@ func TestProductUnitsAndNonBaseSale(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-10", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 	if body["total"].(float64) != 300000 || body["cost"].(float64) != 180000 {
@@ -1156,7 +1170,7 @@ func TestProductSalesReport(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-11", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1194,7 +1208,7 @@ func TestExpenseEndpoints(t *testing.T) {
 	f := newFixture(t)
 
 	// تأمین نقدینگی صندوق با یک دریافت
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", "api-expense-receipt-1", map[string]any{
 		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 200000,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1221,7 +1235,7 @@ func TestExpenseEndpoints(t *testing.T) {
 		t.Fatalf("expense accounts: %d (%d rows)", resp.StatusCode, len(list))
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/expenses", "api-expense-create-1", map[string]any{
 		"expenseAccountCode": "5101",
 		"cashAccountId":      "cash-main",
 		"amount":             50000,
@@ -1265,7 +1279,7 @@ func TestExpenseEndpoints(t *testing.T) {
 	}
 
 	// مبلغ بیش از موجودی صندوق → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/expenses", "api-expense-too-large-1", map[string]any{
 		"expenseAccountCode": "5101",
 		"cashAccountId":      "cash-main",
 		"amount":             999999999,
@@ -1276,7 +1290,7 @@ func TestExpenseEndpoints(t *testing.T) {
 	}
 
 	// حساب غیرهزینه (مثلاً صندوق ۱۱۰۱) → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/expenses", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/expenses", "api-expense-non-expense-1", map[string]any{
 		"expenseAccountCode": "1101",
 		"cashAccountId":      "cash-main",
 		"amount":             1000,
@@ -1323,7 +1337,7 @@ func TestBalanceSheetAndCardex(t *testing.T) {
 		t.Fatalf("seed sale draft: %d (%v)", resp.StatusCode, sale)
 	}
 	saleID, _ := sale["saleId"].(string)
-	resp, posted := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, posted := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-12", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post sale: %d (%v)", resp.StatusCode, posted)
 	}
@@ -1365,7 +1379,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	f := newFixture(t)
 
 	// موجودی اولیه ۲۰ عدد با بهای ۷۰٬۰۰۰
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-opening-1", map[string]any{
 		"kind":          "opening",
 		"productId":     f.productID,
 		"quantity":      20,
@@ -1387,7 +1401,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	}
 
 	// ضایعات ۲ عدد → مانده ۲۸
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-damage-1", map[string]any{
 		"kind":          "damage",
 		"productId":     f.productID,
 		"quantity":      2,
@@ -1418,7 +1432,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	}
 
 	// ورود بدون بهای واحد → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-no-cost-1", map[string]any{
 		"kind": "in", "productId": f.productID, "quantity": 1,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1427,7 +1441,7 @@ func TestStockAdjustmentEndpoints(t *testing.T) {
 	}
 
 	// مقدار صفر → رد
-	resp, _ = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", map[string]any{
+	resp, _ = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-adjustments", "api-adj-zero-1", map[string]any{
 		"kind": "damage", "productId": f.productID, "quantity": 0,
 		"financialDate": testsupport.FinancialDate,
 	})
@@ -1617,7 +1631,7 @@ func TestProfitByCategoryAndMonthlySales(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, sale)
 	}
 	saleID, _ := sale["saleId"].(string)
-	if resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", "api-post-13", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("post sale: %d (%v)", resp.StatusCode, body)
 	}
 

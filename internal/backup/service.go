@@ -58,7 +58,7 @@ func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
 	if dir == "" {
 		dir = DefaultDir()
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := EnsurePrivateDir(dir); err != nil {
 		return Info{}, fmt.Errorf("cannot create backup directory: %w", err)
 	}
 	if name == "" {
@@ -79,8 +79,15 @@ func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
 		path = fmt.Sprintf("%s-%d.db", base, i)
 	}
 
+	if err := RejectSymlink(path); err != nil {
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مسیر پشتیبان نباید پیوند نمادین باشد", path)
+	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return Info{}, fmt.Errorf("cannot create backup: %w", err)
+	}
+	if err := TightenFile(path); err != nil {
+		return Info{}, err
 	}
 
 	info, err := inspectFile(path)
@@ -127,10 +134,11 @@ func writeMetadata(path string, info Info) error {
 	if err != nil {
 		return fmt.Errorf("cannot encode metadata: %w", err)
 	}
-	if err := os.WriteFile(strings.TrimSuffix(path, ".db")+".json", payload, 0o644); err != nil {
+	metaPath := strings.TrimSuffix(path, ".db") + ".json"
+	if err := os.WriteFile(metaPath, payload, FileMode); err != nil {
 		return fmt.Errorf("cannot write metadata: %w", err)
 	}
-	return nil
+	return TightenFile(metaPath)
 }
 
 // List پشتیبان‌های موجود در پوشه را از جدید به قدیم برمی‌گرداند.
@@ -221,8 +229,14 @@ func (s *Service) CreateSafety(ctx context.Context, dbPath string) (string, erro
 	}
 	safety := filepath.Join(filepath.Dir(dbPath),
 		"baravar_pre_restore_"+time.Now().Format("20060102_150405")+".db")
+	if err := RejectSymlink(safety); err != nil {
+		return "", err
+	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, safety); err != nil {
 		return "", fmt.Errorf("cannot create safety backup: %w", err)
+	}
+	if err := TightenFile(safety); err != nil {
+		return "", err
 	}
 	return safety, nil
 }
@@ -235,6 +249,20 @@ func Replace(backupPath, dbPath string) (Info, error) {
 		return Info{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مسیر پشتیبان و پایگاه‌داده الزامی است")
 	}
+	// مسیرهای پیوند نمادین پذیرفته نمی‌شوند تا بازیابی نتواند فایلی بیرون از
+	// پوشهٔ داده را بازنویسی کند.
+	if err := RejectSymlink(backupPath); err != nil {
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مسیر پشتیبان نباید پیوند نمادین باشد", backupPath)
+	}
+	if err := RejectSymlink(dbPath); err != nil {
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مسیر پایگاه‌داده نباید پیوند نمادین باشد", dbPath)
+	}
+	if err := EnsurePrivateDir(dataDirOf(dbPath)); err != nil {
+		return Info{}, err
+	}
+
 	info, err := inspectFile(backupPath)
 	if err != nil {
 		return Info{}, err
@@ -251,10 +279,19 @@ func Replace(backupPath, dbPath string) (Info, error) {
 		return Info{}, err
 	}
 
-	// کپی جریانی به فایل موقت و سپس Rename اتمیک؛ اگر برق/فرآیند وسط کار
-	// قطع شود، فایل اصلی دست‌نخورده می‌ماند و حافظه هم اشغال نمی‌شود.
+	// کپی جریانی به فایل موقت محدود (0600) و سپس Rename اتمیک؛ اگر برق/فرآیند
+	// وسط کار قطع شود، فایل اصلی دست‌نخورده می‌ماند و حافظه هم اشغال نمی‌شود.
 	tmpPath := dbPath + ".restore.tmp"
+	if err := RejectSymlink(tmpPath); err != nil {
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"فایل موقت بازیابی نباید پیوند نمادین باشد", tmpPath)
+	}
+	_ = os.Remove(tmpPath)
 	if err := copyFileStreaming(backupPath, tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return Info{}, err
+	}
+	if err := TightenFile(tmpPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return Info{}, err
 	}
@@ -262,9 +299,13 @@ func Replace(backupPath, dbPath string) (Info, error) {
 		_ = os.Remove(tmpPath)
 		return Info{}, fmt.Errorf("cannot replace database file: %w", err)
 	}
+	syncDir(dataDirOf(dbPath))
 	// فایل‌های جانبی WAL/SHM متعلق به پایگاه‌داده قبلی‌اند
 	for _, suffix := range []string{"-wal", "-shm"} {
 		_ = os.Remove(dbPath + suffix)
+	}
+	if err := TightenFile(dbPath); err != nil {
+		return Info{}, err
 	}
 	return info, nil
 }
@@ -277,7 +318,7 @@ func copyFileStreaming(srcPath, dstPath string) error {
 	}
 	defer src.Close()
 
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, FileMode)
 	if err != nil {
 		return fmt.Errorf("cannot create temporary database file: %w", err)
 	}

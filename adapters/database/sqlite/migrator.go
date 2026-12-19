@@ -31,12 +31,28 @@ func NewConnector(dbPath string) *Connector {
 
 // Connect برقراری اتصال با PRAGMA های مناسب
 func (c *Connector) Connect() (*sql.DB, error) {
-	// اطمینان از وجود پوشه داده
+	// اطمینان از وجود پوشه داده با مجوز محدود مالک (P0.3)
 	dir := filepath.Dir(c.dbPath)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("cannot create data directory: %w", err)
 		}
+		if st, err := os.Lstat(dir); err == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("data directory %s must not be a symbolic link", dir)
+			}
+			if st.IsDir() && st.Mode().Perm() != 0o700 {
+				if err := os.Chmod(dir, 0o700); err != nil && !os.IsPermission(err) {
+					// پوشهٔ مشترک مثل /tmp ممکن است مالک ما نباشد؛ محدودسازی
+					// بهترین‌تلاش است و استفاده از --db در آن مسیر را نمی‌شکند.
+					return nil, fmt.Errorf("cannot restrict data directory: %w", err)
+				}
+			}
+		}
+	}
+	// فایل پایگاه‌داده و فایل‌های جانبی موجود هم فقط برای مالک باز می‌مانند.
+	if err := tightenDatabaseFile(c.dbPath); err != nil {
+		return nil, err
 	}
 
 	db, err := sql.Open("sqlite", dsnFor(c.dbPath))
@@ -82,7 +98,35 @@ func (c *Connector) Connect() (*sql.DB, error) {
 		}
 	}
 
+	// فایل تازه‌ساخته‌شده (و WAL/SHM) پس از اتصال محدود می‌شود.
+	if err := tightenDatabaseFile(c.dbPath); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// tightenDatabaseFile مجوز فایل پایگاه‌داده و فایل‌های جانبی آن را به 0600
+// محدود می‌کند؛ پیوند نمادین دنبال نمی‌شود.
+func tightenDatabaseFile(path string) error {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		st, err := os.Lstat(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("cannot stat database file: %w", err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("database file %s must not be a symbolic link", p)
+		}
+		if st.Mode().IsRegular() && st.Mode().Perm() != 0o600 {
+			if err := os.Chmod(p, 0o600); err != nil {
+				return fmt.Errorf("cannot restrict database file: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // dsnFor رشته اتصال SQLite را با PRAGMA های لازم می‌سازد.

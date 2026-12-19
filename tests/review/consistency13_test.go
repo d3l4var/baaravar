@@ -91,8 +91,7 @@ func TestPnLSubtractsOperatingExpenses(t *testing.T) {
 	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
 	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-		Items:     []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 100000}},
-		PaidTotal: 1000000,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 100000}},
 	}); err != nil {
 		t.Fatalf("cannot purchase: %v", err)
 	}

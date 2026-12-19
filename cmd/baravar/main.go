@@ -122,6 +122,13 @@ func handleMigrate() {
 			fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
 			os.Exit(1)
 		}
+		// نصب تازه پس از Migration باید دوره مالی جاری داشته باشد (P0.2)؛
+		// همان کاری که serve و پوسته دسکتاپ در راه‌اندازی انجام می‌دهند.
+		if p, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار: آماده‌سازی دوره مالی جاری: %v\n", err)
+		} else {
+			fmt.Printf("دوره مالی جاری: %s (%s تا %s)\n", p.Name, p.StartDate, p.EndDate)
+		}
 
 	case "status":
 		statuses, err := migrator.Status()
@@ -242,6 +249,20 @@ func handleHealthCheck() {
 		fmt.Printf("  ✓ Migrationهای اجراشده: %d\n", migCount)
 	} else {
 		fmt.Println("  ⚠ جدول schema_migrations وجود ندارد — Migration اجرا نشده")
+	}
+
+	// دوره مالی باز برای امروز باید وجود داشته باشد (P0.2)
+	var openToday int
+	today := time.Now().Format("2006-01-02")
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM fiscal_periods
+		  WHERE status IN ('open', 'reopened') AND start_date <= ? AND end_date >= ?`,
+		today, today).Scan(&openToday); err == nil {
+		if openToday > 0 {
+			fmt.Println("  ✓ دوره مالی باز برای امروز وجود دارد")
+		} else {
+			fmt.Printf("  ⚠ هیچ دوره مالی بازی برای امروز (%s) وجود ندارد\n", today)
+		}
 	}
 
 	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند

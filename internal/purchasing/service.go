@@ -12,8 +12,10 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
@@ -154,10 +156,11 @@ type ReturnItem struct {
 
 // ReturnRequest درخواست برگشت به تأمین‌کننده
 type ReturnRequest struct {
-	PurchaseID    string
-	FinancialDate string
-	Items         []ReturnItem
-	Notes         string
+	IdempotencyKey string
+	PurchaseID     string
+	FinancialDate  string
+	Items          []ReturnItem
+	Notes          string
 }
 
 // ReturnResult نتیجه برگشت خرید
@@ -187,6 +190,23 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 	returnID := ids.New("pret")
 	var result ReturnResult
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if req.IdempotencyKey != "" {
+			opKey = idempotency.Key("purchase.return", req.IdempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(req)
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay ReturnResult
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 		if err != nil {
 			return err
@@ -216,6 +236,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		if err != nil {
 			return err
 		}
+		eventKey := "purchase.returned:" + returnID
+		eventHash := events.HashContent(returnID, req.PurchaseID, fmt.Sprint(len(req.Items)))
+		if opKey != "" {
+			eventKey = opKey
+			eventHash = contentHash
+		}
 		ev, err := events.Record(ctx, tx, events.BusinessEvent{
 			EventType:        events.EventTypePurchaseReturned,
 			SourceDocumentID: returnID,
@@ -223,8 +249,8 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			OccurredAt:       time.Now().UTC(),
 			FinancialDate:    req.FinancialDate,
 			FiscalPeriodID:   period.ID,
-			IdempotencyKey:   "purchase.returned:" + returnID,
-			ContentHash:      events.HashContent(returnID, req.PurchaseID, fmt.Sprint(len(req.Items))),
+			IdempotencyKey:   eventKey,
+			ContentHash:      eventHash,
 		})
 		if err != nil {
 			return err
@@ -277,7 +303,8 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
-			returnAmount, err := money.MulDiv(lineTotal, ri.Quantity, quantity)
+			// تخصیص تجمعی تا برگشت کامل قلم دقیقاً کل مبلغ فاکتور را برگرداند.
+			returnAmount, err := proportionalShare(lineTotal, returned, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
@@ -301,8 +328,8 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    "loc-main",
 				QuantityDelta: -ri.Quantity,
 			})
-			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی
-			taxShare, err := money.MulDiv(lineTax, ri.Quantity, quantity)
+			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی (تجمعی)
+			taxShare, err := proportionalShare(lineTax, returned, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
@@ -327,12 +354,15 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot update return total: %w", err)
 		}
 
-		// بدهی تأمین‌کننده به اندازه مبلغ برگشت (کالا + مالیات) کاهش می‌یابد؛
-		// اگر از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان
-		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. مالیات ورودی (۲۲۰۰)
-		// نیز به همان نسبت معکوس می‌شود تا دارایی موهومی روی دفتر نماند.
-		returnTax := returnTaxTotal
-		returnGross := removedTotal + returnTax
+		// بدهی تأمین‌کننده به اندازهٔ «مبلغ فاکتور» قلم برگشتی (کالا + مالیات) کاهش
+		// می‌یابد؛ اگر از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان
+		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. موجودی کالا (۱۳۰۱) به
+		// «بهای تمام‌شدهٔ» خروج (میانگین/FIFO) بستانکار می‌شود و اختلاف این دو
+		// (مثلاً وقتی میانگین با قیمت فاکتور فرق دارد) در حساب تعدیل ارزش
+		// موجودی (۶۰۰۱) ثبت می‌شود تا هیچ ریالی گم نشود و سند متوازن بماند.
+		// line_total در خرید شامل مالیات است؛ پس سهم فاکتور قلم برگشتی
+		// (returnTotal) خودش «کالا + مالیات» است و نباید مالیات دوباره اضافه شود.
+		returnGross := returnTotal
 
 		applied := int64(0)
 		if dueTotal > 0 {
@@ -344,50 +374,35 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 		excess := returnGross - applied
 
-		// تقسیم مالیات بین بخش تخصیص‌یافته و مازاد به نسبت مبلغ
-		appliedTax := int64(0)
-		if returnGross > 0 {
-			appliedTax, err = money.MulDiv(returnTax, applied, returnGross)
-			if err != nil {
-				return err
-			}
-		}
-		appliedGoods := applied - appliedTax
-		excessTax := returnTax - appliedTax
-		excessGoods := excess - excessTax
-
+		lines := make([]accounting.LineSpec, 0, 5)
 		if applied > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:       ev.EventID,
-				EventType:     "purchase.returned",
-				FinancialDate: req.FinancialDate,
-				PeriodID:      period.ID,
-				Description:   "برگشت به تأمین‌کننده " + docNo,
-				Amounts: accounting.Amounts{
-					Amount: applied, Cost: appliedGoods, Tax: appliedTax,
-				},
-				SourceDocumentID:   returnID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
+			lines = append(lines, accounting.LineSpec{AccountCode: "2101", Debit: applied})
 		}
 		if excess > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:       ev.EventID,
-				EventType:     "purchase.returned",
-				FinancialDate: req.FinancialDate,
-				PeriodID:      period.ID,
-				Description:   "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
-				Amounts: accounting.Amounts{
-					Amount: excess, Cost: excessGoods, Tax: excessTax,
-				},
-				Override:           map[string]string{"2101": "1401"},
-				SourceDocumentID:   returnID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
+			lines = append(lines, accounting.LineSpec{AccountCode: "1401", Debit: excess})
+		}
+		if removedTotal > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "1301", Credit: removedTotal})
+		}
+		if returnTaxTotal > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "2200", Credit: returnTaxTotal})
+		}
+		if variance := returnGross - removedTotal - returnTaxTotal; variance > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "6001", Credit: variance})
+		} else if variance < 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "6001", Debit: -variance})
+		}
+		if _, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
+			EventID:            ev.EventID,
+			EventType:          "purchase.returned",
+			FinancialDate:      req.FinancialDate,
+			PeriodID:           period.ID,
+			Description:        "برگشت به تأمین‌کننده " + docNo,
+			Lines:              lines,
+			SourceDocumentID:   returnID,
+			SourceDocumentType: "purchase",
+		}); err != nil {
+			return err
 		}
 
 		// اگر همه اقلام خرید برگشت خورده باشند، رویداد خرید «معکوس‌شده» می‌شود.
@@ -415,7 +430,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			ReturnID: returnID, DocumentNo: docNo,
 			ReturnTotal: returnTotal, RemovedValue: removedTotal,
 		}
-		return nil
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return ReturnResult{}, err
@@ -570,24 +585,41 @@ func (s *Service) Post(ctx context.Context, req PurchaseRequest) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
-	key := req.IdempotencyKey
 	var result Result
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if req.IdempotencyKey != "" {
+			opKey = idempotency.Key("purchase.post", req.IdempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(req)
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay Result
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
 		purchaseID, docNo, err := s.createDraftTx(ctx, tx, req, totals)
 		if err != nil {
 			return err
 		}
-		if key == "" {
-			key = "purchase.posted:" + purchaseID
+		eventKey := "purchase.posted:" + purchaseID
+		if opKey != "" {
+			eventKey = opKey
 		}
-		result, err = s.postDraftTx(ctx, tx, purchaseID, key)
+		result, err = s.postDraftTx(ctx, tx, purchaseID, eventKey, contentHash)
 		if err != nil {
 			return err
 		}
 		if result.DocumentNo == "" {
 			result.DocumentNo = docNo
 		}
-		return nil
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return Result{}, err
@@ -614,12 +646,38 @@ func (s *Service) CreateDraft(ctx context.Context, req PurchaseRequest) (string,
 }
 
 // PostDraft پیش‌نویس را قطعی می‌کند و اثرات انبار/لایه هزینه/حسابداری را اعمال می‌کند.
-func (s *Service) PostDraft(ctx context.Context, purchaseID string) (Result, error) {
+func (s *Service) PostDraft(ctx context.Context, purchaseID, idempotencyKey string) (Result, error) {
 	var result Result
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if idempotencyKey != "" {
+			opKey = idempotency.Key("purchase.post_draft", idempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(struct {
+				PurchaseID string `json:"purchaseId"`
+			}{PurchaseID: purchaseID})
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay Result
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
+		eventKey := "purchase.posted:" + purchaseID
+		if opKey != "" {
+			eventKey = opKey
+		}
 		var err error
-		result, err = s.postDraftTx(ctx, tx, purchaseID, "purchase.posted:"+purchaseID)
-		return err
+		result, err = s.postDraftTx(ctx, tx, purchaseID, eventKey, contentHash)
+		if err != nil {
+			return err
+		}
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return Result{}, err
@@ -953,7 +1011,7 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	return purchaseID, docNo, nil
 }
 
-func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey string) (Result, error) {
+func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey, contentHash string) (Result, error) {
 	var (
 		docNo       string
 		supplierID  string
@@ -994,6 +1052,9 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 			"دوره مالی سند با تاریخ مالی هم‌خوانی ندارد", periodID)
 	}
 
+	if contentHash == "" {
+		contentHash = events.HashContent(purchaseID, fmt.Sprint(total))
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypePurchasePosted,
 		SourceDocumentID: purchaseID,
@@ -1002,7 +1063,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		FinancialDate:    date,
 		FiscalPeriodID:   period.ID,
 		IdempotencyKey:   idempotencyKey,
-		ContentHash:      events.HashContent(purchaseID, fmt.Sprint(total)),
+		ContentHash:      contentHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -1076,6 +1137,18 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		return Result{}, err
 	}
 	if paid > 0 {
+		if err := cash.RecordCashMovement(ctx, tx, cash.CashMovement{
+			EventID:       ev.EventID,
+			AccountCode:   "1101",
+			IsReceipt:     false,
+			Amount:        paid,
+			FinancialDate: date,
+			PeriodID:      period.ID,
+			ContactID:     supplierID,
+			Description:   "پرداخت هم‌زمان با خرید " + docNo,
+		}); err != nil {
+			return Result{}, err
+		}
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
 			EventType:          "purchase.cash_paid",
@@ -1265,6 +1338,23 @@ func payableStatus(due, paid int64) string {
 		return "partial"
 	}
 	return "open"
+}
+
+// proportionalShare سهم گردش جاری را از کل مبلغ به روش تجمعی برمی‌گرداند تا
+// مجموع سهم‌ها تا برگشت کامل دقیقاً برابر کل مبلغ باشد.
+func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
+	}
+	upTo, err := money.MulDiv(total, alreadyReturned+returning, quantity)
+	if err != nil {
+		return 0, err
+	}
+	before, err := money.MulDiv(total, alreadyReturned, quantity)
+	if err != nil {
+		return 0, err
+	}
+	return upTo - before, nil
 }
 
 func yearOf(date string) string {
