@@ -578,3 +578,56 @@ func TestDraftEditRejectedAfterPosting(t *testing.T) {
 		t.Fatal("expected edit rejection for posted sale")
 	}
 }
+
+
+// SALE-RET-006: duplicate item IDs in one return request must be aggregated
+// against the same original quantity and rejected atomically when excessive.
+func TestSaleReturnDuplicateItemIDCannotExceedOriginalQuantity(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-SRET-DUP", "کالای برگشتی", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-SRET-DUP")
+	svc := sales.New(db)
+	sale, err := svc.Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 10, UnitPrice: 100000}},
+		PaidTotal:     1000000,
+	})
+	if err != nil {
+		t.Fatalf("cannot post sale: %v", err)
+	}
+	var itemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&itemID); err != nil {
+		t.Fatalf("cannot load sale item: %v", err)
+	}
+	_, err = svc.Return(context.Background(), sales.ReturnRequest{
+		SaleID:        sale.SaleID,
+		FinancialDate: testsupport.FinancialDate,
+		Items: []sales.ReturnItem{
+			{SaleItemID: itemID, Quantity: 6, QualityStatus: "sellable"},
+			{SaleItemID: itemID, Quantity: 6, QualityStatus: "sellable"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected duplicate item quantity to be rejected")
+	}
+	if !domainerrors.Is(err, domainerrors.CodeReturnExceedsOrig) {
+		t.Fatalf("expected return_exceeds_original, got %v", err)
+	}
+	var returned int64
+	if err := db.QueryRow(`SELECT returned_quantity FROM sale_items WHERE id = ?`, itemID).Scan(&returned); err != nil {
+		t.Fatalf("cannot read returned quantity: %v", err)
+	}
+	if returned != 0 {
+		t.Fatalf("failed return must rollback all lines; expected 0, got %d", returned)
+	}
+	if got := stockOf(t, db, productID); got != 0 {
+		t.Fatalf("failed return must not restore stock; expected 0, got %d", got)
+	}
+	var returns int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sales_returns WHERE original_sale_id = ?`, sale.SaleID).Scan(&returns); err != nil {
+		t.Fatalf("cannot count returns: %v", err)
+	}
+	if returns != 0 {
+		t.Fatalf("failed return must not persist a return document, got %d", returns)
+	}
+}
