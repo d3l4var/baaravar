@@ -3,10 +3,12 @@ package backup_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/backup"
@@ -72,6 +74,22 @@ func TestConnectorDataDirPermissions(t *testing.T) {
 	defer fdb.Close()
 	assertMode(t, freshDir, 0o700)
 	assertMode(t, freshPath, 0o600)
+}
+
+// PERM-006: a database path directly under a shared directory (e.g. /tmp) still opens.
+func TestConnectorAllowsSharedParentDirectory(t *testing.T) {
+	dbPath := filepath.Join(os.TempDir(), fmt.Sprintf("baaravar-perm-test-%d.db", time.Now().UnixNano()))
+	t.Cleanup(func() {
+		_ = os.Remove(dbPath)
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
+	})
+	db, err := sqlite.NewConnector(dbPath).Connect()
+	if err != nil {
+		t.Fatalf("connect in shared directory failed: %v", err)
+	}
+	defer db.Close()
+	assertMode(t, dbPath, 0o600)
 }
 
 func makeValidBackup(t *testing.T, db *sql.DB) string {

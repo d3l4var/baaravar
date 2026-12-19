@@ -43,7 +43,11 @@ func EnsurePrivateDir(dir string) error {
 	}
 	if st.Mode().Perm() != DirMode {
 		if err := os.Chmod(dir, DirMode); err != nil {
-			return fmt.Errorf("cannot restrict directory %s: %w", dir, err)
+			// پوشه‌ای مثل /tmp یا مسیر مشترک ممکن است مالک ما نباشد؛ محدودسازی
+			// بهترین‌تلاش است و نباید استفاده از --db در چنین مسیری را بشکند.
+			if !os.IsPermission(err) {
+				return fmt.Errorf("cannot restrict directory %s: %w", dir, err)
+			}
 		}
 	}
 	return nil

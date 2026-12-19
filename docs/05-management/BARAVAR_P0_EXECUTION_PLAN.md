@@ -247,6 +247,7 @@ Implemented per the audit contracts above:
 
 - `tests/upgrade/upgrade_test.go` upgrades databases created at migration states 22, 30, 38 and 41 to the current schema and asserts: all migrations applied, a pre-existing closed historical period is unchanged, `PRAGMA integrity_check` is `ok`, no unbalanced journal entries, and `fiscal.EnsureYearPeriod` works afterwards.
 - `scripts/test-desktop-headless.sh` now also asserts the desktop-created data directory/database modes (700/600), runs `baravar health-check` on the desktop database, and requires the "open fiscal period for today" check to pass.
-- `cmd/baravar health-check` reports whether an open fiscal period covers today.
+- `cmd/baravar health-check` reports whether an open fiscal period covers today, and `baravar migrate up` now ensures the current Jalali period exists (same as `serve` and the desktop shell) so a fresh install has an open period on every startup path.
+- Permission tightening is best-effort when the parent directory is not owned by the user (e.g. `--db /tmp/x.db`): symlinks are still rejected and the database file itself is tightened to 0600, but a chmod permission error on a shared directory does not abort the connection.
 - `.github/workflows/release.yml` gains a `desktop` job that builds the Wails shell on linux/amd64, packages `baaravar-desktop-<version>-linux-amd64.tar.gz` with a SHA-256 file, and attaches it to the GitHub Release.
 - Still physical acceptance, not CI-verified: real barcode scanner behavior, weak-hardware performance, and Windows desktop packaging.

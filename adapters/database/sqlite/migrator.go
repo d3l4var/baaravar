@@ -42,7 +42,9 @@ func (c *Connector) Connect() (*sql.DB, error) {
 				return nil, fmt.Errorf("data directory %s must not be a symbolic link", dir)
 			}
 			if st.IsDir() && st.Mode().Perm() != 0o700 {
-				if err := os.Chmod(dir, 0o700); err != nil {
+				if err := os.Chmod(dir, 0o700); err != nil && !os.IsPermission(err) {
+					// پوشهٔ مشترک مثل /tmp ممکن است مالک ما نباشد؛ محدودسازی
+					// بهترین‌تلاش است و استفاده از --db در آن مسیر را نمی‌شکند.
 					return nil, fmt.Errorf("cannot restrict data directory: %w", err)
 				}
 			}

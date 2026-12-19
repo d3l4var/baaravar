@@ -122,6 +122,13 @@ func handleMigrate() {
 			fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
 			os.Exit(1)
 		}
+		// نصب تازه پس از Migration باید دوره مالی جاری داشته باشد (P0.2)؛
+		// همان کاری که serve و پوسته دسکتاپ در راه‌اندازی انجام می‌دهند.
+		if p, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار: آماده‌سازی دوره مالی جاری: %v\n", err)
+		} else {
+			fmt.Printf("دوره مالی جاری: %s (%s تا %s)\n", p.Name, p.StartDate, p.EndDate)
+		}
 
 	case "status":
 		statuses, err := migrator.Status()
