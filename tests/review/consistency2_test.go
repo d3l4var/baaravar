@@ -142,11 +142,17 @@ func TestDuplicatePurchaseLeavesNoOrphanDraft(t *testing.T) {
 		Items:          []purchasing.Item{{ProductID: productID, Quantity: 2, UnitPrice: 50000}},
 		IdempotencyKey: "purchase.posted:external-9",
 	}
-	if _, err := svc.Post(ctx, req); err != nil {
+	first, err := svc.Post(ctx, req)
+	if err != nil {
 		t.Fatalf("first post failed: %v", err)
 	}
-	if _, err := svc.Post(ctx, req); err == nil {
-		t.Fatal("expected conflict on duplicate purchase")
+	// با کلید درخواست یکسان، ارسال مجدد همان نتیجه را بازپخش می‌کند و سند یتیم نمی‌سازد.
+	second, err := svc.Post(ctx, req)
+	if err != nil {
+		t.Fatalf("duplicate post must replay, got error: %v", err)
+	}
+	if first != second {
+		t.Fatalf("replay must return original result: first=%+v second=%+v", first, second)
 	}
 
 	var purchases, drafts int
