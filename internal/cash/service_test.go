@@ -556,7 +556,6 @@ func TestPOSSettlementRequestIdempotencyRejectsChangedPayload(t *testing.T) {
 	}
 }
 
-
 // CASH-IDMP-007: retrying a balance adjustment after later activity must replay,
 // not re-apply the old target balance.
 func TestAdjustBalanceIdempotencyReplaysAfterSubsequentMovement(t *testing.T) {
@@ -608,7 +607,6 @@ func TestAdjustBalanceIdempotencyReplaysAfterSubsequentMovement(t *testing.T) {
 		t.Fatalf("expected one adjustment after replay, got %d", adjustments)
 	}
 }
-
 
 // CASH-REBUILD-001: adjustment direction must survive a cash-balance rebuild.
 func TestRebuildBalancesPreservesAdjustmentDirection(t *testing.T) {
