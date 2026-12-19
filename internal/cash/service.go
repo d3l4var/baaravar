@@ -20,6 +20,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
@@ -975,22 +976,28 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 		}
 		return Account{}, fmt.Errorf("cannot load cash account: %w", err)
 	}
-	diff := req.ActualBalance - current
+	diffValue, err := money.Money(req.ActualBalance).Sub(money.Money(current))
+	if err != nil {
+		return Account{}, fmt.Errorf("cash adjustment difference overflow: %w", err)
+	}
+	diff, err := diffValue.AbsChecked()
+	if err != nil {
+		return Account{}, fmt.Errorf("cash adjustment amount overflow: %w", err)
+	}
+	if diffValue < 0 {
+		diff = -diff
+	}
 	now := time.Now().UTC().UnixMilli()
-	if diff != 0 {
+	if diffValue != 0 {
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 		if err != nil {
 			return Account{}, err
 		}
 		eventType := events.EventTypeCashAdjustIncrease
-		if diff < 0 {
+		if diffValue < 0 {
 			eventType = events.EventTypeCashAdjustDecrease
 		}
-		amount := diff
-		if amount < 0 {
-			// ActualBalance and current are non-negative, so this cannot be MinInt64.
-			amount = -amount
-		}
+		amount := int64(diff)
 
 		txID := ids.New("ct")
 		ev, err := events.Record(ctx, tx, events.BusinessEvent{
@@ -1044,7 +1051,7 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 	if err != nil {
 		return Account{}, err
 	}
-	if diff == 0 {
+	if diffValue == 0 {
 		if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
 			return Account{}, err
 		}
