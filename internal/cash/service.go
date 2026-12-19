@@ -923,9 +923,10 @@ func (s *Service) UpdateAccount(ctx context.Context, id string, req AccountReque
 
 // AdjustRequest درخواست تعدیل دستی مانده حساب
 type AdjustRequest struct {
-	ActualBalance int64
-	Reason        string
-	FinancialDate string
+	IdempotencyKey string
+	ActualBalance  int64
+	Reason         string
+	FinancialDate  string
 }
 
 // AdjustBalance مانده واقعی حساب را ثبت می‌کند: اختلاف با مانده دفتری به‌صورت
@@ -933,11 +934,22 @@ type AdjustRequest struct {
 // ثبت می‌شود و مانده نمایشی به عدد واقعی می‌رسد. تغییر مستقیم عدد ممنوع است
 // تا دفتر کل و مانده هم‌خوان بمانند.
 func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustRequest) (Account, error) {
+	if strings.TrimSpace(req.IdempotencyKey) == "" {
+		return Account{}, domainerrors.New(domainerrors.CodeValidationFailed, "کلید Idempotency-Key برای تعدیل صندوق الزامی است")
+	}
 	if req.FinancialDate == "" {
 		return Account{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ تعدیل الزامی است")
 	}
 	if req.ActualBalance < 0 {
 		return Account{}, domainerrors.New(domainerrors.CodeValidationFailed, "مانده واقعی نمی‌تواند منفی باشد")
+	}
+	opKey := idempotency.Key("cash.adjust", strings.TrimSpace(req.IdempotencyKey))
+	contentHash, err := idempotency.Hash(struct {
+		AccountID string
+		Request   AdjustRequest
+	}{id, req})
+	if err != nil {
+		return Account{}, err
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -945,6 +957,13 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 		return Account{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	var replay Account
+	if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+		return Account{}, err
+	} else if found {
+		return replay, nil
+	}
 
 	var current int64
 	var code string
@@ -957,74 +976,84 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 		return Account{}, fmt.Errorf("cannot load cash account: %w", err)
 	}
 	diff := req.ActualBalance - current
-	if diff == 0 {
-		return s.accountByID(ctx, id)
-	}
-
-	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
-	if err != nil {
-		return Account{}, err
-	}
-	eventType := events.EventTypeCashAdjustIncrease
-	if diff < 0 {
-		eventType = events.EventTypeCashAdjustDecrease
-	}
-	amount := diff
-	if amount < 0 {
-		amount = -amount
-	}
-
-	txID := ids.New("ct")
-	ev, err := events.Record(ctx, tx, events.BusinessEvent{
-		EventType:        eventType,
-		SourceDocumentID: txID,
-		SourceDocType:    "cash_transaction",
-		OccurredAt:       time.Now().UTC(),
-		FinancialDate:    req.FinancialDate,
-		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   string(eventType) + ":" + txID,
-		ContentHash:      events.HashContent(txID, fmt.Sprint(amount)),
-	})
-	if err != nil {
-		return Account{}, err
-	}
 	now := time.Now().UTC().UnixMilli()
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO cash_transactions
-		 (id, business_event_id, cash_account_id, transaction_type, amount, transaction_date,
-		  fiscal_period_id, description, status, created_at)
-		 VALUES (?, ?, ?, 'adjustment', ?, ?, ?, ?, 'posted', ?)`,
-		txID, ev.EventID, id, amount, req.FinancialDate, period.ID,
-		nullString("تعدیل مانده: "+req.Reason), now); err != nil {
-		return Account{}, fmt.Errorf("cannot insert adjustment: %w", err)
+	if diff != 0 {
+		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
+		if err != nil {
+			return Account{}, err
+		}
+		eventType := events.EventTypeCashAdjustIncrease
+		if diff < 0 {
+			eventType = events.EventTypeCashAdjustDecrease
+		}
+		amount := diff
+		if amount < 0 {
+			// ActualBalance and current are non-negative, so this cannot be MinInt64.
+			amount = -amount
+		}
+
+		txID := ids.New("ct")
+		ev, err := events.Record(ctx, tx, events.BusinessEvent{
+			EventType:        eventType,
+			SourceDocumentID: txID,
+			SourceDocType:    "cash_transaction",
+			OccurredAt:       time.Now().UTC(),
+			FinancialDate:    req.FinancialDate,
+			FiscalPeriodID:   period.ID,
+			IdempotencyKey:   opKey,
+			ContentHash:      contentHash,
+		})
+		if err != nil {
+			return Account{}, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO cash_transactions
+			 (id, business_event_id, cash_account_id, transaction_type, amount, transaction_date,
+			  fiscal_period_id, description, status, created_at)
+			 VALUES (?, ?, ?, 'adjustment', ?, ?, ?, ?, 'posted', ?)`,
+			txID, ev.EventID, id, amount, req.FinancialDate, period.ID,
+			nullString("تعدیل مانده: "+req.Reason), now); err != nil {
+			return Account{}, fmt.Errorf("cannot insert adjustment: %w", err)
+		}
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          string(eventType),
+			FinancialDate:      req.FinancialDate,
+			PeriodID:           period.ID,
+			Description:        "تعدیل مانده حساب",
+			Amounts:            accounting.Amounts{Amount: amount},
+			Override:           map[string]string{"1101": code},
+			SourceDocumentID:   txID,
+			SourceDocumentType: "cash_transaction",
+		}); err != nil {
+			return Account{}, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE cash_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`,
+			req.ActualBalance, now, id); err != nil {
+			return Account{}, fmt.Errorf("cannot update balance: %w", err)
+		}
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Action: "update", EntityType: "cash_account", EntityID: id, Reason: req.Reason,
+		}); err != nil {
+			return Account{}, err
+		}
 	}
-	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-		EventID:            ev.EventID,
-		EventType:          string(eventType),
-		FinancialDate:      req.FinancialDate,
-		PeriodID:           period.ID,
-		Description:        "تعدیل مانده حساب",
-		Amounts:            accounting.Amounts{Amount: amount},
-		Override:           map[string]string{"1101": code},
-		SourceDocumentID:   txID,
-		SourceDocumentType: "cash_transaction",
-	}); err != nil {
+
+	account, err := accountByIDTx(ctx, tx, id)
+	if err != nil {
 		return Account{}, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE cash_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`,
-		req.ActualBalance, now, id); err != nil {
-		return Account{}, fmt.Errorf("cannot update balance: %w", err)
+	if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
+		return Account{}, err
 	}
-	if err := audit.Record(ctx, tx, audit.Entry{
-		Action: "update", EntityType: "cash_account", EntityID: id, Reason: req.Reason,
-	}); err != nil {
+	if err := idempotency.Complete(ctx, tx, opKey, account); err != nil {
 		return Account{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Account{}, fmt.Errorf("cannot commit adjustment: %w", err)
 	}
-	return s.accountByID(ctx, id)
+	return account, nil
 }
 
 // DeactivateAccount حساب را غیرفعال می‌کند؛ همیشه مجاز است (اسناد گذشته
@@ -1094,6 +1123,25 @@ func (s *Service) DeleteAccount(ctx context.Context, id string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func accountByIDTx(ctx context.Context, tx *sql.Tx, id string) (Account, error) {
+	var a Account
+	var active int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT id, name, account_code, account_type, is_active, current_balance,
+		        COALESCE(account_no,''), COALESCE(bank_name,''), COALESCE(branch,''),
+		        COALESCE(iban,''), COALESCE(card_no,''), COALESCE(notes,'')
+		   FROM cash_accounts WHERE id = ?`, id).
+		Scan(&a.ID, &a.Name, &a.Code, &a.Type, &active, &a.Balance,
+			&a.AccountNo, &a.BankName, &a.Branch, &a.IBAN, &a.CardNo, &a.Notes); err != nil {
+		if err == sql.ErrNoRows {
+			return Account{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "حساب یافت نشد", id)
+		}
+		return Account{}, fmt.Errorf("cannot load cash account: %w", err)
+	}
+	a.IsActive = active == 1
+	return a, nil
 }
 
 func (s *Service) accountByID(ctx context.Context, id string) (Account, error) {
