@@ -1,6 +1,6 @@
 # BARAVAR P0 — Financial Integrity & Reliability
 
-Status: active — P0.2 partial implementation; P0.1 audit in progress  
+Status: active — P0.1, P0.2, P0.3 implemented; P0.4 desktop smoke and upgrade tests added  
 Base: `main` at `1166fce1f4f629b31b0ef7b090157e87477c8ae9`  
 Working branch: `fix/p0-financial-integrity`  
 Scope: correctness and recoverability; no feature expansion.
@@ -225,3 +225,28 @@ Implemented per the audit contracts above:
 - Service tests: `TestPostSaleIdempotencyReplaysResult`, `TestPostSaleIdempotencyRejectsChangedPayload`, `TestPostDraftIdempotencyReplaysResult`, `TestPostDraftIdempotencyRejectsChangedDocument`, `TestReturnSaleIdempotencyReplaysResult`, `TestReturnSaleIdempotencyRejectsChangedPayload`, and the six purchasing equivalents (`TestPostPurchaseIdempotency*`, `TestPostPurchaseDraftIdempotency*`, `TestReturnPurchaseIdempotency*`).
 - API tests: `TestSalePostIdempotencyReplayHasNoDuplicateEffect`, `TestPurchasePostIdempotencyReplayHasNoDuplicateEffect`, `TestSaleReturnIdempotencyReplayHasNoDuplicateEffect`, `TestPurchaseReturnIdempotencyReplayHasNoDuplicateEffect`, and `TestSaleAndPurchaseRoutesRequireIdempotencyKey`.
 - `TestSalePostIsIdempotent` was updated: with a request key, a duplicate post now replays the original result (previously it asserted a conflict).
+
+### P0.2 custom fiscal periods — implementation (2026-12-19)
+
+- `fiscal.CreatePeriod(ctx, db, name, start, end)` validates ISO dates and `end > start` (matching the table CHECK), rejects any overlap with an existing period (`CodeConflict`), inserts an open period, and marks it current only when no current period exists.
+- `fiscal.UpdatePeriod(ctx, db, id, name, start, end)` rejects edits to closed periods, rejects date changes when the period contains posted documents (`business_events` or `journal_entries`), allows renaming in that case, and rejects overlaps with other periods.
+- API: `POST /api/periods` (201) and `PUT /api/periods/{id}` (200); existing `GET /api/periods`, close and reopen routes are unchanged.
+- Tests: `TestCreateCustomPeriodAndRejectOverlap`, `TestUpdatePeriodRules` (fiscal), `TestFiscalPeriodEndpoints` (API).
+- No migration or data rewrite: existing period boundaries and posted ledger rows are untouched.
+
+### P0.3 permissions and atomic restore — implementation (2026-12-19)
+
+- `internal/backup/perms.go` adds `EnsurePrivateDir` (0700), `TightenFile` (0600), `RejectSymlink`, and `syncDir`. All checks use `Lstat` and never follow symlinks.
+- Connector creates/tightens the data directory (0700) and database plus `-wal`/`-shm` files (0600) on connect; desktop startup does the same for its data directory and database.
+- `backup.Create` writes snapshots and sidecar metadata with 0600 in a 0700 directory; `CreateSafety` tightens the pre-restore snapshot.
+- `backup.Replace` rejects symlinked source/target/temp paths, validates the backup, copies to a 0600 temp file with `fsync`, renames atomically, fsyncs the directory, removes stale WAL/SHM, and tightens the restored database.
+- Tests: `TestFreshBackupPermissions`, `TestConnectorDataDirPermissions`, `TestReplacePreservesRestrictiveModes`, `TestFailedRestoreLeavesPreviousDatabase`, `TestReplaceRejectsSymlinks`.
+- Platform note: on Windows `os.Chmod` only toggles the read-only attribute; NTFS ACL hardening is not provided by these calls and must be handled by the installer/user profile ACLs. Permissions are not encryption at rest.
+
+### P0.4 release and upgrade verification — implementation (2026-12-19)
+
+- `tests/upgrade/upgrade_test.go` upgrades databases created at migration states 22, 30, 38 and 41 to the current schema and asserts: all migrations applied, a pre-existing closed historical period is unchanged, `PRAGMA integrity_check` is `ok`, no unbalanced journal entries, and `fiscal.EnsureYearPeriod` works afterwards.
+- `scripts/test-desktop-headless.sh` now also asserts the desktop-created data directory/database modes (700/600), runs `baravar health-check` on the desktop database, and requires the "open fiscal period for today" check to pass.
+- `cmd/baravar health-check` reports whether an open fiscal period covers today.
+- `.github/workflows/release.yml` gains a `desktop` job that builds the Wails shell on linux/amd64, packages `baaravar-desktop-<version>-linux-amd64.tar.gz` with a SHA-256 file, and attaches it to the GitHub Release.
+- Still physical acceptance, not CI-verified: real barcode scanner behavior, weak-hardware performance, and Windows desktop packaging.

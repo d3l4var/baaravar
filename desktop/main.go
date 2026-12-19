@@ -34,8 +34,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("مسیر پایگاه‌داده: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		log.Fatalf("ساخت پوشه داده: %v", err)
+	}
+	if st, err := os.Lstat(filepath.Dir(dbPath)); err == nil && st.IsDir() && st.Mode().Perm() != 0o700 {
+		_ = os.Chmod(filepath.Dir(dbPath), 0o700)
 	}
 
 	db, err := sqlite.NewConnector(dbPath).Connect()
@@ -43,6 +46,9 @@ func main() {
 		log.Fatalf("اتصال به پایگاه‌داده: %v", err)
 	}
 	defer db.Close()
+	if st, err := os.Lstat(dbPath); err == nil && st.Mode().IsRegular() && st.Mode().Perm() != 0o600 {
+		_ = os.Chmod(dbPath, 0o600)
+	}
 
 	// Migrationها روی همان پایگاه‌داده کاربر اجرا می‌شوند
 	migDir, err := migrationsDir()

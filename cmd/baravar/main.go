@@ -244,6 +244,20 @@ func handleHealthCheck() {
 		fmt.Println("  ⚠ جدول schema_migrations وجود ندارد — Migration اجرا نشده")
 	}
 
+	// دوره مالی باز برای امروز باید وجود داشته باشد (P0.2)
+	var openToday int
+	today := time.Now().Format("2006-01-02")
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM fiscal_periods
+		  WHERE status IN ('open', 'reopened') AND start_date <= ? AND end_date >= ?`,
+		today, today).Scan(&openToday); err == nil {
+		if openToday > 0 {
+			fmt.Println("  ✓ دوره مالی باز برای امروز وجود دارد")
+		} else {
+			fmt.Printf("  ⚠ هیچ دوره مالی بازی برای امروز (%s) وجود ندارد\n", today)
+		}
+	}
+
 	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند
 	var pendingShortfalls, pendingValuations int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).

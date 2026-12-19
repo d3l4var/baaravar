@@ -30,6 +30,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/expenses"
+	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -244,6 +245,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSetting)
 
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
+	mux.HandleFunc("POST /api/periods", s.handleCreatePeriod)
+	mux.HandleFunc("PUT /api/periods/{id}", s.handleUpdatePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
 
@@ -1827,6 +1830,53 @@ func (s *Server) handlePeriods(w http.ResponseWriter, r *http.Request) {
 		out = append(out, p)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+type periodPayload struct {
+	Name      string `json:"name"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+}
+
+func periodResponse(p fiscal.Period, isCurrent bool) map[string]any {
+	return map[string]any{
+		"id":        p.ID,
+		"name":      p.Name,
+		"startDate": p.StartDate,
+		"endDate":   p.EndDate,
+		"status":    p.Status,
+		"isCurrent": isCurrent,
+	}
+}
+
+func (s *Server) handleCreatePeriod(w http.ResponseWriter, r *http.Request) {
+	var payload periodPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	p, err := fiscal.CreatePeriod(r.Context(), s.db, payload.Name, payload.StartDate, payload.EndDate)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, periodResponse(p, true))
+}
+
+func (s *Server) handleUpdatePeriod(w http.ResponseWriter, r *http.Request) {
+	var payload periodPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	id := r.PathValue("id")
+	p, err := fiscal.UpdatePeriod(r.Context(), s.db, id, payload.Name, payload.StartDate, payload.EndDate)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var isCurrent int
+	_ = s.db.QueryRowContext(r.Context(),
+		`SELECT is_current FROM fiscal_periods WHERE id = ?`, id).Scan(&isCurrent)
+	writeJSON(w, http.StatusOK, periodResponse(p, isCurrent == 1))
 }
 
 type periodActionPayload struct {
