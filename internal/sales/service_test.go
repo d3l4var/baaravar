@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/costing"
@@ -629,5 +630,36 @@ func TestSaleReturnDuplicateItemIDCannotExceedOriginalQuantity(t *testing.T) {
 	}
 	if returns != 0 {
 		t.Fatalf("failed return must not persist a return document, got %d", returns)
+	}
+}
+
+
+// SALE-CASH-001: a posted cash sale must rollback if its cash subledger account
+// is inactive or missing; a GL-only cash posting is not acceptable.
+func TestCashSaleRollsBackWhenCashSubledgerAccountIsInactive(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-CASH-INACTIVE", "کالای نقدی", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-CASH-INACTIVE")
+	if err := cash.New(db).DeactivateAccount(context.Background(), "cash-main"); err != nil {
+		t.Fatalf("cannot deactivate cash account: %v", err)
+	}
+
+	_, err := sales.New(db).Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err == nil {
+		t.Fatal("expected cash sale to fail without an active cash subledger account")
+	}
+	var salesCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sales WHERE document_status = 'posted'`).Scan(&salesCount); err != nil {
+		t.Fatalf("cannot count posted sales: %v", err)
+	}
+	if salesCount != 0 {
+		t.Fatalf("cash sale must rollback completely; found %d posted sales", salesCount)
+	}
+	if got := stockOf(t, db, productID); got != 10 {
+		t.Fatalf("cash sale rollback must preserve stock 10, got %d", got)
 	}
 }
