@@ -275,8 +275,8 @@ func TestSaleReturnTaxUsesPreviousReturnedQuantity(t *testing.T) {
 	svc := sales.New(db)
 	sale, err := svc.Post(context.Background(), sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000, Tax: 10001}},
-		PaidTotal: 310001,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000, Tax: 10001}},
+		PaidTotal:     310001,
 	})
 	if err != nil {
 		t.Fatalf("cannot post taxed sale: %v", err)
