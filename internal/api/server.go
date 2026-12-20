@@ -1332,7 +1332,7 @@ func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
 	id, docNo, err := s.sales.CreateDraft(r.Context(), sales.SaleRequest{
 		CustomerID: payload.CustomerID, FinancialDate: payload.FinancialDate,
 		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
-		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+		Items:                toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1574,7 +1574,7 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
 		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
-		Items: items, LandedCost: payload.LandedCost,
+		Items:                items, LandedCost: payload.LandedCost,
 		PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
 	if err != nil {
