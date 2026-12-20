@@ -183,3 +183,75 @@ func MulDiv(a, b, c int64) (int64, error) {
 	}
 	return r.Int64(), nil
 }
+
+// AllocateProportionally distributes a non-negative total across non-negative
+// weights using cumulative integer division. The allocation is deterministic,
+// has no intermediate int64 multiplication overflow, and sums exactly to total.
+// The final line receives any rounding remainder.
+func AllocateProportionally(total int64, weights []int64) ([]int64, error) {
+	if total < 0 {
+		return nil, fmt.Errorf("money: allocation total cannot be negative")
+	}
+	out := make([]int64, len(weights))
+	var weightSum int64
+	for _, weight := range weights {
+		if weight < 0 {
+			return nil, fmt.Errorf("money: allocation weight cannot be negative")
+		}
+		var err error
+		weightSum, err = AddInt64(weightSum, weight)
+		if err != nil {
+			return nil, fmt.Errorf("money: allocation weight sum overflow: %w", err)
+		}
+	}
+	if total == 0 {
+		return out, nil
+	}
+	if weightSum <= 0 || total > weightSum {
+		return nil, fmt.Errorf("money: allocation total %d exceeds positive weight sum %d", total, weightSum)
+	}
+	var cumulativeWeight, allocated int64
+	for i, weight := range weights {
+		var err error
+		cumulativeWeight, err = AddInt64(cumulativeWeight, weight)
+		if err != nil {
+			return nil, fmt.Errorf("money: cumulative allocation weight overflow: %w", err)
+		}
+		if i == len(weights)-1 {
+			out[i], err = AddInt64(total, -allocated)
+		} else {
+			cumulativeShare, shareErr := MulDiv(total, cumulativeWeight, weightSum)
+			if shareErr != nil {
+				return nil, shareErr
+			}
+			out[i], err = AddInt64(cumulativeShare, -allocated)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("money: allocation share overflow: %w", err)
+		}
+		allocated, err = AddInt64(allocated, out[i])
+		if err != nil {
+			return nil, fmt.Errorf("money: allocated total overflow: %w", err)
+		}
+	}
+	if allocated != total {
+		return nil, fmt.Errorf("money: allocation invariant failed: allocated %d, want %d", allocated, total)
+	}
+	return out, nil
+}
+
+// AdjustExplicitTax proportionally reduces a user-entered tax amount when an
+// invoice-level discount reduces the taxable line base. A zero discount keeps
+// the explicit amount unchanged; a zero original base with a discount yields 0.
+func AdjustExplicitTax(explicitTax, lineNet, allocatedDiscount int64) (int64, error) {
+	if explicitTax < 0 || lineNet < 0 || allocatedDiscount < 0 || allocatedDiscount > lineNet {
+		return 0, fmt.Errorf("money: invalid explicit tax adjustment inputs")
+	}
+	if allocatedDiscount == 0 {
+		return explicitTax, nil
+	}
+	if lineNet == 0 {
+		return 0, nil
+	}
+	return MulDiv(explicitTax, lineNet-allocatedDiscount, lineNet)
+}
