@@ -1217,6 +1217,13 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// مقدار پایهٔ برگشتی: مقدار قلم در واحد انتخابی است، اما موتور
+			// بهای تمام‌شده و انبار با مقدار پایه کار می‌کنند. تبدیل باید دقیق
+			// باشد؛ مقدار غیرقابل تبدیل (مثلاً نیم بسته) رد می‌شود.
+			baseQty, err := returnBaseQuantity(ctx, tx, orig.productID, orig.productUnit, ri.Quantity)
+			if err != nil {
+				return err
+			}
 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sales_return_items
@@ -1254,7 +1261,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				EventID:            ev.EventID,
 				ProductID:          orig.productID,
 				FinancialDate:      req.FinancialDate,
-				Quantity:           ri.Quantity,
+				Quantity:           baseQty,
 				Value:              recoveredCost,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "sale",
@@ -1265,7 +1272,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			stockLines = append(stockLines, inventory.Line{
 				ProductID:     orig.productID,
 				LocationID:    dest,
-				QuantityDelta: ri.Quantity,
+				QuantityDelta: baseQty,
 			})
 			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
 			if err != nil {
@@ -1594,6 +1601,46 @@ func receivableStatus(due, paid int64) string {
 		return "partial"
 	}
 	return "open"
+}
+
+// returnBaseQuantity مقدار برگشتی را از واحد انتخابی سطر به واحد پایه تبدیل
+// می‌کند. واحد غیرفعال هم پذیرفته می‌شود تا اسناد تاریخی قابل برگشت بمانند؛
+// تبدیل باید دقیق باشد و در غیر این صورت خطای اعتبارسنجی برمی‌گردد.
+func returnBaseQuantity(ctx context.Context, tx *sql.Tx, productID, unitRowID string, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار برگشت باید مثبت باشد")
+	}
+	var numerator, denominator int64
+	var err error
+	if unitRowID == "" {
+		err = tx.QueryRowContext(ctx,
+			`SELECT factor_numerator, factor_denominator FROM product_units
+			  WHERE product_id = ? AND is_base = 1`, productID).Scan(&numerator, &denominator)
+	} else {
+		err = tx.QueryRowContext(ctx,
+			`SELECT factor_numerator, factor_denominator FROM product_units
+			  WHERE product_id = ? AND id = ?`, productID, unitRowID).Scan(&numerator, &denominator)
+	}
+	if err == sql.ErrNoRows {
+		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"واحد قلم برای تبدیل به واحد پایه یافت نشد", unitRowID)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("cannot resolve return unit: %w", err)
+	}
+	if numerator <= 0 || denominator <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "ضریب تبدیل واحد نامعتبر است")
+	}
+	scaled, err := money.MulInt64(quantity, numerator)
+	if err != nil {
+		return 0, err
+	}
+	if scaled%denominator != 0 {
+		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مقدار برگشت با این واحد قابل تبدیل دقیق به واحد پایه نیست",
+			fmt.Sprintf("مقدار %d × %d ÷ %d", quantity, numerator, denominator))
+	}
+	return scaled / denominator, nil
 }
 
 // proportionalShare سهم گردش جاری را از کل مبلغ به روش تجمعی برمی‌گرداند:

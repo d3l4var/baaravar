@@ -328,13 +328,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		var returnTotal, removedTotal, returnTaxTotal int64
 		stockLines := make([]inventory.Line, 0, len(aggregatedItems))
 		for _, ri := range aggregatedItems {
-			var productID string
-			var quantity, returned, lineTotal, lineTax int64
+			var productID, productUnitID string
+			var quantity, returned, lineTotal, lineTax, landedCostAllocated int64
 			if err := tx.QueryRowContext(ctx,
-				`SELECT product_id, quantity, returned_quantity, line_total, COALESCE(line_tax, 0)
+				`SELECT product_id, product_unit_id, quantity, returned_quantity, line_total,
+				        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0)
 				   FROM purchase_items WHERE id = ? AND purchase_id = ?`,
 				ri.PurchaseItemID, req.PurchaseID).
-				Scan(&productID, &quantity, &returned, &lineTotal, &lineTax); err != nil {
+				Scan(&productID, &productUnitID, &quantity, &returned, &lineTotal, &lineTax, &landedCostAllocated); err != nil {
 				if err == sql.ErrNoRows {
 					return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 						"قلم فاکتور خرید یافت نشد", ri.PurchaseItemID)
@@ -354,11 +355,18 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, newReturned)
 			}
 
+			// مقدار پایهٔ برگشتی: مقدار قلم در واحد انتخابی است، اما موتور
+			// بهای تمام‌شده و انبار با مقدار پایه کار می‌کنند. تبدیل باید دقیق
+			// باشد؛ مقدار غیرقابل تبدیل (مثلاً نیم بسته) رد می‌شود.
+			baseQty, err := returnBaseQuantity(ctx, tx, productID, productUnitID, ri.Quantity)
+			if err != nil {
+				return err
+			}
 			issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 				EventID:            ev.EventID,
 				ProductID:          productID,
 				FinancialDate:      req.FinancialDate,
-				Quantity:           ri.Quantity,
+				Quantity:           baseQty,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",
 			})
@@ -376,13 +384,19 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// سهم هزینهٔ جانبی قلم نیز بخشی از جمع فاکتور و بدهی تأمین‌کننده
+			// بود؛ برگشت باید همان سهم را هم از بدهی کم کند.
+			landedShare, err := proportionalShare(landedCostAllocated, returned, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
-				  return_quantity, return_amount, return_tax, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity, return_amount, return_tax, landed_cost_reversed, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
-				ri.Quantity, returnAmount, taxShare, now); err != nil {
+				ri.Quantity, returnAmount, taxShare, landedShare, now); err != nil {
 				return fmt.Errorf("cannot insert purchase return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
@@ -394,13 +408,17 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			stockLines = append(stockLines, inventory.Line{
 				ProductID:     productID,
 				LocationID:    "loc-main",
-				QuantityDelta: -ri.Quantity,
+				QuantityDelta: -baseQty,
 			})
 			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
 			if err != nil {
 				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات برگشت از محدوده مجاز بیشتر است")
 			}
 			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ برگشت از محدوده مجاز بیشتر است")
+			}
+			returnTotal, err = money.AddInt64(returnTotal, landedShare)
 			if err != nil {
 				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ برگشت از محدوده مجاز بیشتر است")
 			}
@@ -432,8 +450,9 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		// «بهای تمام‌شدهٔ» خروج (میانگین/FIFO) بستانکار می‌شود و اختلاف این دو
 		// (مثلاً وقتی میانگین با قیمت فاکتور فرق دارد) در حساب تعدیل ارزش
 		// موجودی (۶۰۰۱) ثبت می‌شود تا هیچ ریالی گم نشود و سند متوازن بماند.
-		// line_total در خرید شامل مالیات است؛ پس سهم فاکتور قلم برگشتی
-		// (returnTotal) خودش «کالا + مالیات» است و نباید مالیات دوباره اضافه شود.
+		// line_total در خرید شامل مالیات است؛ returnTotal اکنون «کالا + مالیات
+		// + سهم هزینهٔ جانبی برگشتی» است، یعنی همان مبلغی که در جمع فاکتور و
+		// بدهی تأمین‌کننده ثبت شده بود، پس نباید مالیات دوباره اضافه شود.
 		returnGross := returnTotal
 
 		applied := int64(0)
@@ -1543,6 +1562,46 @@ func payableStatus(due, paid int64) string {
 		return "partial"
 	}
 	return "open"
+}
+
+// returnBaseQuantity مقدار برگشتی را از واحد انتخابی سطر به واحد پایه تبدیل
+// می‌کند. واحد غیرفعال هم پذیرفته می‌شود تا اسناد تاریخی قابل برگشت بمانند؛
+// تبدیل باید دقیق باشد و در غیر این صورت خطای اعتبارسنجی برمی‌گردد.
+func returnBaseQuantity(ctx context.Context, tx *sql.Tx, productID, unitRowID string, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار برگشت باید مثبت باشد")
+	}
+	var numerator, denominator int64
+	var err error
+	if unitRowID == "" {
+		err = tx.QueryRowContext(ctx,
+			`SELECT factor_numerator, factor_denominator FROM product_units
+			  WHERE product_id = ? AND is_base = 1`, productID).Scan(&numerator, &denominator)
+	} else {
+		err = tx.QueryRowContext(ctx,
+			`SELECT factor_numerator, factor_denominator FROM product_units
+			  WHERE product_id = ? AND id = ?`, productID, unitRowID).Scan(&numerator, &denominator)
+	}
+	if err == sql.ErrNoRows {
+		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"واحد قلم برای تبدیل به واحد پایه یافت نشد", unitRowID)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("cannot resolve return unit: %w", err)
+	}
+	if numerator <= 0 || denominator <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "ضریب تبدیل واحد نامعتبر است")
+	}
+	scaled, err := money.MulInt64(quantity, numerator)
+	if err != nil {
+		return 0, err
+	}
+	if scaled%denominator != 0 {
+		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مقدار برگشت با این واحد قابل تبدیل دقیق به واحد پایه نیست",
+			fmt.Sprintf("مقدار %d × %d ÷ %d", quantity, numerator, denominator))
+	}
+	return scaled / denominator, nil
 }
 
 // proportionalShare سهم گردش جاری را از کل مبلغ به روش تجمعی برمی‌گرداند تا
