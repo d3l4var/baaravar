@@ -36,9 +36,19 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 		t.Fatal(err)
 	}
 
+	if _, err := db.Exec(`INSERT INTO business_events
+		(id,event_type,source_document_id,source_document_type,occurred_at,financial_date,fiscal_period_id,idempotency_key,content_hash,status,created_at)
+		VALUES ('ev-sale-return-old','sale.reversed','sale-return-old','sale',?,'2026-06-02','fp-invoice-discount','idem-sale-return-old','hash-sale-return-old','posted',?)`,now,now); err != nil {
+		t.Fatalf("cannot seed legacy sale return event: %v",err)
+	}
+	if _, err := db.Exec(`INSERT INTO business_events
+		(id,event_type,source_document_id,source_document_type,occurred_at,financial_date,fiscal_period_id,idempotency_key,content_hash,status,created_at)
+		VALUES ('ev-purchase-return-old','purchase.returned','purchase-return-old','purchase',?,'2026-06-02','fp-invoice-discount','idem-purchase-return-old','hash-purchase-return-old','posted',?)`,now,now); err != nil {
+		t.Fatalf("cannot seed legacy purchase return event: %v",err)
+	}
 	if _, err := db.Exec(`INSERT INTO sales_returns
-		(id,original_sale_id,document_no,financial_date,fiscal_period_id,return_total,document_status,created_at)
-		VALUES ('sale-return-old','sale-old-inv','SR-OLD','2026-06-02','fp-invoice-discount',1023,'posted',?)`,now); err != nil {
+		(id,business_event_id,original_sale_id,document_no,financial_date,fiscal_period_id,return_total,document_status,created_at)
+		VALUES ('sale-return-old','ev-sale-return-old','sale-old-inv','SR-OLD','2026-06-02','fp-invoice-discount',1023,'posted',?)`,now); err != nil {
 		t.Fatalf("cannot seed legacy sale return: %v",err)
 	}
 	if _, err := db.Exec(`INSERT INTO sales_return_items
@@ -68,8 +78,8 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 	}
 
 	if _, err := db.Exec(`INSERT INTO purchase_returns
-		(id,original_purchase_id,document_no,financial_date,fiscal_period_id,return_total,document_status,created_at)
-		VALUES ('purchase-return-old','purchase-old-inv','PR-OLD','2026-06-02','fp-invoice-discount',1023,'posted',?)`,now); err != nil {
+		(id,business_event_id,original_purchase_id,document_no,financial_date,fiscal_period_id,return_total,document_status,created_at)
+		VALUES ('purchase-return-old','ev-purchase-return-old','purchase-old-inv','PR-OLD','2026-06-02','fp-invoice-discount',1023,'posted',?)`,now); err != nil {
 		t.Fatalf("cannot seed legacy purchase return: %v",err)
 	}
 	if _, err := db.Exec(`INSERT INTO purchase_return_items
