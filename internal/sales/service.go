@@ -432,14 +432,18 @@ func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
+		taxCfg, err := tax.Load(ctx, tx)
+		if err != nil { return err }
+		taxRateBP := int64(0)
+		if taxCfg.Enabled { taxRateBP = taxCfg.RateBP }
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, 'pending', 0, ?)`,
+			  line_discount, invoice_discount_allocated, tax_input, tax_rate_bp, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, NULL, 'pending', 0, ?)`,
 			ids.New("si"), saleID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, item.Tax,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, item.Tax, taxRateBP,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert sale item: %w", err)
@@ -477,16 +481,16 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 	if err := tx.QueryRowContext(ctx, `SELECT invoice_discount_total FROM sales WHERE id = ?`, saleID).Scan(&invoiceDiscount); err != nil {
 		return fmt.Errorf("cannot read invoice discount: %w", err)
 	}
-	type draftLine struct { id string; qty, price, lineDiscount, taxInput int64 }
+	type draftLine struct { id string; qty, price, lineDiscount, taxInput, taxRateBP int64 }
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, quantity, unit_price, line_discount, tax_input FROM sale_items WHERE sale_id = ? ORDER BY line_order`, saleID)
+		`SELECT id, quantity, unit_price, line_discount, tax_input, tax_rate_bp FROM sale_items WHERE sale_id = ? ORDER BY line_order`, saleID)
 	if err != nil { return fmt.Errorf("cannot read draft items: %w", err) }
 	var lines []draftLine
 	var weights []int64
 	var subtotal, lineDiscountTotal int64
 	for rows.Next() {
 		var l draftLine
-		if err := rows.Scan(&l.id, &l.qty, &l.price, &l.lineDiscount, &l.taxInput); err != nil { rows.Close(); return fmt.Errorf("cannot scan draft item: %w", err) }
+		if err := rows.Scan(&l.id, &l.qty, &l.price, &l.lineDiscount, &l.taxInput, &l.taxRateBP); err != nil { rows.Close(); return fmt.Errorf("cannot scan draft item: %w", err) }
 		gross, err := money.MulInt64(l.qty, l.price); if err != nil { rows.Close(); return err }
 		if gross < l.lineDiscount { rows.Close(); return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف سطر از مبلغ سطر بیشتر است") }
 		net := gross - l.lineDiscount
@@ -505,7 +509,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 		net := gross - l.lineDiscount
 		taxable := net - allocations[i]
 		var lineTax int64
-		if l.taxInput > 0 { lineTax, err = money.AdjustExplicitTax(l.taxInput, net, allocations[i]) } else { lineTax, err = tax.LineTax(0, taxable, taxCfg) }
+		if l.taxInput > 0 { lineTax, err = money.AdjustExplicitTax(l.taxInput, net, allocations[i]) } else { lineTax, err = tax.LineTax(0, taxable, tax.Config{Enabled: l.taxRateBP > 0, RateBP: l.taxRateBP}) }
 		if err != nil { return err }
 		lineTotal, addErr := money.AddInt64(taxable, lineTax); if addErr != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ نهایی سطر از محدوده مجاز بیشتر است") }
 		taxTotal, err = money.AddInt64(taxTotal, lineTax); if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات از محدوده مجاز بیشتر است") }
@@ -603,6 +607,10 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
 	}
 
+	taxCfg, err := tax.Load(ctx, tx)
+	if err != nil { return "", "", err }
+	taxRateBP := int64(0)
+	if taxCfg.Enabled { taxRateBP = taxCfg.RateBP }
 	for i, it := range req.Items {
 		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
 		if err != nil {
@@ -616,10 +624,10 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, 'pending', 0, ?)`,
+			  line_discount, invoice_discount_allocated, tax_input, tax_rate_bp, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, NULL, 'pending', 0, ?)`,
 			ids.New("si"), saleID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, taxRateBP, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert sale item: %w", err)
 		}
