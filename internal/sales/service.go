@@ -502,7 +502,6 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 	if len(lines) == 0 { return domainerrors.New(domainerrors.CodeValidationFailed, "پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید") }
 	allocations, err := money.AllocateProportionally(invoiceDiscount, weights)
 	if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف کل فاکتور از جمع خالص اقلام بیشتر است") }
-	taxCfg, err := tax.Load(ctx, tx); if err != nil { return err }
 	var taxTotal int64
 	for i, l := range lines {
 		gross, _ := money.MulInt64(l.qty, l.price)
