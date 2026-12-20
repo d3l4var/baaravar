@@ -17,18 +17,19 @@ func TestAllocateProportionallyUsesCumulativeRounding(t *testing.T) {
 }
 
 func TestAllocateProportionallyRejectsInvalidInputs(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		total int64
+	tests := []struct {
+		name    string
+		total   int64
 		weights []int64
 	}{
 		{name: "negative total", total: -1, weights: []int64{1}},
 		{name: "negative weight", total: 1, weights: []int64{1, -1}},
 		{name: "zero weight", total: 1, weights: []int64{0, 0}},
 		{name: "discount exceeds base", total: 3, weights: []int64{1, 1}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := AllocateProportionally(tc.total, tc.weights); err == nil {
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := AllocateProportionally(tt.total, tt.weights); err == nil {
 				t.Fatal("expected validation error")
 			}
 		})
@@ -53,12 +54,12 @@ func TestAdjustExplicitTax(t *testing.T) {
 	if got != 66 {
 		t.Fatalf("adjusted tax = %d, want 66", got)
 	}
+
 	unchanged, err := AdjustExplicitTax(100, 0, 0)
-	if err != nil || unchanged != 100 {
-		t.Fatalf("zero discount must preserve explicit tax: %d, %v", unchanged, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	zero, err := AdjustExplicitTax(100, 0, 0)
-	if err != nil || zero != 100 {
-		t.Fatalf("no discount must preserve explicit tax: %d, %v", zero, err)
+	if unchanged != 100 {
+		t.Fatalf("zero discount must preserve explicit tax: %d", unchanged)
 	}
 }
