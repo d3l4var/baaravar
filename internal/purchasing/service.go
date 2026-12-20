@@ -324,13 +324,18 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// مالیات برگشت دقیقاً از مالیات نهایی قلم مبدأ و با همان تخصیص تجمعی گرفته می‌شود.
+			taxShare, err := proportionalShare(lineTax, returned, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
-				  return_quantity, return_amount, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity, return_amount, return_tax, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
-				ri.Quantity, returnAmount, now); err != nil {
+				ri.Quantity, returnAmount, taxShare, now); err != nil {
 				return fmt.Errorf("cannot insert purchase return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
@@ -344,11 +349,6 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    "loc-main",
 				QuantityDelta: -ri.Quantity,
 			})
-			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی (تجمعی)
-			taxShare, err := proportionalShare(lineTax, returned, ri.Quantity, quantity)
-			if err != nil {
-				return err
-			}
 			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
 			if err != nil {
 				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات برگشت از محدوده مجاز بیشتر است")
