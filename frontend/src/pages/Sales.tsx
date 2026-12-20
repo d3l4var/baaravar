@@ -37,6 +37,13 @@ export default function Sales() {
   const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    if (cart.length === 0 && invoiceDiscount !== 0) {
+      setInvoiceDiscount(0)
+    }
+  }, [cart.length, invoiceDiscount])
+
+
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
   // مشتری برای فروش نسیه/جزئی؛ امکان ثبت سریع با شماره همراه
   const [customers, setCustomers] = useState<Contact[]>([])
