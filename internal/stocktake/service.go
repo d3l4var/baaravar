@@ -151,25 +151,32 @@ func (s *Service) SetCount(ctx context.Context, takeID, productID string, counte
 	if counted < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار شمارش‌شده نمی‌تواند منفی باشد")
 	}
-	var status string
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
-		if err == sql.ErrNoRows {
-			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
-		}
-		return fmt.Errorf("cannot load stocktake: %w", err)
-	}
-	if status != "draft" {
-		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
-			"شمارش قطعی‌شده قابل ویرایش نیست", status)
-	}
+	// شرط draft در خود UPDATE اعمال می‌شود تا بین بررسی وضعیت و نوشتن،
+	// قطعی‌سازی هم‌زمان نتواند سند را immutable کند و سپس ویرایش روی آن بنشیند.
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET counted_qty = ? WHERE stocktake_id = ? AND product_id = ?`,
-		counted, takeID, productID)
+		`UPDATE stocktake_items
+		    SET counted_qty = ?
+		  WHERE stocktake_id = ? AND product_id = ?
+		    AND EXISTS (SELECT 1 FROM stocktakes WHERE id = ? AND status = 'draft')`,
+		counted, takeID, productID, takeID)
 	if err != nil {
 		return fmt.Errorf("cannot update count: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return fmt.Errorf("cannot inspect count update: %w", rowsErr)
+	} else if n == 0 {
+		var status string
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
+			if err == sql.ErrNoRows {
+				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
+			}
+			return fmt.Errorf("cannot reload stocktake status: %w", err)
+		}
+		if status != "draft" {
+			return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+				"شمارش قطعی‌شده قابل ویرایش نیست", status)
+		}
 		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 			"این کالا در سند شمارش نیست", productID)
 	}
@@ -181,25 +188,32 @@ func (s *Service) SetUnitCost(ctx context.Context, takeID, productID string, cos
 	if cost < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
 	}
-	var status string
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
-		if err == sql.ErrNoRows {
-			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
-		}
-		return fmt.Errorf("cannot load stocktake: %w", err)
-	}
-	if status != "draft" {
-		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
-			"شمارش قطعی‌شده قابل ویرایش نیست", status)
-	}
+	// شرط draft در خود UPDATE اعمال می‌شود تا بین بررسی وضعیت و نوشتن،
+	// قطعی‌سازی هم‌زمان نتواند سند را immutable کند و سپس ویرایش روی آن بنشیند.
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET unit_cost = ? WHERE stocktake_id = ? AND product_id = ?`,
-		cost, takeID, productID)
+		`UPDATE stocktake_items
+		    SET unit_cost = ?
+		  WHERE stocktake_id = ? AND product_id = ?
+		    AND EXISTS (SELECT 1 FROM stocktakes WHERE id = ? AND status = 'draft')`,
+		cost, takeID, productID, takeID)
 	if err != nil {
 		return fmt.Errorf("cannot update unit cost: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return fmt.Errorf("cannot inspect unit cost update: %w", rowsErr)
+	} else if n == 0 {
+		var status string
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
+			if err == sql.ErrNoRows {
+				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
+			}
+			return fmt.Errorf("cannot reload stocktake status: %w", err)
+		}
+		if status != "draft" {
+			return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
+				"شمارش قطعی‌شده قابل ویرایش نیست", status)
+		}
 		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 			"این کالا در سند شمارش نیست", productID)
 	}
