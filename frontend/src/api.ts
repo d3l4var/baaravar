@@ -108,6 +108,20 @@ export interface SaleResult {
   provisional: boolean
 }
 
+export interface SaleReturnResult {
+  returnId: string
+  documentNo: string
+  returnTotal: number
+  recoveredCost: number
+}
+
+export interface PurchaseReturnResult {
+  returnId: string
+  documentNo: string
+  returnTotal: number
+  removedValue: number
+}
+
 export interface CashAccount {
   id: string
   name: string
@@ -798,6 +812,15 @@ export const api = {
     return request<SaleListItem[]>(`/api/sales${suffix ? `?${suffix}` : ''}`)
   },
   saleDetail: (saleId: string) => request<SaleDetail>(`/api/sales/${saleId}`),
+  saleReturn: (
+    saleId: string,
+    payload: {
+      financialDate: string
+      items: { saleItemId: string; quantity: number; qualityStatus: string }[]
+      notes?: string
+    },
+  ) =>
+    requestIdempotent<SaleReturnResult>('sale.return', `/api/sales/${saleId}/returns`, payload),
   purchasesList: (params: { from?: string; to?: string; q?: string; drafts?: boolean } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)
@@ -809,6 +832,15 @@ export const api = {
   },
   purchaseDetail: (purchaseId: string) =>
     request<PurchaseDetail>(`/api/purchases/${purchaseId}`),
+  purchaseReturn: (
+    purchaseId: string,
+    payload: {
+      financialDate: string
+      items: { purchaseItemId: string; quantity: number }[]
+      notes?: string
+    },
+  ) =>
+    requestIdempotent<PurchaseReturnResult>('purchase.return', `/api/purchases/${purchaseId}/returns`, payload),
   productSales: (params: { from?: string; to?: string } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)

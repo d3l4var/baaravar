@@ -1011,3 +1011,59 @@ test('اسکن بارکد با ارقام فارسی (کیبورد فارسی ب
   await expect(page.locator('table tbody tr').first()).toBeVisible()
   await expect(page.locator('.alert.error')).toHaveCount(0)
 })
+
+test('برگشت از فروش از جزئیات فاکتور', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+
+  const saleOk = page.locator('.alert.ok')
+  await expect(saleOk).toBeVisible()
+  const documentNo = (await saleOk.innerText()).match(/S-\d{4}-\d+/)?.[0]
+  expect(documentNo).toBeTruthy()
+
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  const row = page.locator('table tbody tr', { hasText: documentNo! })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await expect(page.locator('.print-area')).toBeVisible()
+
+  await page.getByRole('button', { name: 'برگشت از فروش' }).click()
+  await page.getByLabel(/مقدار برگشت/).first().fill('1')
+  await page.getByRole('button', { name: 'ثبت برگشت' }).click()
+
+  await expect(page.locator('.print-area .alert.ok')).toContainText('برگشت از فروش ثبت شد')
+  // قلم کامل برگشت خورده است: ستون «برگشتی» مقدار ۱ را نشان می‌دهد و دکمهٔ برگشت دیگر نیست
+  await expect(page.locator('.print-area table.inner tbody tr').first().locator('td').last()).toHaveText('1')
+  await expect(page.getByRole('button', { name: 'برگشت از فروش' })).toHaveCount(0)
+})
+
+test('برگشت به تأمین‌کننده از جزئیات فاکتور خرید', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'خرید' }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+  await page.locator('table tbody tr .numpad-input').first().fill('95000')
+  await page.getByRole('button', { name: 'ثبت خرید' }).click()
+
+  const purchaseOk = page.locator('.alert.ok')
+  await expect(purchaseOk).toBeVisible()
+  const documentNo = (await purchaseOk.innerText()).match(/P-\d{4}-\d+/)?.[0]
+  expect(documentNo).toBeTruthy()
+
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  await page.getByRole('button', { name: 'فاکتورهای خرید' }).click()
+  const row = page.locator('table tbody tr', { hasText: documentNo! })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await expect(page.locator('.print-area')).toBeVisible()
+
+  await page.getByRole('button', { name: 'برگشت به تأمین‌کننده' }).click()
+  await page.getByLabel(/مقدار برگشت/).first().fill('1')
+  await page.getByRole('button', { name: 'ثبت برگشت' }).click()
+
+  await expect(page.locator('.print-area .alert.ok')).toContainText('برگشت به تأمین‌کننده ثبت شد')
+  await expect(page.locator('.print-area table.inner tbody tr').first().locator('td').last()).toHaveText('1')
+})
