@@ -432,24 +432,14 @@ func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineNet := lineGross - item.LineDiscount
-		taxCfg, err := tax.Load(ctx, tx)
-		if err != nil {
-			return err
-		}
-		lineTax, err := tax.LineTax(item.Tax, lineNet, taxCfg)
-		if err != nil {
-			return err
-		}
-		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', 0, ?)`,
+			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, 'pending', 0, ?)`,
 			ids.New("si"), saleID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTax, lineTotal,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, item.Tax,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert sale item: %w", err)
@@ -603,11 +593,11 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sales
 		 (id, document_no, business_event_id, customer_id, financial_date, fiscal_period_id,
-		  subtotal, discount_total, tax_total, total, paid_total, due_total,
+		  subtotal, discount_total, invoice_discount_total, tax_total, total, paid_total, due_total,
 		  document_status, payment_status, revenue_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
+		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
 		saleID, docNo, nullString(req.CustomerID), req.FinancialDate, period.ID,
-		totals.subtotal, totals.discount, totals.total, req.PaidTotal, totals.due,
+		totals.subtotal, totals.discount, req.InvoiceDiscountTotal, totals.total, req.PaidTotal, totals.due,
 		paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
@@ -640,10 +630,10 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', 0, ?)`,
+			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, NULL, 'pending', 0, ?)`,
 			ids.New("si"), saleID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTax, lineTotal, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert sale item: %w", err)
 		}
