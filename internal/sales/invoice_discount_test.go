@@ -215,3 +215,28 @@ func TestSaleInvoiceDiscountAdjustsExplicitTaxAndReturnsUseStoredTax(t *testing.
 			lineTax, lineTotal)
 	}
 }
+
+	withInvoiceDiscount, err := svc.Post(ctx, sales.SaleRequest{
+		FinancialDate:        testsupport.FinancialDate,
+		InvoiceDiscountTotal: 100,
+		Items: []sales.Item{
+			{ProductID: productID, Quantity: 1, UnitPrice: 100000, LineDiscount: 100000, Tax: 77},
+			{ProductID: productID, Quantity: 1, UnitPrice: 100000},
+		},
+		PaidTotal: 99900,
+	})
+	if err != nil {
+		t.Fatalf("discounted invoice with zero-net explicit-tax line failed: %v", err)
+	}
+	var zeroLineTax, zeroLineAllocation int64
+	if err := db.QueryRow(
+		`SELECT line_tax, invoice_discount_allocated FROM sale_items
+			 WHERE sale_id = ? ORDER BY line_order LIMIT 1`, withInvoiceDiscount.SaleID,
+	).Scan(&zeroLineTax, &zeroLineAllocation); err != nil {
+		t.Fatal(err)
+	}
+	if zeroLineTax != 0 || zeroLineAllocation != 0 {
+		t.Fatalf("zero-net line on discounted invoice tax/allocation = %d/%d, want 0/0",
+			zeroLineTax, zeroLineAllocation)
+	}
+}
