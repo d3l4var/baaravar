@@ -758,9 +758,9 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
+			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
 			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTax, lineTotal,
 			time.Now().UTC().UnixMilli(),
@@ -1000,45 +1000,17 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO purchases
 		 (id, document_no, business_event_id, supplier_id, financial_date, receipt_date,
-		  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
+		  fiscal_period_id, subtotal, discount_total, invoice_discount_total, tax_deductible, tax_nondeductible,
 		  landed_cost_total, total, paid_total, due_total, invoice_status, receipt_status,
 		  payment_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
+		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
 		purchaseID, docNo, req.SupplierID, req.FinancialDate, period.ID,
-		totals.subtotal, totals.discount, req.LandedCost, totals.total, req.PaidTotal, totals.due,
+		totals.subtotal, totals.discount, req.InvoiceDiscountTotal, req.LandedCost, totals.total, req.PaidTotal, totals.due,
 		paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
 	}
 
-	taxCfg, err := tax.Load(ctx, tx)
-	if err != nil {
-		return "", "", err
-	}
-	for i, it := range req.Items {
-		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
-		if err != nil {
-			return "", "", err
-		}
-		unit, err := s.resolveUnit(ctx, tx, it.ProductID, it.ProductUnitID, it.Quantity)
-		if err != nil {
-			return "", "", err
-		}
-		lineGross, err := money.MulInt64(it.Quantity, it.UnitPrice)
-		if err != nil {
-			return "", "", err
-		}
-		lineNet := lineGross - it.LineDiscount
-		lineTax, err := tax.LineTax(it.Tax, lineNet, taxCfg)
-		if err != nil {
-			return "", "", err
-		}
-		lineTotalValue, err := money.Money(lineNet).Add(money.Money(lineTax))
-		if err != nil {
-			return "", "", domainerrors.New(domainerrors.CodeValidationFailed,
-				"مبلغ سطر فاکتور از محدوده مجاز بیشتر است")
-		}
-		lineTotal := int64(lineTotalValue)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
@@ -1047,7 +1019,7 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 			  returned_quantity, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTax, lineTotal, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert purchase item: %w", err)
 		}
