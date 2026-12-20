@@ -319,8 +319,13 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return domainerrors.New(domainerrors.CodeValidationFailed,
 					"مقدار برگشت باید مثبت باشد")
 			}
-			if returned+ri.Quantity > quantity {
-				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, returned+ri.Quantity)
+			newReturned, addErr := money.AddInt64(returned, ri.Quantity)
+			if addErr != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+			}
+			if newReturned > quantity {
+				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, newReturned)
 			}
 
 			issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
@@ -365,9 +370,18 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
-			returnTaxTotal += taxShare
-			returnTotal += returnAmount
-			removedTotal += issue.Amount
+			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات برگشت از محدوده مجاز بیشتر است")
+			}
+			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ برگشت از محدوده مجاز بیشتر است")
+			}
+			removedTotal, err = money.AddInt64(removedTotal, issue.Amount)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع بهای خروج انبار از محدوده مجاز بیشتر است")
+			}
 		}
 
 		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
