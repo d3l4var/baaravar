@@ -1434,7 +1434,11 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 		}
 		// ارزش کل قلم = مبلغ خالص کالا (بدون مالیات) + سهم هزینه جانبی.
 		// مالیات ورودی به ۲۲۰۰ می‌رود و نباید بهای تمام‌شده انبار را بالا ببرد.
-		it.totalValue = lineTotal - lineTax + landedShare
+		it.totalValue, err = money.AddInt64(lineTotal-lineTax, landedShare)
+		if err != nil {
+			return nil, domainerrors.New(domainerrors.CodeValidationFailed,
+				"ارزش بهای تمام‌شده قلم از محدوده مجاز بیشتر است")
+		}
 		it.unitCost = unitPrice
 		if lineDiscount > 0 || it.invoiceDiscountAllocated > 0 || landedShare > 0 {
 			it.unitCost = it.totalValue / it.quantity
