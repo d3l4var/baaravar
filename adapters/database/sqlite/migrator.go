@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	modernsqlite "modernc.org/sqlite"
+	_ "modernc.org/sqlite"
 )
 
 // Connector اتصال به SQLite با PRAGMA های مناسب
