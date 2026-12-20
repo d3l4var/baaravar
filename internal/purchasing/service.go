@@ -745,7 +745,7 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
 			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
 			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, item.Tax,
 			time.Now().UTC().UnixMilli(),
@@ -1002,7 +1002,7 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
 			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
 			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, now,
 		); err != nil {
