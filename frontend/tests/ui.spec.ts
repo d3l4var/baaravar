@@ -1097,3 +1097,54 @@ test('ساخت و ویرایش دوره مالی سفارشی از تنظیما�
   await expect(periodPanel.locator('.alert.ok')).toContainText('ویرایش شد')
   await expect(periodPanel.locator('tbody tr', { hasText: `${name} ویرایش‌شده` })).toHaveCount(1)
 })
+
+test('تخفیف کل فاکتور در فروش اعمال و ثبت می‌شود', async ({ page }) => {
+  const disable = await page.request.put('/api/settings', {
+    data: { category: 'tax', key: 'enabled', value: '0' },
+  })
+  expect(disable.ok()).toBeTruthy()
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  const discountField = page.locator('.numpad-field', { hasText: 'تخفیف کل فاکتور' }).locator('input')
+  await discountField.fill('10000')
+  await discountField.blur()
+  await page.waitForTimeout(300)
+
+  await expect(page.locator('.totals')).toContainText('مبلغ کالا پس از تخفیف کل')
+  await expect(page.locator('.totals')).toContainText('90٬000')
+  await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('90٬000')
+})
+
+test('پیش‌نمایش مالیات بعد از تخفیف فاکتور', async ({ page }) => {
+  const enable = await page.request.put('/api/settings', {
+    data: { category: 'tax', key: 'enabled', value: '1' },
+  })
+  expect(enable.ok()).toBeTruthy()
+  try {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'فروش' }).click()
+    await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+    await page.getByRole('button', { name: 'افزودن' }).click()
+
+    const discountField = page.locator('.numpad-field', { hasText: 'تخفیف کل فاکتور' }).locator('input')
+    await discountField.fill('10000')
+    await discountField.blur()
+    await page.waitForTimeout(300)
+
+    // 100,000 − 10,000 = 90,000؛ مالیات ۹٪ = 8,100؛ مبلغ کل = 98,100
+    await expect(page.locator('.totals')).toContainText('مالیات')
+    await expect(page.locator('.totals')).toContainText('8٬100')
+    await expect(page.locator('.totals')).toContainText('98٬100')
+
+    await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
+    await expect(page.locator('.alert.ok')).toContainText('98٬100')
+  } finally {
+    await page.request.put('/api/settings', {
+      data: { category: 'tax', key: 'enabled', value: '0' },
+    })
+  }
+})

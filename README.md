@@ -173,7 +173,7 @@ tests/                     آزمون‌های سناریوی واقعی و مر
 
 ```bash
 go test -race -count=1 -timeout 30m ./...   # ۲۱ پکیج، شامل آزمون‌های مرور و سناریو
-cd frontend && npx playwright test # ۵۲ آزمون مرورگری روی UI واقعی
+cd frontend && npx playwright test # ۵۴ آزمون مرورگری روی UI واقعی
 ./bin/baravar health-check        # بررسی یکپارچگی داده روی دیتابیس
 ```
 

@@ -96,7 +96,7 @@
 
 | قابلیت | وضعیت واقعی | شاهد |
 |--------|--------------|------|
-| تخفیف سطح فاکتور (فروش/خرید) | ✅ پیاده و آزمون‌شده | Migration 0051، `money.AllocateProportionally`، UI فروش/خرید، `TestSaleInvoiceDiscountAllocationAndTaxReconciliation` |
+| تخفیف سطح فاکتور (فروش/خرید) | ✅ پیاده و آزمون‌شده | Migration 0051، `money.AllocateProportionally`، UI فروش/خرید، دو آزمون E2E (تخفیف و پیش‌نمایش مالیات)، `TestSaleInvoiceDiscountAllocationAndTaxReconciliation` |
 | هزینهٔ جانبی خرید (سرشکن) | ✅ پیاده | `purchase_items.landed_cost_allocated`، برگشت خرید سهم آن را هم برمی‌گرداند (Migration 0053) |
 | مالیات فروش/خرید + برگشت مالیات | ✅ پیاده | Migration 0050/0052، `return_tax`، گزارش‌های سود بدون مالیات |
 | صورت جریان نقدی | ✅ پیاده | `reporting.CashFlow` + صفحه گزارش‌ها |
