@@ -39,13 +39,13 @@ type Item struct {
 
 // SaleRequest درخواست ثبت یا پیش‌نویس فروش
 type SaleRequest struct {
-	InvoiceDiscountTotal int64 // تخفیف کل فاکتور، پیش از مالیات
-	CustomerID     string // برای فروش نسیه الزامی است
-	FinancialDate  string // ISO-8601 میلادی
-	Items          []Item
-	PaidTotal      int64 // مبلغ دریافتی هم‌زمان با فروش
-	Notes          string
-	IdempotencyKey string // اختیاری؛ پیش‌فرض از شناسه سند ساخته می‌شود
+	InvoiceDiscountTotal int64  // تخفیف کل فاکتور، پیش از مالیات
+	CustomerID           string // برای فروش نسیه الزامی است
+	FinancialDate        string // ISO-8601 میلادی
+	Items                []Item
+	PaidTotal            int64  // مبلغ دریافتی هم‌زمان با فروش
+	Notes                string
+	IdempotencyKey       string // اختیاری؛ پیش‌فرض از شناسه سند ساخته می‌شود
 }
 
 // Result نتیجه ثبت فروش
@@ -510,7 +510,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 	}
 
 	type draftLine struct {
-		id                                                string
+		id                                           string
 		qty, price, lineDiscount, taxInput, taxRateBP int64
 	}
 	rows, err := tx.QueryContext(ctx,
