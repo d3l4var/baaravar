@@ -156,7 +156,6 @@ func TestReturnTaxAllocationKeepsNetRevenueExact(t *testing.T) {
 	}
 }
 
-
 // REP-003: monthly gross profit must recognize a return in the return's
 // financial month, not leave the original sale's margin untouched.
 func TestMonthlySalesReflectReturnsInReturnMonth(t *testing.T) {
@@ -171,15 +170,16 @@ func TestMonthlySalesReflectReturnsInReturnMonth(t *testing.T) {
 	productID := testsupport.CreateProduct(t, db, "SKU-MONTH-RETURN", "کالای برگشتی ماهانه", costing.MethodMovingAverage)
 	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
 	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
-		SupplierID: supplierID, FinancialDate: "2026-06-15",
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
+		SupplierID:    supplierID,
+		FinancialDate: "2026-06-15",
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
 	}); err != nil {
 		t.Fatalf("purchase failed: %v", err)
 	}
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		FinancialDate: "2026-06-15",
-		Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000}},
-		PaidTotal: 327000,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000}},
+		PaidTotal:     327000,
 	})
 	if err != nil {
 		t.Fatalf("sale failed: %v", err)
@@ -189,8 +189,9 @@ func TestMonthlySalesReflectReturnsInReturnMonth(t *testing.T) {
 		t.Fatalf("cannot find sale item: %v", err)
 	}
 	if _, err := sales.New(db).Return(ctx, sales.ReturnRequest{
-		SaleID: sale.SaleID, FinancialDate: "2026-07-01",
-		Items: []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
+		SaleID:        sale.SaleID,
+		FinancialDate: "2026-07-01",
+		Items:         []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
 	}); err != nil {
 		t.Fatalf("return failed: %v", err)
 	}
