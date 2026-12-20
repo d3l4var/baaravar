@@ -276,9 +276,32 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot insert purchase return: %w", err)
 		}
 
+		// Aggregate repeated purchase-item IDs before validation and allocation.
+		// Otherwise each duplicate line would read the same pre-update returned
+		// quantity and could bypass the original-quantity ceiling.
+		aggregatedItems := make([]ReturnItem, 0, len(req.Items))
+		itemIndexes := make(map[string]int, len(req.Items))
+		for _, item := range req.Items {
+			if item.PurchaseItemID == "" || item.Quantity <= 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"قلم و مقدار مثبت برای برگشت الزامی است")
+			}
+			if index, exists := itemIndexes[item.PurchaseItemID]; exists {
+				totalQuantity, addErr := money.AddInt64(aggregatedItems[index].Quantity, item.Quantity)
+				if addErr != nil {
+					return domainerrors.New(domainerrors.CodeValidationFailed,
+						"مقدار تجمیعی برگشت از محدوده مجاز بیشتر است")
+				}
+				aggregatedItems[index].Quantity = totalQuantity
+				continue
+			}
+			itemIndexes[item.PurchaseItemID] = len(aggregatedItems)
+			aggregatedItems = append(aggregatedItems, item)
+		}
+
 		var returnTotal, removedTotal, returnTaxTotal int64
-		stockLines := make([]inventory.Line, 0, len(req.Items))
-		for _, ri := range req.Items {
+		stockLines := make([]inventory.Line, 0, len(aggregatedItems))
+		for _, ri := range aggregatedItems {
 			var productID string
 			var quantity, returned, lineTotal, lineTax int64
 			if err := tx.QueryRowContext(ctx,
