@@ -180,8 +180,13 @@ func (s *Service) CloseWithKey(ctx context.Context, periodID, reason, user, idem
 					"جمع بستانکار سند اختتامیه از محدوده مجاز بیشتر است")
 			}
 		} else {
-			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Debit: -a.net})
-			debitTotal, err = money.AddInt64(debitTotal, -a.net)
+			absNet, absErr := money.Money(a.net).AbsChecked()
+			if absErr != nil {
+				return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+					"مانده یکی از حساب‌های سود و زیان از محدوده مجاز بیشتر است")
+			}
+			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Debit: int64(absNet)})
+			debitTotal, err = money.AddInt64(debitTotal, int64(absNet))
 			if err != nil {
 				return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
 					"جمع بدهکار سند اختتامیه از محدوده مجاز بیشتر است")
@@ -198,7 +203,12 @@ func (s *Service) CloseWithKey(ctx context.Context, periodID, reason, user, idem
 	if netProfit > 0 {
 		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Credit: netProfit})
 	} else if netProfit < 0 {
-		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Debit: -netProfit})
+		loss, absErr := money.Money(netProfit).AbsChecked()
+		if absErr != nil {
+			return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"زیان دوره از محدوده مجاز بیشتر است")
+		}
+		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Debit: int64(loss)})
 	}
 
 	// هر چرخه بستن (بستن، بازگشایی، بستن دوباره) سند اختتامیه مستقل دارد؛
