@@ -1306,6 +1306,7 @@ type itemPayload struct {
 type saleDraftPayload struct {
 	CustomerID    string        `json:"customerId"`
 	FinancialDate string        `json:"financialDate"`
+	InvoiceDiscountTotal int64  `json:"invoiceDiscountTotal"`
 	Items         []itemPayload `json:"items"`
 	PaidTotal     int64         `json:"paidTotal"`
 	Notes         string        `json:"notes"`
@@ -1330,6 +1331,7 @@ func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	id, docNo, err := s.sales.CreateDraft(r.Context(), sales.SaleRequest{
 		CustomerID: payload.CustomerID, FinancialDate: payload.FinancialDate,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
 		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
 	if err != nil {
@@ -1550,6 +1552,7 @@ func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
 type purchaseDraftPayload struct {
 	SupplierID    string        `json:"supplierId"`
 	FinancialDate string        `json:"financialDate"`
+	InvoiceDiscountTotal int64  `json:"invoiceDiscountTotal"`
 	Items         []itemPayload `json:"items"`
 	LandedCost    int64         `json:"landedCost"`
 	PaidTotal     int64         `json:"paidTotal"`
@@ -1570,6 +1573,7 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 	}
 	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
 		Items: items, LandedCost: payload.LandedCost,
 		PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
