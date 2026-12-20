@@ -77,3 +77,8 @@ UPDATE sales_return_items
          FROM ordered o
         WHERE o.id = sales_return_items.id
    );
+
+-- نرخ مالیات خودکار هر سطر به‌عنوان Snapshot نگهداری می‌شود تا تغییر تنظیمات
+-- مالیاتی بعدی، پیش‌نویس قبلی را هنگام افزودن/حذف قلم به‌طور ناخواسته تغییر ندهد.
+ALTER TABLE sale_items ADD COLUMN tax_rate_bp INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE purchase_items ADD COLUMN tax_rate_bp INTEGER NOT NULL DEFAULT 0;
