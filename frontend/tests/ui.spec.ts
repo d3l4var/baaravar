@@ -910,6 +910,9 @@ test('تسویه بدهی قبلی مشتری همراه فاکتور جدید',
   await quick.getByPlaceholder('نام مشتری').fill(customerName)
   await quick.getByPlaceholder('شماره همراه').fill('09123334444')
   await quick.getByRole('button', { name: 'ثبت و انتخاب' }).click()
+  // ثبت سریع مشتری ناهمگام است؛ تا بسته‌شدن فرم و انتخاب مشتری صبر می‌کنیم
+  await expect(page.locator('.alert.ok')).toContainText(customerName)
+  await expect(quick).toHaveCount(0)
   await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
   await expect(page.locator('.alert.ok')).toContainText('S-', { timeout: 15000 })
 
