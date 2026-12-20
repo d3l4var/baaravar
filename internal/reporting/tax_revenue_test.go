@@ -155,3 +155,64 @@ func TestReturnTaxAllocationKeepsNetRevenueExact(t *testing.T) {
 		t.Fatalf("after full return gross profit = %d, want 0", byProduct[0].GrossProfit)
 	}
 }
+
+
+// REP-003: monthly gross profit must recognize a return in the return's
+// financial month, not leave the original sale's margin untouched.
+func TestMonthlySalesReflectReturnsInReturnMonth(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec(`UPDATE settings SET value = '1' WHERE category = 'tax' AND key = 'enabled'`); err != nil {
+		t.Fatalf("cannot enable tax: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE settings SET value = '900' WHERE category = 'tax' AND key = 'rate_bp'`); err != nil {
+		t.Fatalf("cannot set tax rate: %v", err)
+	}
+	productID := testsupport.CreateProduct(t, db, "SKU-MONTH-RETURN", "کالای برگشتی ماهانه", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID: supplierID, FinancialDate: "2026-06-15",
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
+	}); err != nil {
+		t.Fatalf("purchase failed: %v", err)
+	}
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		FinancialDate: "2026-06-15",
+		Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000}},
+		PaidTotal: 327000,
+	})
+	if err != nil {
+		t.Fatalf("sale failed: %v", err)
+	}
+	var saleItemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&saleItemID); err != nil {
+		t.Fatalf("cannot find sale item: %v", err)
+	}
+	if _, err := sales.New(db).Return(ctx, sales.ReturnRequest{
+		SaleID: sale.SaleID, FinancialDate: "2026-07-01",
+		Items: []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
+	}); err != nil {
+		t.Fatalf("return failed: %v", err)
+	}
+
+	monthly, err := reporting.New(db).MonthlySales(ctx, testsupport.OpenDate, testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("MonthlySales failed: %v", err)
+	}
+	byKey := make(map[string]reporting.MonthRow, len(monthly))
+	for _, row := range monthly {
+		byKey[row.Key] = row
+	}
+	if len(byKey) != 2 {
+		t.Fatalf("expected sale and return in two distinct months, got %+v", monthly)
+	}
+	// 2026-06-15 belongs to 1405/03; 2026-07-01 belongs to 1405/04.
+	saleMonth, ok := byKey["1405/03"]
+	if !ok || saleMonth.Revenue != 300000 || saleMonth.COGS != 240000 || saleMonth.GrossProfit != 60000 || saleMonth.Count != 1 {
+		t.Fatalf("sale month incorrect: %+v", saleMonth)
+	}
+	returnMonth, ok := byKey["1405/04"]
+	if !ok || returnMonth.Revenue != -100000 || returnMonth.COGS != -80000 || returnMonth.GrossProfit != -20000 || returnMonth.Count != 0 {
+		t.Fatalf("return month incorrect: %+v", returnMonth)
+	}
+}
