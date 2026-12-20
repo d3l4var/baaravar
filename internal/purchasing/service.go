@@ -966,13 +966,9 @@ func (s *Service) DeleteDraft(ctx context.Context, purchaseID string) error {
 
 func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseRequest, totals purchaseTotals) (string, string, error) {
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
-	if err != nil {
-		return "", "", err
-	}
+	if err != nil { return "", "", err }
 	docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
-	if err != nil {
-		return "", "", err
-	}
+	if err != nil { return "", "", err }
 
 	purchaseID := ids.New("pur")
 	now := time.Now().UTC().UnixMilli()
@@ -997,23 +993,30 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
 	}
 
+	taxCfg, err := tax.Load(ctx, tx)
+	if err != nil { return "", "", err }
+	taxRateBP := int64(0)
+	if taxCfg.Enabled { taxRateBP = taxCfg.RateBP }
+	for i, it := range req.Items {
+		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
+		if err != nil { return "", "", err }
+		unit, err := s.resolveUnit(ctx, tx, it.ProductID, it.ProductUnitID, it.Quantity)
+		if err != nil { return "", "", err }
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, landed_cost_allocated, received_quantity,
-			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, 0, ?)`,
+			  line_discount, invoice_discount_allocated, tax_input, tax_rate_bp, line_tax, line_total,
+			  landed_cost_allocated, received_quantity, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, taxRateBP, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert purchase item: %w", err)
 		}
 	}
-	// بازمحاسبه جمع‌ها و سرشکن هزینه جانبی پس از درج اقلام
-	if err := s.recomputeDraft(ctx, tx, purchaseID); err != nil {
-		return "", "", err
-	}
+	// Recompute item allocations/tax first, then allocate landed cost over discounted net values.
+	if err := s.recomputeDraft(ctx, tx, purchaseID); err != nil { return "", "", err }
 	return purchaseID, docNo, nil
 }
 
