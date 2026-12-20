@@ -1151,3 +1151,36 @@ test('پیش‌نمایش مالیات بعد از تخفیف فاکتور', asy
     })
   }
 })
+
+test('مغایرت‌گیری صورت‌حساب بانکی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک', exact: true }).click()
+
+  // انتقال مبلغ یکتا به حساب بانکی تا در صورت‌حساب قابل تطبیق باشد
+  const movePanel = page.locator('section.panel:not(.page-help)', { hasText: 'انتقال و تسویه کارت‌خوان' })
+  const selects = movePanel.locator('select')
+  await selects.nth(0).selectOption({ label: 'صندوق فروش' })
+  await selects.nth(1).selectOption({ label: 'حساب بانکی اصلی' })
+  await movePanel.getByLabel('مبلغ انتقال').fill('12345')
+  await movePanel.getByRole('button', { name: 'ثبت', exact: true }).click()
+  await expect(movePanel.locator('.alert.ok')).toContainText('انتقال')
+
+  const today = await page.evaluate(() => {
+    const d = new Date()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${d.getFullYear()}-${m}-${day}`
+  })
+
+  const recPanel = page.locator('section.panel:not(.page-help)', { hasText: 'مغایرت‌گیری بانکی' })
+  await recPanel.getByLabel('حساب مغایرت‌گیری').selectOption({ label: 'حساب بانکی اصلی' })
+  await recPanel.getByLabel('ردیف‌های صورت‌حساب').fill(`${today},12345,انتقال آزمون مغایرت`)
+  await recPanel.getByRole('button', { name: 'تطبیق صورت‌حساب' }).click()
+
+  await expect(recPanel.locator('.alert.error')).toHaveCount(0)
+  await expect(recPanel.locator('.totals')).toContainText('تطبیق‌خورده: 1')
+  await expect(recPanel.locator('.totals')).toContainText('فقط صورت‌حساب: 0')
+  const matchedTable = recPanel.locator('table.inner').first()
+  await expect(matchedTable).toContainText('انتقال آزمون مغایرت')
+  await expect(matchedTable).toContainText('12٬345')
+})

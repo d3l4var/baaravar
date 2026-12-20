@@ -33,6 +33,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/reconcile"
 	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
 	"github.com/d3l4var/baaravar/internal/settings"
@@ -204,6 +205,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/cash/accounts/{id}", s.handleUpdateCashAccount)
 	mux.HandleFunc("DELETE /api/cash/accounts/{id}", s.handleDeleteCashAccount)
 	mux.HandleFunc("POST /api/cash/accounts/{id}/balance", s.handleAdjustCashBalance)
+	mux.HandleFunc("POST /api/cash/accounts/{id}/reconcile", s.handleReconcileAccount)
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
 	mux.HandleFunc("POST /api/cash/transfers", s.handleTransfer)
@@ -941,6 +943,19 @@ func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleReconcileAccount(w http.ResponseWriter, r *http.Request) {
+	var payload reconcile.Request
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := reconcile.New(s.db).Reconcile(r.Context(), r.PathValue("id"), payload)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request) {
