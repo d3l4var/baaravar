@@ -825,3 +825,128 @@ func TestLedgerSubledgerReconciliation(t *testing.T) {
 
 	assertCoreInvariants(t, db)
 }
+
+// AUDIT-013: return tax stored on return items (sales and purchase) reconciles
+// with the ledger tax account and with sales reports, including invoice-level
+// discount and tax computed after discount allocation.
+func TestReturnTaxReconcilesWithLedgerAndReports(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	for _, kv := range [][2]string{{"enabled", "1"}, {"rate_bp", "900"}} {
+		if _, err := db.Exec(
+			`INSERT INTO settings (id, category, key, value, created_at, updated_at)
+			 VALUES (?, 'tax', ?, ?, 1, 1)
+			 ON CONFLICT(category, key) DO UPDATE SET value = excluded.value`,
+			"audit-tax-"+kv[0], kv[0], kv[1]); err != nil {
+			t.Fatalf("cannot enable tax: %v", err)
+		}
+	}
+	productID := testsupport.CreateProduct(t, db, "SKU-AUD-TAX", "کالای مالیاتی", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده مالیاتی")
+	customerID := testsupport.CreateCustomer(t, db, "مشتری مالیاتی")
+
+	// خرید نسیه ۱۰ عدد ۸۰٬۰۰۰ + ۹٪ مالیات = ۸۷۲٬۰۰۰
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID:    supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
+	}); err != nil {
+		t.Fatalf("purchase failed: %v", err)
+	}
+	var purchaseID, purchaseItemID string
+	if err := db.QueryRow(`SELECT id FROM purchases ORDER BY created_at LIMIT 1`).Scan(&purchaseID); err != nil {
+		t.Fatalf("cannot find purchase: %v", err)
+	}
+	if err := db.QueryRow(`SELECT id FROM purchase_items WHERE purchase_id = ?`, purchaseID).Scan(&purchaseItemID); err != nil {
+		t.Fatalf("cannot find purchase item: %v", err)
+	}
+	// برگشت ۲ عدد به تأمین‌کننده
+	if _, err := purchasing.New(db).Return(ctx, purchasing.ReturnRequest{
+		IdempotencyKey: "audit-pret-1",
+		PurchaseID:     purchaseID,
+		FinancialDate:  testsupport.FinancialDate,
+		Items:          []purchasing.ReturnItem{{PurchaseItemID: purchaseItemID, Quantity: 2}},
+	}); err != nil {
+		t.Fatalf("purchase return failed: %v", err)
+	}
+	var purchaseReturnTax int64
+	if err := db.QueryRow(`SELECT return_tax FROM purchase_return_items`).Scan(&purchaseReturnTax); err != nil {
+		t.Fatalf("cannot read purchase return tax: %v", err)
+	}
+	if purchaseReturnTax != 14400 {
+		t.Fatalf("purchase return tax = %d, want 14400", purchaseReturnTax)
+	}
+
+	// فروش نقدی ۳ عدد ۱۰۰٬۰۰۰ با تخفیف کل ۱۰۰ و مالیات ۹٪ پس از تخفیف
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID:           customerID,
+		FinancialDate:        testsupport.FinancialDate,
+		InvoiceDiscountTotal: 100,
+		Items:                []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000}},
+		PaidTotal:            326891,
+	})
+	if err != nil {
+		t.Fatalf("sale failed: %v", err)
+	}
+	var saleItemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&saleItemID); err != nil {
+		t.Fatalf("cannot find sale item: %v", err)
+	}
+	// برگشت ۱ عدد از فروش
+	if _, err := sales.New(db).Return(ctx, sales.ReturnRequest{
+		IdempotencyKey: "audit-sret-1",
+		SaleID:         sale.SaleID,
+		FinancialDate:  testsupport.FinancialDate,
+		Items:          []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
+	}); err != nil {
+		t.Fatalf("sale return failed: %v", err)
+	}
+	var saleReturnTax, saleReturnAmount int64
+	if err := db.QueryRow(`SELECT return_tax, return_amount FROM sales_return_items`).Scan(&saleReturnTax, &saleReturnAmount); err != nil {
+		t.Fatalf("cannot read sale return: %v", err)
+	}
+	// taxable = 300000 − 100 = 299900 → tax = 26991؛ برگشت یک‌سوم: floor(26991/3) = 8997
+	if saleReturnTax != 8997 {
+		t.Fatalf("sale return tax = %d, want 8997", saleReturnTax)
+	}
+
+	// حساب مالیات ۲۲۰۰: +۷۲۰۰۰ خرید −۱۴۴۰۰ برگشت خرید −۲۶۹۹۱ فروش +۸۹۹۷ برگشت فروش
+	if got := ledgerBalance(t, db, "2200"); got != 39606 {
+		t.Fatalf("tax account 2200 = %d, want 39606", got)
+	}
+	if got := ledgerBalance(t, db, "2101"); got != -(872000 - 174400) {
+		t.Fatalf("payables 2101 = %d, want %d", got, -(872000 - 174400))
+	}
+	// ۸۰۰٬۰۰۰ خرید − ۱۶۰٬۰۰۰ برگشت خرید − ۲۴۰٬۰۰۰ بهای فروش + ۸۰٬۰۰۰ برگشت فروش
+	if got := ledgerBalance(t, db, "1301"); got != 480000 {
+		t.Fatalf("inventory 1301 = %d, want 480000", got)
+	}
+	if got := ledgerBalance(t, db, "4102"); got != 100 {
+		t.Fatalf("sales discount 4102 = %d, want 100", got)
+	}
+
+	// گزارش کالا باید برگشت خالص بدون مالیات (return_amount − return_tax) را نشان دهد.
+	byProduct, err := reporting.New(db).SalesByProduct(ctx, testsupport.OpenDate, testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("SalesByProduct failed: %v", err)
+	}
+	if len(byProduct) != 1 {
+		t.Fatalf("expected 1 product row, got %d", len(byProduct))
+	}
+	row := byProduct[0]
+	if row.Revenue != 299900 || row.Returns != saleReturnAmount-saleReturnTax {
+		t.Fatalf("product report revenue/returns = %d/%d, want 299900/%d", row.Revenue, row.Returns, saleReturnAmount-saleReturnTax)
+	}
+	if row.NetRevenue != 299900-(saleReturnAmount-saleReturnTax) {
+		t.Fatalf("net revenue = %d, want %d", row.NetRevenue, 299900-(saleReturnAmount-saleReturnTax))
+	}
+	pnl, err := reporting.New(db).ProfitAndLoss(ctx, testsupport.OpenDate, testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("ProfitAndLoss failed: %v", err)
+	}
+	if pnl.NetRevenue != row.NetRevenue || pnl.GrossProfit != row.GrossProfit {
+		t.Fatalf("P&L net/gross = %d/%d, product report = %d/%d",
+			pnl.NetRevenue, pnl.GrossProfit, row.NetRevenue, row.GrossProfit)
+	}
+	assertCoreInvariants(t, db)
+}

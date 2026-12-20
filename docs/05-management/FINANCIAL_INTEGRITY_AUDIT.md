@@ -101,3 +101,12 @@
 6. Upgrade from migration 0050 preserves historical invoice values and backfills return-tax allocations without changing prior accounting entries.
 
 Automated tests have been added for the shared allocation helper, sales/purchase tax and ledger behavior, discounted returns, and migration from version 0050. This audit remains **open** until the full Go race suite, frontend E2E, desktop smoke, Linux package workflow, and any reported failures have been reviewed.
+
+## AUDIT-013 — Exact integer math in return-tax backfill
+
+- **Finding:** Migrations 0050/0051 recomputed historical `return_tax` with SQLite `line_tax * cum_qty / quantity`; when the intermediate product overflows int64, SQLite may switch to REAL arithmetic and store a rounded value.
+- **Fix:** `adapters/database/sqlite/integer_math.go` registers the deterministic SQLite scalar function `baravar_mul_div_floor(a, b, c)` implemented with `math/big` (rejects negative inputs, non-integer arguments and int64 overflow). Migration `0052_exact_return_tax_backfill.sql` recomputes purchase and sales return tax with this function, ordered by `(created_at, document_no, id)`.
+- **Verification added:**
+  - `TestUpgradeFrom50To52RecomputesBoundaryReturnTax`: full upgrade from migration 50 to 52 on a realistic schema with boundary tax (`4611686018427387903`, 7× product overflows int64) and three partial returns; verifies exact cumulative shares for both purchase and sales returns and that their sum equals the source line tax.
+  - `TestReturnTaxReconcilesWithLedgerAndReports`: integrated scenario with purchase tax, purchase return, sale with invoice discount and tax after allocation, sale return; verifies `return_tax` on both return types against ledger account 2200, inventory 1301, payables 2101, discount 4102, product report net revenue/returns and P&L net revenue/gross profit, plus all core invariants.
+  - `TestMigration0052RebuildsReturnTaxWithExactIntegerMath` and `TestExactMulDivSQLiteFunctionRejectsInvalidInputs` cover the function and migration directly.
