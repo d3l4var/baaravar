@@ -214,7 +214,6 @@ func TestSaleInvoiceDiscountAdjustsExplicitTaxAndReturnsUseStoredTax(t *testing.
 		t.Fatalf("explicit tax with zero net and no invoice discount = %d/%d, want 77/77",
 			lineTax, lineTotal)
 	}
-}
 
 	withInvoiceDiscount, err := svc.Post(ctx, sales.SaleRequest{
 		FinancialDate:        testsupport.FinancialDate,
