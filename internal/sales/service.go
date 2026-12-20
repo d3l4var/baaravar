@@ -603,10 +603,6 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
 	}
 
-	taxCfg, err := tax.Load(ctx, tx)
-	if err != nil {
-		return "", "", err
-	}
 	for i, it := range req.Items {
 		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
 		if err != nil {
@@ -616,16 +612,6 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		if err != nil {
 			return "", "", err
 		}
-		lineGross, err := money.MulInt64(it.Quantity, it.UnitPrice)
-		if err != nil {
-			return "", "", err
-		}
-		lineNet := lineGross - it.LineDiscount
-		lineTax, err := tax.LineTax(it.Tax, lineNet, taxCfg)
-		if err != nil {
-			return "", "", err
-		}
-		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sale_items
 			 (id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
