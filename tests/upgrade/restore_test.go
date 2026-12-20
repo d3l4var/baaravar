@@ -2,6 +2,7 @@ package upgrade_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -261,4 +262,107 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// UPGRADE-003: migration 0050 backfills return_tax on historical return rows
+// using the same cumulative allocation rule as the return operation.
+func TestReturnTaxBackfilledOnUpgrade(t *testing.T) {
+	fullDir := migrationsDir(t)
+	names := migrationFiles(t, fullDir)
+	partialDir := copyMigrations(t, fullDir, names, 49)
+
+	dbPath := filepath.Join(t.TempDir(), "legacy-returns.db")
+	db, err := sqlite.NewConnector(dbPath).Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.NewMigrator(db, partialDir).Up(); err != nil {
+		t.Fatalf("cannot migrate to 49: %v", err)
+	}
+	now := time.Now().UTC().UnixMilli()
+	mustExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatalf("seed failed: %v\nquery: %s", err, query)
+		}
+	}
+	mustExec(`INSERT INTO fiscal_periods (id, name, start_date, end_date, status, is_current, created_at)
+		VALUES ('fp-legacy', 'دوره قدیمی', '2026-01-01', '2026-12-31', 'open', 1, ?)`, now)
+	customerID := testsupport.CreateCustomer(t, db, "مشتری قدیمی")
+	productID := testsupport.CreateProduct(t, db, "SKU-LEG-RET", "کالای قدیمی", costing.MethodMovingAverage)
+	var productUnitID string
+	if err := db.QueryRow(`SELECT id FROM product_units WHERE product_id = ?`, productID).Scan(&productUnitID); err != nil {
+		t.Fatalf("cannot find product unit: %v", err)
+	}
+	mustExec(`INSERT INTO business_events
+		(id, event_type, source_document_id, source_document_type, occurred_at, financial_date,
+		 fiscal_period_id, idempotency_key, content_hash, status, created_at)
+		VALUES ('ev-sale', 'sale.posted', 'sal-leg', 'sale', ?, '2026-06-15', 'fp-legacy', 'idem-sale', 'h1', 'posted', ?)`, now, now)
+	mustExec(`INSERT INTO business_events
+		(id, event_type, source_document_id, source_document_type, occurred_at, financial_date,
+		 fiscal_period_id, idempotency_key, content_hash, status, created_at)
+		VALUES ('ev-ret', 'sale.reversed', 'ret-leg', 'sale', ?, '2026-06-16', 'fp-legacy', 'idem-ret', 'h2', 'posted', ?)`, now, now)
+	mustExec(`INSERT INTO sales
+		(id, document_no, business_event_id, customer_id, financial_date, fiscal_period_id,
+		 subtotal, discount_total, tax_total, total, paid_total, due_total,
+		 document_status, payment_status, revenue_status, created_at, updated_at, posted_at)
+		VALUES ('sal-leg', 'S-LEG-1', 'ev-sale', ?, '2026-06-15', 'fp-legacy',
+		        300000, 0, 100, 300100, 300100, 0, 'posted', 'paid', 'recognized', ?, ?, ?)`,
+		customerID, now, now, now)
+	mustExec(`INSERT INTO sale_items
+		(id, sale_id, line_order, product_id, product_unit_id, product_name_snapshot,
+		 product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
+		 line_discount, line_tax, line_total, cost_amount, cost_status, returned_quantity, created_at)
+		VALUES ('si-leg', 'sal-leg', 1, ?, ?, 'کالای قدیمی', 'SKU-LEG-RET', 'عدد', 3, 3, 100000, 0, 100, 300100, 240000, 'valued', 3, ?)`,
+		productID, productUnitID, now)
+	mustExec(`INSERT INTO sales_returns
+		(id, business_event_id, original_sale_id, document_no, financial_date, fiscal_period_id,
+		 return_total, document_status, created_at)
+		VALUES ('ret-leg', 'ev-ret', 'sal-leg', 'SR-LEG-1', '2026-06-16', 'fp-legacy', 300100, 'posted', ?)`, now)
+	// سه برگشت جزئی یک‌قلمی؛ سهم تجمعی مالیات ۱۰۰: ۳۳، ۳۳، ۳۴
+	for i, amount := range []int64{100033, 100033, 100034} {
+		mustExec(`INSERT INTO sales_return_items
+			(id, sales_return_id, original_sale_item_id, product_id, return_quantity,
+			 return_amount, quality_status, destination_location_id, recovered_cost, created_at)
+			VALUES (?, 'ret-leg', 'si-leg', ?, 1, ?, 'sellable', 'loc-main', 80000, ?)`,
+			fmt.Sprintf("sri-leg-%d", i+1), productID, amount, now+int64(i))
+	}
+
+	if err := sqlite.NewMigrator(db, fullDir).Up(); err != nil {
+		t.Fatalf("upgrade to latest failed: %v", err)
+	}
+	rows, err := db.Query(`SELECT id, return_tax FROM sales_return_items ORDER BY created_at, id`)
+	if err != nil {
+		t.Fatalf("cannot read return taxes: %v", err)
+	}
+	var got []int64
+	for rows.Next() {
+		var id string
+		var tax int64
+		if err := rows.Scan(&id, &tax); err != nil {
+			rows.Close()
+			t.Fatalf("cannot scan return tax: %v", err)
+		}
+		got = append(got, tax)
+	}
+	rows.Close()
+	want := []int64{33, 33, 34}
+	if len(got) != len(want) {
+		t.Fatalf("expected %d return rows, got %d", len(want), len(got))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("return_tax[%d] = %d, want %d (all: %v)", i, got[i], want[i], got)
+		}
+	}
+
+	// گزارش پس از ارتقا باید درآمد و برگشت خالص بدون مالیات را صفر نشان دهد.
+	byProduct, err := reporting.New(db).SalesByProduct(context.Background(), "2026-01-01", "2026-12-31")
+	if err != nil {
+		t.Fatalf("SalesByProduct failed: %v", err)
+	}
+	if len(byProduct) != 1 || byProduct[0].Revenue != 300000 || byProduct[0].Returns != 300000 || byProduct[0].NetRevenue != 0 {
+		t.Fatalf("report after upgrade wrong: %+v", byProduct)
+	}
 }

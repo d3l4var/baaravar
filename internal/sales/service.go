@@ -1128,10 +1128,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sales_return_items
 				 (id, sales_return_id, original_sale_item_id, product_id, return_quantity,
-				  return_amount, quality_status, destination_location_id, recovered_cost, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				  return_amount, return_tax, quality_status, destination_location_id, recovered_cost, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("sri"), returnID, orig.id, orig.productID, ri.Quantity,
-				returnAmount, ri.QualityStatus, dest, recoveredCost, now,
+				returnAmount, taxShare, ri.QualityStatus, dest, recoveredCost, now,
 			); err != nil {
 				return fmt.Errorf("cannot insert sales return item: %w", err)
 			}

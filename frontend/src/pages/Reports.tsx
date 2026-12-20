@@ -211,6 +211,7 @@ export default function Reports() {
 
       <section className="panel">
         <h2>فروش خالص به تفکیک کالا</h2>
+        <p className="muted">مبالغ بدون مالیات فروش است؛ مالیات خروجی درآمد فروشگاه محسوب نمی‌شود.</p>
         {byProduct.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
         ) : (
