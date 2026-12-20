@@ -20,7 +20,6 @@ jobs:
         run: go vet ./...
       - name: gofmt
         run: |
-          gofmt -d internal/api/server.go internal/purchasing/service.go internal/sales/service.go
           out="$(gofmt -l .)"
           if [ -n "$out" ]; then echo "فایل‌های بدون gofmt:"; echo "$out"; exit 1; fi
       - name: تست با race detector
