@@ -83,3 +83,38 @@ func TestPurchaseReturnDuplicateItemCannotExceedOriginalQuantity(t *testing.T) {
 func inventoryStock(db *sql.DB, productID string) (int64, error) {
 	return inventory.New().Balance(context.Background(), db, productID, testsupport.LocationID)
 }
+
+func TestPurchaseReturnPersistsOriginalDiscountedTaxAllocation(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-PRET-TAX-DISC", "کالای برگشت با تخفیف", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده مالیاتی")
+	svc := purchasing.New(db)
+	purchase, err := svc.Post(ctx, purchasing.PurchaseRequest{
+		SupplierID: supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		InvoiceDiscountTotal: 3,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100, Tax: 103}},
+	})
+	if err != nil { t.Fatalf("purchase failed: %v", err) }
+	var itemID string
+	if err := db.QueryRow(`SELECT id FROM purchase_items WHERE purchase_id=?`,purchase.PurchaseID).Scan(&itemID); err != nil { t.Fatal(err) }
+	var lineTax,lineTotal int64
+	if err := db.QueryRow(`SELECT line_tax,line_total FROM purchase_items WHERE id=?`,itemID).Scan(&lineTax,&lineTotal); err != nil { t.Fatal(err) }
+	if lineTax!=101 || lineTotal!=398 || purchase.Total!=398 {
+		t.Fatalf("discounted source line tax/total = %d/%d invoice=%d, want 101/398/398",lineTax,lineTotal,purchase.Total)
+	}
+	for i:=0;i<3;i++ {
+		if _,err:=svc.Return(ctx,purchasing.ReturnRequest{
+			PurchaseID:purchase.PurchaseID,FinancialDate:testsupport.FinancialDate,
+			IdempotencyKey:"purchase-discount-return-"+string(rune('a'+i)),
+			Items:[]purchasing.ReturnItem{{PurchaseItemID:itemID,Quantity:1}},
+		});err!=nil{t.Fatalf("partial purchase return %d failed: %v",i+1,err)}
+	}
+	var returnedTax,returnedAmount int64
+	if err:=db.QueryRow(`SELECT COALESCE(SUM(return_tax),0),COALESCE(SUM(return_amount),0) FROM purchase_return_items WHERE original_purchase_item_id=?`,itemID).
+		Scan(&returnedTax,&returnedAmount);err!=nil{t.Fatal(err)}
+	if returnedTax!=101 || returnedAmount!=398 {
+		t.Fatalf("purchase partial returns reversed tax/amount %d/%d, want 101/398",returnedTax,returnedAmount)
+	}
+}
