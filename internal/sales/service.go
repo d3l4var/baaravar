@@ -39,6 +39,7 @@ type Item struct {
 
 // SaleRequest درخواست ثبت یا پیش‌نویس فروش
 type SaleRequest struct {
+	InvoiceDiscountTotal int64 // تخفیف کل فاکتور، پیش از مالیات
 	CustomerID     string // برای فروش نسیه الزامی است
 	FinancialDate  string // ISO-8601 میلادی
 	Items          []Item
@@ -131,60 +132,53 @@ func (r SaleRequest) validate() (saleTotals, error) {
 	if r.FinancialDate == "" {
 		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
 	}
+	if r.InvoiceDiscountTotal < 0 {
+		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف کل فاکتور نمی‌تواند منفی باشد")
+	}
 	var t saleTotals
+	weights := make([]int64, 0, len(r.Items))
 	for i, it := range r.Items {
-		if it.ProductID == "" {
+		if it.ProductID == "" || it.Quantity <= 0 || it.UnitPrice <= 0 || it.LineDiscount < 0 || it.Tax < 0 {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"شناسه کالا در قلم فاکتور الزامی است", fmt.Sprintf("قلم %d", i+1))
-		}
-		if it.Quantity <= 0 {
-			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"مقدار قلم فروش باید مثبت باشد", fmt.Sprintf("قلم %d", i+1))
-		}
-		if it.UnitPrice < 0 || it.LineDiscount < 0 || it.Tax < 0 {
-			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
-		}
-		// قیمت صفر به‌طور خاموش درآمد را حذف می‌کند در حالی که بهای تمام‌شده
-		// و موجودی کاهش می‌یابد. اقلام رایگان باید با تخفیف کامل ثبت شوند تا
-		// در گزارش تخفیف فروش دیده شوند.
-		if it.UnitPrice <= 0 {
-			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"قیمت واحد باید بزرگ‌تر از صفر باشد؛ برای قلم رایگان از تخفیف کامل استفاده کنید",
-				fmt.Sprintf("قلم %d", i+1))
+				"مشخصات، مقدار، قیمت و تخفیف قلم نامعتبر است", fmt.Sprintf("قلم %d", i+1))
 		}
 		lineAmount, err := money.MulInt64(it.Quantity, it.UnitPrice)
 		if err != nil {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"مبلغ سطر از محدوده مجاز بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
-		if lineAmount-it.LineDiscount < 0 {
+		if lineAmount < it.LineDiscount {
 			return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"تخفیف سطر از مبلغ سطر بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
+		net := lineAmount - it.LineDiscount
 		t.subtotal, err = money.AddInt64(t.subtotal, lineAmount)
-		if err != nil {
-			return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
-				"جمع مبلغ فاکتور از محدوده مجاز بیشتر است")
-		}
+		if err != nil { return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ فاکتور از محدوده مجاز بیشتر است") }
 		t.discount, err = money.AddInt64(t.discount, it.LineDiscount)
-		if err != nil {
-			return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
-				"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
-		}
+		if err != nil { return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "جمع تخفیف فاکتور از محدوده مجاز بیشتر است") }
+		weights = append(weights, net)
 	}
-	// مالیات خودکار در این مرحله (بدون دسترسی به تنظیمات) قابل محاسبه نیست؛
-	// کنترل «پرداخت > مبلغ» و «نسیه نیازمند مشتری» در recomputeDraft انجام
-	// می‌شود که جمع نهایی با مالیات را می‌داند.
-	t.total = t.subtotal - t.discount
+	var weightSum int64
+	for _, weight := range weights {
+		var err error
+		weightSum, err = money.AddInt64(weightSum, weight)
+		if err != nil { return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "جمع خالص اقلام از محدوده مجاز بیشتر است") }
+	}
+	if r.InvoiceDiscountTotal > weightSum || (weightSum == 0 && r.InvoiceDiscountTotal != 0) {
+		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تخفیف کل فاکتور نمی‌تواند از جمع خالص اقلام پس از تخفیف سطری بیشتر باشد")
+	}
+	var err error
+	t.discount, err = money.AddInt64(t.discount, r.InvoiceDiscountTotal)
+	if err != nil { return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "جمع تخفیف فاکتور از محدوده مجاز بیشتر است") }
+	t.total, err = money.AddInt64(t.subtotal, -t.discount)
+	if err != nil { return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ خالص فاکتور از محدوده مجاز خارج است") }
 	if r.PaidTotal < 0 {
-		return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
+		return saleTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed, "مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
 	}
 	t.due = t.total - r.PaidTotal
 	if t.due > 0 && r.CustomerID == "" {
-		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"فروش نسیه بدون مشتری مجاز نیست")
+		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "فروش نسیه بدون مشتری مجاز نیست")
 	}
 	return t, nil
 }
@@ -489,87 +483,59 @@ func (s *Service) RemoveItem(ctx context.Context, saleID, saleItemID string) err
 
 // recomputeDraft مبالغ پیش‌نویس را از اقلام بازمحاسبه می‌کند.
 func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string) error {
-	var subtotal, discount, taxTotal int64
+	var invoiceDiscount int64
+	if err := tx.QueryRowContext(ctx, `SELECT invoice_discount_total FROM sales WHERE id = ?`, saleID).Scan(&invoiceDiscount); err != nil {
+		return fmt.Errorf("cannot read invoice discount: %w", err)
+	}
+	type draftLine struct { id string; qty, price, lineDiscount, taxInput int64 }
 	rows, err := tx.QueryContext(ctx,
-		`SELECT quantity, unit_price, line_discount, line_tax FROM sale_items WHERE sale_id = ?`, saleID)
-	if err != nil {
-		return fmt.Errorf("cannot read draft items: %w", err)
-	}
-	var qty, price, lineDiscount, lineTax int64
-	var count int
+		`SELECT id, quantity, unit_price, line_discount, tax_input FROM sale_items WHERE sale_id = ? ORDER BY line_order`, saleID)
+	if err != nil { return fmt.Errorf("cannot read draft items: %w", err) }
+	var lines []draftLine
+	var weights []int64
+	var subtotal, lineDiscountTotal int64
 	for rows.Next() {
-		if err := rows.Scan(&qty, &price, &lineDiscount, &lineTax); err != nil {
-			rows.Close()
-			return fmt.Errorf("cannot scan draft item: %w", err)
-		}
-		lineGross, err := money.MulInt64(qty, price)
-		if err != nil {
-			return err
-		}
-		subtotal += lineGross
-		discount += lineDiscount
-		taxTotal += lineTax
-		count++
+		var l draftLine
+		if err := rows.Scan(&l.id, &l.qty, &l.price, &l.lineDiscount, &l.taxInput); err != nil { rows.Close(); return fmt.Errorf("cannot scan draft item: %w", err) }
+		gross, err := money.MulInt64(l.qty, l.price); if err != nil { rows.Close(); return err }
+		if gross < l.lineDiscount { rows.Close(); return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف سطر از مبلغ سطر بیشتر است") }
+		net := gross - l.lineDiscount
+		subtotal, err = money.AddInt64(subtotal, gross); if err != nil { rows.Close(); return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ اقلام از محدوده مجاز بیشتر است") }
+		lineDiscountTotal, err = money.AddInt64(lineDiscountTotal, l.lineDiscount); if err != nil { rows.Close(); return domainerrors.New(domainerrors.CodeValidationFailed, "جمع تخفیف سطری از محدوده مجاز بیشتر است") }
+		lines = append(lines, l); weights = append(weights, net)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
+	if err := rows.Err(); err != nil { rows.Close(); return err }; rows.Close()
+	if len(lines) == 0 { return domainerrors.New(domainerrors.CodeValidationFailed, "پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید") }
+	allocations, err := money.AllocateProportionally(invoiceDiscount, weights)
+	if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "تخفیف کل فاکتور از جمع خالص اقلام بیشتر است") }
+	taxCfg, err := tax.Load(ctx, tx); if err != nil { return err }
+	var taxTotal int64
+	for i, l := range lines {
+		gross, _ := money.MulInt64(l.qty, l.price)
+		net := gross - l.lineDiscount
+		taxable := net - allocations[i]
+		var lineTax int64
+		if l.taxInput > 0 { lineTax, err = money.AdjustExplicitTax(l.taxInput, net, allocations[i]) } else { lineTax, err = tax.LineTax(0, taxable, taxCfg) }
+		if err != nil { return err }
+		lineTotal, addErr := money.AddInt64(taxable, lineTax); if addErr != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ نهایی سطر از محدوده مجاز بیشتر است") }
+		taxTotal, err = money.AddInt64(taxTotal, lineTax); if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات از محدوده مجاز بیشتر است") }
+		if _, err := tx.ExecContext(ctx, `UPDATE sale_items SET invoice_discount_allocated = ?, line_tax = ?, line_total = ? WHERE id = ?`, allocations[i], lineTax, lineTotal, l.id); err != nil { return fmt.Errorf("cannot update allocated sale item: %w", err) }
 	}
-	rows.Close()
-	if count == 0 {
-		return domainerrors.New(domainerrors.CodeValidationFailed,
-			"پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید")
-	}
-
-	total := subtotal - discount + taxTotal
+	discount, err := money.AddInt64(lineDiscountTotal, invoiceDiscount); if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "جمع تخفیف فاکتور از محدوده مجاز بیشتر است") }
+	netSubtotal, err := money.Money(subtotal).Sub(money.Money(discount)); if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ خالص فاکتور از محدوده مجاز خارج است") }
+	totalValue, err := netSubtotal.Add(money.Money(taxTotal)); if err != nil { return domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ فاکتور از محدوده مجاز خارج است") }
+	total := int64(totalValue)
 	var paid int64
-	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM sales WHERE id = ?`, saleID).Scan(&paid); err != nil {
-		return fmt.Errorf("cannot read draft: %w", err)
-	}
-	// پرداخت بیش از مبلغ فاکتور مجاز است اگر مشتری مشخص باشد: مبلغ اضافه
-	// صرف تسویهٔ بدهی‌های قبلی همان مشتری می‌شود (در زمان قطعی‌سازی).
-	if paid > total {
-		var customer sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).
-			Scan(&customer); err != nil {
-			return fmt.Errorf("cannot read sale customer: %w", err)
-		}
-		if !customer.Valid || customer.String == "" {
-			return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"پرداخت بیش از مبلغ فاکتور نیازمند انتخاب مشتری است",
-				fmt.Sprintf("پرداخت: %d، مبلغ: %d", paid, total))
-		}
-	}
-	due := total - paid
-	if due < 0 {
-		due = 0
-	}
-	if due > 0 {
-		var customer sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).
-			Scan(&customer); err != nil {
-			return fmt.Errorf("cannot read sale customer: %w", err)
-		}
-		if !customer.Valid || customer.String == "" {
-			return domainerrors.New(domainerrors.CodeValidationFailed,
-				"فروش نسیه (مانده پرداخت‌نشده) نیازمند مشتری است")
-		}
-	}
-	paymentStatus := "unpaid"
-	switch {
-	case due == 0:
-		paymentStatus = "paid"
-	case paid > 0:
-		paymentStatus = "partial"
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE sales
-		    SET subtotal = ?, discount_total = ?, tax_total = ?, total = ?, due_total = ?,
-		        payment_status = ?, updated_at = ?
-		  WHERE id = ?`,
-		subtotal, discount, taxTotal, total, due, paymentStatus, time.Now().UTC().UnixMilli(), saleID); err != nil {
-		return fmt.Errorf("cannot update draft totals: %w", err)
-	}
+	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM sales WHERE id = ?`, saleID).Scan(&paid); err != nil { return fmt.Errorf("cannot read draft: %w", err) }
+	var customer sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).Scan(&customer); err != nil { return fmt.Errorf("cannot read sale customer: %w", err) }
+	if paid > total && (!customer.Valid || customer.String == "") { return domainerrors.New(domainerrors.CodeValidationFailed, "پرداخت بیش از مبلغ فاکتور نیازمند انتخاب مشتری است") }
+	due := total - paid; if due < 0 { due = 0 }
+	if due > 0 && (!customer.Valid || customer.String == "") { return domainerrors.New(domainerrors.CodeValidationFailed, "فروش نسیه (مانده پرداخت‌نشده) نیازمند مشتری است") }
+	paymentStatus := "unpaid"; if due == 0 { paymentStatus = "paid" } else if paid > 0 { paymentStatus = "partial" }
+	_, err = tx.ExecContext(ctx, `UPDATE sales SET subtotal = ?, discount_total = ?, tax_total = ?, total = ?, due_total = ?, payment_status = ?, updated_at = ? WHERE id = ?`,
+		subtotal, discount, taxTotal, total, due, paymentStatus, time.Now().UTC().UnixMilli(), saleID)
+	if err != nil { return fmt.Errorf("cannot update draft totals: %w", err) }
 	return nil
 }
 
