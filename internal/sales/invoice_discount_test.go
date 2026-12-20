@@ -129,9 +129,11 @@ func TestSaleInvoiceDiscountAllocationAndTaxReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pnl.Revenue != reportRevenue || pnl.GrossProfit != reportGross {
-		t.Fatalf("P&L revenue/gross = %d/%d, product report = %d/%d",
-			pnl.Revenue, pnl.GrossProfit, reportRevenue, reportGross)
+	// در صورت سود و زیان، Revenue ناخالص است و تخفیف فروش در SalesDiscounts
+	// جدا می‌آید؛ درآمد خالص قابل مقایسه با گزارش کالا NetRevenue است.
+	if pnl.NetRevenue != reportRevenue || pnl.GrossProfit != reportGross {
+		t.Fatalf("P&L net revenue/gross = %d/%d, product report = %d/%d (gross=%d discounts=%d)",
+			pnl.NetRevenue, pnl.GrossProfit, reportRevenue, reportGross, pnl.Revenue, pnl.SalesDiscounts)
 	}
 }
 
