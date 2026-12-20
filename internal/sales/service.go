@@ -404,7 +404,7 @@ func (s *Service) PostDraft(ctx context.Context, saleID, idempotencyKey string) 
 
 // AddItem یک قلم به پیش‌نویس اضافه می‌کند و مبالغ را بازمحاسبه می‌کند.
 func (s *Service) AddItem(ctx context.Context, saleID string, item Item) error {
-	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
+	if item.Quantity <= 0 || item.UnitPrice <= 0 || item.LineDiscount < 0 || item.Tax < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
 	}
 	lineGross, err := money.MulInt64(item.Quantity, item.UnitPrice)
