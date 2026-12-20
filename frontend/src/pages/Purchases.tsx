@@ -45,6 +45,13 @@ export default function Purchases() {
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    if (cart.length === 0 && invoiceDiscount !== 0) {
+      setInvoiceDiscount(0)
+    }
+  }, [cart.length, invoiceDiscount])
+
+
+  useEffect(() => {
     api
       .settings()
       .then((list) => {
