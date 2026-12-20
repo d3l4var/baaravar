@@ -44,10 +44,10 @@ type PurchaseRequest struct {
 	Items                []Item
 	// LandedCost هزینه‌های جانبی خرید (حمل، بیمه، عوارض) که به بهای تمام‌شده
 	// اقلام سرشکن می‌شود.
-	LandedCost     int64
-	PaidTotal      int64
-	Notes          string
-	IdempotencyKey string
+	LandedCost           int64
+	PaidTotal            int64
+	Notes                string
+	IdempotencyKey       string
 }
 
 // Result نتیجه ثبت خرید
@@ -1148,7 +1148,9 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		return "", "", err
 	}
 	docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
-	if err != nil { return "", "", err }
+	if err != nil {
+		return "", "", err
+	}
 
 	purchaseID := ids.New("pur")
 	now := time.Now().UTC().UnixMilli()
@@ -1187,7 +1189,9 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 			return "", "", err
 		}
 		unit, err := s.resolveUnit(ctx, tx, it.ProductID, it.ProductUnitID, it.Quantity)
-		if err != nil { return "", "", err }
+		if err != nil {
+			return "", "", err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
