@@ -38,10 +38,10 @@ type Item struct {
 
 // PurchaseRequest درخواست ثبت یا پیش‌نویس خرید
 type PurchaseRequest struct {
-	InvoiceDiscountTotal int64 // تخفیف کل فاکتور، پیش از مالیات و هزینه جانبی
-	SupplierID    string
-	FinancialDate string
-	Items         []Item
+	InvoiceDiscountTotal int64  // تخفیف کل فاکتور، پیش از مالیات و هزینه جانبی
+	SupplierID           string
+	FinancialDate        string
+	Items                []Item
 	// LandedCost هزینه‌های جانبی خرید (حمل، بیمه، عوارض) که به بهای تمام‌شده
 	// اقلام سرشکن می‌شود.
 	LandedCost     int64
@@ -844,7 +844,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 	}
 
 	type draftLine struct {
-		id                                                string
+		id                                           string
 		qty, price, lineDiscount, taxInput, taxRateBP int64
 	}
 	rows, err := tx.QueryContext(ctx,
@@ -1144,7 +1144,9 @@ func (s *Service) DeleteDraft(ctx context.Context, purchaseID string) error {
 
 func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseRequest, totals purchaseTotals) (string, string, error) {
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
-	if err != nil { return "", "", err }
+	if err != nil {
+		return "", "", err
+	}
 	docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
 	if err != nil { return "", "", err }
 
@@ -1181,7 +1183,9 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	}
 	for i, it := range req.Items {
 		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
-		if err != nil { return "", "", err }
+		if err != nil {
+			return "", "", err
+		}
 		unit, err := s.resolveUnit(ctx, tx, it.ProductID, it.ProductUnitID, it.Quantity)
 		if err != nil { return "", "", err }
 		if _, err := tx.ExecContext(ctx,
@@ -1198,7 +1202,9 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		}
 	}
 	// Recompute item allocations/tax first, then allocate landed cost over discounted net values.
-	if err := s.recomputeDraft(ctx, tx, purchaseID); err != nil { return "", "", err }
+	if err := s.recomputeDraft(ctx, tx, purchaseID); err != nil {
+		return "", "", err
+	}
 	return purchaseID, docNo, nil
 }
 
