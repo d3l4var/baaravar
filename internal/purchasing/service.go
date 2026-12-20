@@ -1015,9 +1015,9 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
+			  line_discount, invoice_discount_allocated, tax_input, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
 			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, now,
 		); err != nil {
