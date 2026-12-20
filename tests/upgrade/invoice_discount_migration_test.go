@@ -37,7 +37,7 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 	}
 	if _, err := db.Exec(`INSERT INTO sales
 		(id,document_no,customer_id,financial_date,fiscal_period_id,subtotal,discount_total,tax_total,total,paid_total,due_total,document_status,payment_status,revenue_status,created_at,updated_at)
-		VALUES ('sale-old-inv','S-OLD','', '2026-06-01','fp-invoice-discount',1000,100,123,1023,0,1023,'draft','unpaid','pending',?,?)`,now,now); err != nil {
+		VALUES ('sale-old-inv','S-OLD',NULL, '2026-06-01','fp-invoice-discount',1000,100,123,1023,0,1023,'draft','unpaid','pending',?,?)`,now,now); err != nil {
 		t.Fatalf("cannot seed legacy sale: %v",err)
 	}
 	if _, err := db.Exec(`INSERT INTO sale_items
@@ -46,8 +46,8 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 		t.Fatalf("cannot seed legacy sale item: %v",err)
 	}
 	if _, err := db.Exec(`INSERT INTO purchases
-		(id,document_no,supplier_id,financial_date,fiscal_period_id,subtotal,discount_total,tax_deductible,tax_nondeductible,landed_cost_total,total,paid_total,due_total,invoice_status,receipt_status,payment_status,created_at,updated_at)
-		VALUES ('purchase-old-inv','P-OLD',?,'2026-06-01','fp-invoice-discount',1000,100,123,0,0,1023,0,1023,'draft','pending','unpaid',?,?)`,supplierID,now,now); err != nil {
+		(id,document_no,supplier_id,financial_date,receipt_date,fiscal_period_id,subtotal,discount_total,tax_deductible,tax_nondeductible,landed_cost_total,total,paid_total,due_total,invoice_status,receipt_status,payment_status,created_at,updated_at)
+		VALUES ('purchase-old-inv','P-OLD',?,'2026-06-01',NULL,'fp-invoice-discount',1000,100,123,0,0,1023,0,1023,'draft','pending','unpaid',?,?)`,supplierID,now,now); err != nil {
 		t.Fatalf("cannot seed legacy purchase: %v",err)
 	}
 	if _, err := db.Exec(`INSERT INTO purchase_items
