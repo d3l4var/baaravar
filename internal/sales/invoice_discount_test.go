@@ -120,6 +120,22 @@ func TestSaleInvoiceDiscountAdjustsExplicitTaxAndPreservesZeroDiscountTax(t *tes
 		t.Fatalf("explicit-tax line = net:%d allocated:%d tax:%d total:%d", lineNet, allocated, lineTax, lineTotal)
 	}
 
+	var saleItemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id=?`,res.SaleID).Scan(&saleItemID); err != nil { t.Fatal(err) }
+	for i:=0;i<3;i++ {
+		if _,err:=svc.Return(ctx,sales.ReturnRequest{
+			SaleID:res.SaleID,FinancialDate:testsupport.FinancialDate,
+			IdempotencyKey:"invoice-discount-return-"+string(rune('a'+i)),
+			Items:[]sales.ReturnItem{{SaleItemID:saleItemID,Quantity:1,QualityStatus:"sellable"}},
+		});err!=nil{t.Fatalf("partial return %d failed: %v",i+1,err)}
+	}
+	var returnedTax,returnedAmount int64
+	if err:=db.QueryRow(`SELECT COALESCE(SUM(return_tax),0),COALESCE(SUM(return_amount),0) FROM sales_return_items WHERE original_sale_item_id=?`,saleItemID).
+		Scan(&returnedTax,&returnedAmount);err!=nil{t.Fatal(err)}
+	if returnedTax!=9900 || returnedAmount!=306900 {
+		t.Fatalf("partial returns reversed tax/amount %d/%d, want 9900/306900",returnedTax,returnedAmount)
+	}
+
 	zeroNet, err := svc.Post(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
 		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000, LineDiscount: 100000, Tax: 77}},
