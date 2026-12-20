@@ -1304,12 +1304,12 @@ type itemPayload struct {
 }
 
 type saleDraftPayload struct {
-	CustomerID    string        `json:"customerId"`
-	FinancialDate string        `json:"financialDate"`
-	InvoiceDiscountTotal int64  `json:"invoiceDiscountTotal"`
-	Items         []itemPayload `json:"items"`
-	PaidTotal     int64         `json:"paidTotal"`
-	Notes         string        `json:"notes"`
+	CustomerID           string        `json:"customerId"`
+	FinancialDate        string        `json:"financialDate"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
+	Items                []itemPayload `json:"items"`
+	PaidTotal            int64         `json:"paidTotal"`
+	Notes                string        `json:"notes"`
 }
 
 func toSaleItems(items []itemPayload) []sales.Item {
@@ -1550,13 +1550,13 @@ func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
 // --- خرید ---
 
 type purchaseDraftPayload struct {
-	SupplierID    string        `json:"supplierId"`
-	FinancialDate string        `json:"financialDate"`
-	InvoiceDiscountTotal int64  `json:"invoiceDiscountTotal"`
-	Items         []itemPayload `json:"items"`
-	LandedCost    int64         `json:"landedCost"`
-	PaidTotal     int64         `json:"paidTotal"`
-	Notes         string        `json:"notes"`
+	SupplierID           string        `json:"supplierId"`
+	FinancialDate        string        `json:"financialDate"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
+	Items                []itemPayload `json:"items"`
+	LandedCost           int64         `json:"landedCost"`
+	PaidTotal            int64         `json:"paidTotal"`
+	Notes                string        `json:"notes"`
 }
 
 func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Request) {
