@@ -1457,7 +1457,12 @@ func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64
 	if quantity <= 0 {
 		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
 	}
-	upTo, err := money.MulDiv(total, alreadyReturned+returning, quantity)
+	newReturned, err := money.AddInt64(alreadyReturned, returning)
+	if err != nil {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+	}
+	upTo, err := money.MulDiv(total, newReturned, quantity)
 	if err != nil {
 		return 0, err
 	}
