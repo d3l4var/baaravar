@@ -1093,8 +1093,13 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if ri.Quantity <= 0 {
 				return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار برگشت باید مثبت باشد")
 			}
-			if orig.returned+ri.Quantity > orig.quantity {
-				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, orig.returned+ri.Quantity)
+			newReturned, addErr := money.AddInt64(orig.returned, ri.Quantity)
+			if addErr != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+			}
+			if newReturned > orig.quantity {
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, newReturned)
 			}
 			dest, err := destinationLocation(ri.QualityStatus)
 			if err != nil {
@@ -1144,12 +1149,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return fmt.Errorf("cannot verify returned quantity update: %w", err)
 			}
 			if updated != 1 {
-				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, orig.returned+ri.Quantity)
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, newReturned)
 			}
 			// A request may contain the same SaleItemID more than once.
 			// Advance the in-memory projection so each subsequent line sees
 			// quantities already consumed by earlier lines in this transaction.
-			orig.returned += ri.Quantity
+			orig.returned = newReturned
 			byID[orig.id] = orig
 
 			if err := s.cost.Restore(ctx, tx, costing.RestoreRequest{
@@ -1169,9 +1174,18 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    dest,
 				QuantityDelta: ri.Quantity,
 			})
-			returnTaxTotal += taxShare
-			returnTotal += returnAmount
-			recoveredTotal += recoveredCost
+			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات برگشت از محدوده مجاز بیشتر است")
+			}
+			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ برگشت از محدوده مجاز بیشتر است")
+			}
+			recoveredTotal, err = money.AddInt64(recoveredTotal, recoveredCost)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع بهای بازیافتی از محدوده مجاز بیشتر است")
+			}
 		}
 
 		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
@@ -1499,7 +1513,12 @@ func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64
 	if quantity <= 0 {
 		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
 	}
-	upTo, err := money.MulDiv(total, alreadyReturned+returning, quantity)
+	newReturned, err := money.AddInt64(alreadyReturned, returning)
+	if err != nil {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+	}
+	upTo, err := money.MulDiv(total, newReturned, quantity)
 	if err != nil {
 		return 0, err
 	}
