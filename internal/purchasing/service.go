@@ -84,12 +84,13 @@ type purchaseTotals struct {
 }
 
 type purchaseItemRow struct {
-	id           string
-	product      string
-	quantity     int64
-	quantityBase int64
-	unitCost     int64
-	totalValue   int64
+	id                       string
+	product                  string
+	quantity                 int64
+	quantityBase             int64
+	unitCost                 int64
+	totalValue               int64
+	invoiceDiscountAllocated int64
 }
 
 func (r PurchaseRequest) validate() (purchaseTotals, error) {
@@ -1222,7 +1223,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) ([]purchaseItemRow, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, product_id, quantity, quantity_base, unit_price, line_discount, line_total,
-		        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0)
+		        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0), COALESCE(invoice_discount_allocated, 0)
 		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load purchase items: %w", err)
@@ -1233,14 +1234,14 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 		var it purchaseItemRow
 		var unitPrice, lineDiscount, lineTotal, lineTax, landedShare int64
 		if err := rows.Scan(&it.id, &it.product, &it.quantity, &it.quantityBase,
-			&unitPrice, &lineDiscount, &lineTotal, &lineTax, &landedShare); err != nil {
+			&unitPrice, &lineDiscount, &lineTotal, &lineTax, &landedShare, &it.invoiceDiscountAllocated); err != nil {
 			return nil, fmt.Errorf("cannot scan purchase item: %w", err)
 		}
 		// ارزش کل قلم = مبلغ خالص کالا (بدون مالیات) + سهم هزینه جانبی.
 		// مالیات ورودی به ۲۲۰۰ می‌رود و نباید بهای تمام‌شده انبار را بالا ببرد.
 		it.totalValue = lineTotal - lineTax + landedShare
 		it.unitCost = unitPrice
-		if lineDiscount > 0 || landedShare > 0 {
+		if lineDiscount > 0 || it.invoiceDiscountAllocated > 0 || landedShare > 0 {
 			it.unitCost = it.totalValue / it.quantity
 		}
 		out = append(out, it)
