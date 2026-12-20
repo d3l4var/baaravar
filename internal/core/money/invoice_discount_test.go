@@ -47,7 +47,7 @@ func TestAllocateProportionallyHandlesZeroTotal(t *testing.T) {
 }
 
 func TestAdjustExplicitTax(t *testing.T) {
-	got, err := AdjustExplicitTax(100, 300, 100)
+	got, err := AdjustExplicitTax(100, 300, 100, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,11 +55,18 @@ func TestAdjustExplicitTax(t *testing.T) {
 		t.Fatalf("adjusted tax = %d, want 66", got)
 	}
 
-	unchanged, err := AdjustExplicitTax(100, 0, 0)
+	unchanged, err := AdjustExplicitTax(100, 0, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if unchanged != 100 {
 		t.Fatalf("zero discount must preserve explicit tax: %d", unchanged)
+	}
+	adjustedZeroBase, err := AdjustExplicitTax(100, 0, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adjustedZeroBase != 0 {
+		t.Fatalf("zero-net line on a discounted invoice must have zero tax, got %d", adjustedZeroBase)
 	}
 }
