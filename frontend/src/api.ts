@@ -578,6 +578,7 @@ export const api = {
     customerId?: string
     financialDate: string
     items: SaleItemInput[]
+    invoiceDiscountTotal?: number
     paidTotal: number
     notes?: string
   }) =>
@@ -924,6 +925,7 @@ export const api = {
     supplierId: string
     financialDate: string
     items: SaleItemInput[]
+    invoiceDiscountTotal?: number
     landedCost?: number
     paidTotal: number
     notes?: string
