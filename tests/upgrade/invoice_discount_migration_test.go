@@ -35,6 +35,17 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 	if err := db.QueryRow(`SELECT id FROM product_units WHERE product_id=? AND is_base=1`,productID).Scan(&unitID); err != nil {
 		t.Fatal(err)
 	}
+
+	if _, err := db.Exec(`INSERT INTO sales_returns
+		(id,original_sale_id,document_no,financial_date,fiscal_period_id,return_total,document_status,created_at)
+		VALUES ('sale-return-old','sale-old-inv','SR-OLD','2026-06-02','fp-invoice-discount',1023,'posted',?)`,now); err != nil {
+		t.Fatalf("cannot seed legacy sale return: %v",err)
+	}
+	if _, err := db.Exec(`INSERT INTO sales_return_items
+		(id,sales_return_id,original_sale_item_id,product_id,return_quantity,return_amount,quality_status,destination_location_id,recovered_cost,created_at)
+		VALUES ('sale-return-item-old','sale-return-old','sale-item-old-inv',?,1,1023,'sellable','loc-main',800,?)`,productID,now); err != nil {
+		t.Fatalf("cannot seed legacy sale return item: %v",err)
+	}
 	if _, err := db.Exec(`INSERT INTO sales
 		(id,document_no,customer_id,financial_date,fiscal_period_id,subtotal,discount_total,tax_total,total,paid_total,due_total,document_status,payment_status,revenue_status,created_at,updated_at)
 		VALUES ('sale-old-inv','S-OLD',NULL, '2026-06-01','fp-invoice-discount',1000,100,123,1023,0,1023,'draft','unpaid','pending',?,?)`,now,now); err != nil {
@@ -56,6 +67,17 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 		t.Fatalf("cannot seed legacy purchase item: %v",err)
 	}
 
+	if _, err := db.Exec(`INSERT INTO purchase_returns
+		(id,original_purchase_id,document_no,financial_date,fiscal_period_id,return_total,document_status,created_at)
+		VALUES ('purchase-return-old','purchase-old-inv','PR-OLD','2026-06-02','fp-invoice-discount',1023,'posted',?)`,now); err != nil {
+		t.Fatalf("cannot seed legacy purchase return: %v",err)
+	}
+	if _, err := db.Exec(`INSERT INTO purchase_return_items
+		(id,purchase_return_id,original_purchase_item_id,product_id,return_quantity,return_amount,created_at)
+		VALUES ('purchase-return-item-old','purchase-return-old','purchase-item-old-inv',?,1,1023,?)`,productID,now); err != nil {
+		t.Fatalf("cannot seed legacy purchase return item: %v",err)
+	}
+
 	if err := sqlite.NewMigrator(db,fullDir).Up(); err != nil {
 		t.Fatalf("migration 0051 failed: %v",err)
 	}
@@ -74,5 +96,12 @@ func TestMigration0051InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) 
 	if purchaseInvoiceDiscount!=0 || purchaseDiscount!=100 || purchaseTax!=123 || purchaseAllocated!=0 || purchaseTaxInput!=123 {
 		t.Fatalf("legacy purchase changed or migration defaults wrong: invoice=%d discount=%d tax=%d allocated=%d tax_input=%d",
 			purchaseInvoiceDiscount,purchaseDiscount,purchaseTax,purchaseAllocated,purchaseTaxInput)
+	}
+
+	var saleReturnTax, purchaseReturnTax int64
+	if err := db.QueryRow(`SELECT return_tax FROM sales_return_items WHERE id='sale-return-item-old'`).Scan(&saleReturnTax); err != nil { t.Fatal(err) }
+	if err := db.QueryRow(`SELECT return_tax FROM purchase_return_items WHERE id='purchase-return-item-old'`).Scan(&purchaseReturnTax); err != nil { t.Fatal(err) }
+	if saleReturnTax != 123 || purchaseReturnTax != 123 {
+		t.Fatalf("legacy return tax backfill = sales:%d purchases:%d, want 123/123", saleReturnTax, purchaseReturnTax)
 	}
 }
