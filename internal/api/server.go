@@ -1374,7 +1374,7 @@ func (s *Server) handleAddSaleItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.sales.AddItem(r.Context(), r.PathValue("id"), sales.Item{
 		ProductID: payload.ProductID, Quantity: payload.Quantity,
-		UnitPrice: payload.UnitPrice, LineDiscount: payload.LineDiscount,
+		UnitPrice: payload.UnitPrice, LineDiscount: payload.LineDiscount, Tax: payload.Tax,
 	}); err != nil {
 		writeDomainError(w, err)
 		return
