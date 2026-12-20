@@ -711,7 +711,7 @@ func (s *Service) PostDraft(ctx context.Context, purchaseID, idempotencyKey stri
 
 // AddItem یک قلم به پیش‌نویس خرید اضافه می‌کند و مبالغ را بازمحاسبه می‌کند.
 func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) error {
-	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
+	if item.Quantity <= 0 || item.UnitPrice <= 0 || item.LineDiscount < 0 || item.Tax < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
 	}
 	lineGross, err := money.MulInt64(item.Quantity, item.UnitPrice)
@@ -739,21 +739,6 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineNet := lineGross - item.LineDiscount
-		taxCfg, err := tax.Load(ctx, tx)
-		if err != nil {
-			return err
-		}
-		lineTax, err := tax.LineTax(item.Tax, lineNet, taxCfg)
-		if err != nil {
-			return err
-		}
-		lineTotalValue, err := money.Money(lineNet).Add(money.Money(lineTax))
-		if err != nil {
-			return domainerrors.New(domainerrors.CodeValidationFailed,
-				"مبلغ سطر فاکتور از محدوده مجاز بیشتر است")
-		}
-		lineTotal := int64(lineTotalValue)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
@@ -762,7 +747,7 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			  returned_quantity, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTax, lineTotal,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, item.Tax,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert purchase item: %w", err)
