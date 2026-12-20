@@ -70,8 +70,7 @@ func TestPurchaseReturnDuplicateItemCannotExceedOriginalQuantity(t *testing.T) {
 		t.Fatalf("failed return must not persist a return document, got %d", returnCount)
 	}
 
-	var stock int64
-	stock, err = inventoryStock(db, productID)
+	stock, err := inventoryStock(db, productID)
 	if err != nil {
 		t.Fatalf("cannot read stock: %v", err)
 	}
@@ -91,30 +90,55 @@ func TestPurchaseReturnPersistsOriginalDiscountedTaxAllocation(t *testing.T) {
 	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده مالیاتی")
 	svc := purchasing.New(db)
 	purchase, err := svc.Post(ctx, purchasing.PurchaseRequest{
-		SupplierID: supplierID,
-		FinancialDate: testsupport.FinancialDate,
+		SupplierID:           supplierID,
+		FinancialDate:        testsupport.FinancialDate,
 		InvoiceDiscountTotal: 3,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100, Tax: 103}},
+		Items: []purchasing.Item{
+			{ProductID: productID, Quantity: 3, UnitPrice: 100, Tax: 103},
+		},
 	})
-	if err != nil { t.Fatalf("purchase failed: %v", err) }
+	if err != nil {
+		t.Fatalf("purchase failed: %v", err)
+	}
 	var itemID string
-	if err := db.QueryRow(`SELECT id FROM purchase_items WHERE purchase_id=?`,purchase.PurchaseID).Scan(&itemID); err != nil { t.Fatal(err) }
-	var lineTax,lineTotal int64
-	if err := db.QueryRow(`SELECT line_tax,line_total FROM purchase_items WHERE id=?`,itemID).Scan(&lineTax,&lineTotal); err != nil { t.Fatal(err) }
-	if lineTax!=101 || lineTotal!=398 || purchase.Total!=398 {
-		t.Fatalf("discounted source line tax/total = %d/%d invoice=%d, want 101/398/398",lineTax,lineTotal,purchase.Total)
+	if err := db.QueryRow(
+		`SELECT id FROM purchase_items WHERE purchase_id = ?`, purchase.PurchaseID,
+	).Scan(&itemID); err != nil {
+		t.Fatal(err)
 	}
-	for i:=0;i<3;i++ {
-		if _,err:=svc.Return(ctx,purchasing.ReturnRequest{
-			PurchaseID:purchase.PurchaseID,FinancialDate:testsupport.FinancialDate,
-			IdempotencyKey:"purchase-discount-return-"+string(rune('a'+i)),
-			Items:[]purchasing.ReturnItem{{PurchaseItemID:itemID,Quantity:1}},
-		});err!=nil{t.Fatalf("partial purchase return %d failed: %v",i+1,err)}
+	var lineTax, lineTotal int64
+	if err := db.QueryRow(
+		`SELECT line_tax, line_total FROM purchase_items WHERE id = ?`, itemID,
+	).Scan(&lineTax, &lineTotal); err != nil {
+		t.Fatal(err)
 	}
-	var returnedTax,returnedAmount int64
-	if err:=db.QueryRow(`SELECT COALESCE(SUM(return_tax),0),COALESCE(SUM(return_amount),0) FROM purchase_return_items WHERE original_purchase_item_id=?`,itemID).
-		Scan(&returnedTax,&returnedAmount);err!=nil{t.Fatal(err)}
-	if returnedTax!=101 || returnedAmount!=398 {
-		t.Fatalf("purchase partial returns reversed tax/amount %d/%d, want 101/398",returnedTax,returnedAmount)
+	if lineTax != 101 || lineTotal != 398 || purchase.Total != 398 {
+		t.Fatalf("discounted source line tax/total = %d/%d invoice=%d, want 101/398/398",
+			lineTax, lineTotal, purchase.Total)
+	}
+
+	for i := 0; i < 3; i++ {
+		_, err := svc.Return(ctx, purchasing.ReturnRequest{
+			PurchaseID:     purchase.PurchaseID,
+			FinancialDate:  testsupport.FinancialDate,
+			IdempotencyKey: "purchase-discount-return-" + string(rune('a'+i)),
+			Items: []purchasing.ReturnItem{
+				{PurchaseItemID: itemID, Quantity: 1},
+			},
+		})
+		if err != nil {
+			t.Fatalf("partial purchase return %d failed: %v", i+1, err)
+		}
+	}
+	var returnedTax, returnedAmount int64
+	if err := db.QueryRow(
+		`SELECT COALESCE(SUM(return_tax), 0), COALESCE(SUM(return_amount), 0)
+		   FROM purchase_return_items WHERE original_purchase_item_id = ?`, itemID,
+	).Scan(&returnedTax, &returnedAmount); err != nil {
+		t.Fatal(err)
+	}
+	if returnedTax != 101 || returnedAmount != 398 {
+		t.Fatalf("purchase partial returns reversed tax/amount %d/%d, want 101/398",
+			returnedTax, returnedAmount)
 	}
 }
