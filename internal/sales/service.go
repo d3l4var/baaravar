@@ -1113,6 +1113,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// Compute tax using the pre-update returned quantity, matching the
+			// cumulative allocation basis used for returnAmount and recoveredCost.
+			taxShare, err := proportionalShare(orig.lineTax, orig.returned, ri.Quantity, orig.quantity)
+			if err != nil {
+				return err
+			}
 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sales_return_items
@@ -1163,11 +1169,6 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    dest,
 				QuantityDelta: ri.Quantity,
 			})
-			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی (تجمعی، مثل مبلغ)
-			taxShare, err := proportionalShare(orig.lineTax, orig.returned, ri.Quantity, orig.quantity)
-			if err != nil {
-				return err
-			}
 			returnTaxTotal += taxShare
 			returnTotal += returnAmount
 			recoveredTotal += recoveredCost
