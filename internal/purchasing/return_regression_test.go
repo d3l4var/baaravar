@@ -7,8 +7,8 @@ import (
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/costing"
-	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
 
