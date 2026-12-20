@@ -915,7 +915,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 		taxable := net - allocations[i]
 		var lineTax int64
 		if line.taxInput > 0 {
-			lineTax, err = money.AdjustExplicitTax(line.taxInput, net, allocations[i])
+			lineTax, err = money.AdjustExplicitTax(line.taxInput, net, allocations[i], invoiceDiscount > 0)
 		} else {
 			lineTax, err = tax.LineTax(0, taxable, tax.Config{
 				Enabled: line.taxRateBP > 0,
