@@ -243,11 +243,11 @@ func AllocateProportionally(total int64, weights []int64) ([]int64, error) {
 // AdjustExplicitTax proportionally reduces a user-entered tax amount when an
 // invoice-level discount reduces the taxable line base. A zero discount keeps
 // the explicit amount unchanged; a zero original base with a discount yields 0.
-func AdjustExplicitTax(explicitTax, lineNet, allocatedDiscount int64) (int64, error) {
+func AdjustExplicitTax(explicitTax, lineNet, allocatedDiscount int64, invoiceDiscountApplied bool) (int64, error) {
 	if explicitTax < 0 || lineNet < 0 || allocatedDiscount < 0 || allocatedDiscount > lineNet {
 		return 0, fmt.Errorf("money: invalid explicit tax adjustment inputs")
 	}
-	if allocatedDiscount == 0 {
+	if !invoiceDiscountApplied {
 		return explicitTax, nil
 	}
 	if lineNet == 0 {
