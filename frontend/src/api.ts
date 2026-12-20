@@ -759,6 +759,16 @@ export const api = {
   backups: () => request<BackupInfo[]>('/api/backup'),
   createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),
+  createPeriod: (payload: { name: string; startDate: string; endDate: string }) =>
+    request<FiscalPeriod>('/api/periods', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePeriod: (id: string, payload: { name: string; startDate: string; endDate: string }) =>
+    request<FiscalPeriod>(`/api/periods/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   closePeriod: (id: string, reason: string) =>
     requestIdempotent<{ netProfit: number; closedAccounts: number }>(
       'period.close',

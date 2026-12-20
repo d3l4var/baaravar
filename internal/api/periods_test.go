@@ -21,6 +21,10 @@ func TestFiscalPeriodEndpoints(t *testing.T) {
 	if periodID == "" || body["status"] != "open" {
 		t.Fatalf("unexpected period response: %v", body)
 	}
+	// A second period created while another period is current must report isCurrent=false.
+	if body["isCurrent"] != false {
+		t.Fatalf("non-current period must report isCurrent=false: %v", body)
+	}
 
 	// هم‌پوشانی با دوره موجود → ۴۰۹
 	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/periods", map[string]any{

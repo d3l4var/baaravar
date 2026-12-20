@@ -1896,7 +1896,10 @@ func (s *Server) handleCreatePeriod(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, periodResponse(p, true))
+	var isCurrent int
+	_ = s.db.QueryRowContext(r.Context(),
+		`SELECT is_current FROM fiscal_periods WHERE id = ?`, p.ID).Scan(&isCurrent)
+	writeJSON(w, http.StatusCreated, periodResponse(p, isCurrent == 1))
 }
 
 func (s *Server) handleUpdatePeriod(w http.ResponseWriter, r *http.Request) {

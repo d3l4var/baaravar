@@ -1067,3 +1067,33 @@ test('برگشت به تأمین‌کننده از جزئیات فاکتور خ�
   await expect(page.locator('.print-area .alert.ok')).toContainText('برگشت به تأمین‌کننده ثبت شد')
   await expect(page.locator('.print-area table.inner tbody tr').first().locator('td').last()).toHaveText('1')
 })
+
+test('ساخت و ویرایش دوره مالی سفارشی از تنظیمات', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'تنظیمات' }).click()
+
+  const periodPanel = page.locator('section.panel', { hasText: 'دوره‌های مالی' })
+  await periodPanel.getByRole('button', { name: 'دورهٔ مالی جدید' }).click()
+
+  const year = 1410 + (Date.now() % 50)
+  const name = `دوره آزمون ${Date.now()}`
+  await page.getByLabel('نام دورهٔ مالی').fill(name)
+  const start = page.getByLabel('شروع دوره')
+  await start.fill(`${year}/01/01`)
+  await start.blur()
+  const end = page.getByLabel('پایان دوره')
+  await end.fill(`${year}/12/29`)
+  await end.blur()
+  await page.getByRole('button', { name: 'ثبت دوره' }).click()
+
+  await expect(periodPanel.locator('.alert.ok')).toContainText(`دوره «${name}» ساخته شد`)
+  const row = periodPanel.locator('tbody tr', { hasText: name })
+  await expect(row).toHaveCount(1)
+
+  // ویرایش نام دوره
+  await row.getByRole('button', { name: 'ویرایش' }).click()
+  await page.getByLabel('نام دورهٔ مالی').fill(`${name} ویرایش‌شده`)
+  await page.getByRole('button', { name: 'ذخیرهٔ ویرایش' }).click()
+  await expect(periodPanel.locator('.alert.ok')).toContainText('ویرایش شد')
+  await expect(periodPanel.locator('tbody tr', { hasText: `${name} ویرایش‌شده` })).toHaveCount(1)
+})

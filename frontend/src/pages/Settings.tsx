@@ -1,4 +1,5 @@
 import PageHelp from '../components/PageHelp'
+import JalaliDateInput from '../components/JalaliDateInput'
 import { useEffect, useState } from 'react'
 import { api, rial, type BackupInfo, type FiscalPeriod, type Setting } from '../api'
 import { gregorianToJalali } from '../jalali'
@@ -67,6 +68,66 @@ export default function Settings() {
   const [periodBusy, setPeriodBusy] = useState<string | null>(null)
   const [periodError, setPeriodError] = useState<string | null>(null)
   const [periodMessage, setPeriodMessage] = useState<string | null>(null)
+  const [periodFormOpen, setPeriodFormOpen] = useState(false)
+  const [periodEditingId, setPeriodEditingId] = useState<string | null>(null)
+  const [periodName, setPeriodName] = useState('')
+  const [periodStart, setPeriodStart] = useState('')
+  const [periodEnd, setPeriodEnd] = useState('')
+  const [periodFormBusy, setPeriodFormBusy] = useState(false)
+
+  function openNewPeriod() {
+    setPeriodEditingId(null)
+    setPeriodName('')
+    setPeriodStart('')
+    setPeriodEnd('')
+    setPeriodError(null)
+    setPeriodMessage(null)
+    setPeriodFormOpen(true)
+  }
+
+  function openEditPeriod(p: FiscalPeriod) {
+    setPeriodEditingId(p.id)
+    setPeriodName(p.name)
+    setPeriodStart(p.startDate)
+    setPeriodEnd(p.endDate)
+    setPeriodError(null)
+    setPeriodMessage(null)
+    setPeriodFormOpen(true)
+  }
+
+  async function savePeriod(e: React.FormEvent) {
+    e.preventDefault()
+    if (!periodName.trim() || !periodStart || !periodEnd) {
+      setPeriodError('نام و بازهٔ دوره الزامی است')
+      return
+    }
+    setPeriodFormBusy(true)
+    setPeriodError(null)
+    setPeriodMessage(null)
+    try {
+      if (periodEditingId) {
+        const p = await api.updatePeriod(periodEditingId, {
+          name: periodName.trim(),
+          startDate: periodStart,
+          endDate: periodEnd,
+        })
+        setPeriodMessage(`دوره «${p.name}» ویرایش شد`)
+      } else {
+        const p = await api.createPeriod({
+          name: periodName.trim(),
+          startDate: periodStart,
+          endDate: periodEnd,
+        })
+        setPeriodMessage(`دوره «${p.name}» ساخته شد`)
+      }
+      setPeriodFormOpen(false)
+      loadPeriods()
+    } catch (err) {
+      setPeriodError((err as Error).message)
+    } finally {
+      setPeriodFormBusy(false)
+    }
+  }
 
   function loadPeriods() {
     api
@@ -202,6 +263,42 @@ export default function Settings() {
 
       <section className="panel">
         <h2>دوره‌های مالی</h2>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <button className="primary" onClick={openNewPeriod}>
+            دورهٔ مالی جدید
+          </button>
+        </div>
+        {periodFormOpen && (
+          <form className="panel" onSubmit={savePeriod} style={{ marginBottom: 10 }}>
+            <div className="row">
+              <input
+                className="grow"
+                aria-label="نام دورهٔ مالی"
+                placeholder="نام دوره (مثلاً سال مالی ۱۴۰۶)"
+                value={periodName}
+                onChange={(e) => setPeriodName(e.target.value)}
+              />
+              <JalaliDateInput value={periodStart} onChange={setPeriodStart} label="شروع دوره" />
+              <JalaliDateInput value={periodEnd} onChange={setPeriodEnd} label="پایان دوره" />
+            </div>
+            <div className="row" style={{ marginTop: 8 }}>
+              <button className="primary" type="submit" disabled={periodFormBusy}>
+                {periodFormBusy
+                  ? 'در حال ذخیره…'
+                  : periodEditingId
+                    ? 'ذخیرهٔ ویرایش'
+                    : 'ثبت دوره'}
+              </button>
+              <button
+                className="ghost"
+                type="button"
+                onClick={() => setPeriodFormOpen(false)}
+              >
+                انصراف
+              </button>
+            </div>
+          </form>
+        )}
         {periodError && <div className="alert error">{periodError}</div>}
         {periodMessage && <div className="alert ok">{periodMessage}</div>}
         {periods.length === 0 ? (
@@ -232,23 +329,34 @@ export default function Settings() {
                     </span>
                   </td>
                   <td>
-                    {p.status === 'open' ? (
-                      <button
-                        className="ghost"
-                        disabled={periodBusy === p.id}
-                        onClick={() => closePeriod(p)}
-                      >
-                        {periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}
-                      </button>
-                    ) : (
-                      <button
-                        className="ghost"
-                        disabled={periodBusy === p.id}
-                        onClick={() => reopenPeriod(p)}
-                      >
-                        {periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}
-                      </button>
-                    )}
+                    <span className="row">
+                      {p.status === 'open' && (
+                        <button
+                          className="ghost"
+                          disabled={periodBusy === p.id}
+                          onClick={() => openEditPeriod(p)}
+                        >
+                          ویرایش
+                        </button>
+                      )}
+                      {p.status === 'open' ? (
+                        <button
+                          className="ghost"
+                          disabled={periodBusy === p.id}
+                          onClick={() => closePeriod(p)}
+                        >
+                          {periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}
+                        </button>
+                      ) : (
+                        <button
+                          className="ghost"
+                          disabled={periodBusy === p.id}
+                          onClick={() => reopenPeriod(p)}
+                        >
+                          {periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}
+                        </button>
+                      )}
+                    </span>
                   </td>
                 </tr>
               ))}
