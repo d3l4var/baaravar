@@ -38,16 +38,16 @@ type Item struct {
 
 // PurchaseRequest درخواست ثبت یا پیش‌نویس خرید
 type PurchaseRequest struct {
-	InvoiceDiscountTotal int64  // تخفیف کل فاکتور، پیش از مالیات و هزینه جانبی
+	InvoiceDiscountTotal int64 // تخفیف کل فاکتور، پیش از مالیات و هزینه جانبی
 	SupplierID           string
 	FinancialDate        string
 	Items                []Item
 	// LandedCost هزینه‌های جانبی خرید (حمل، بیمه، عوارض) که به بهای تمام‌شده
 	// اقلام سرشکن می‌شود.
-	LandedCost           int64
-	PaidTotal            int64
-	Notes                string
-	IdempotencyKey       string
+	LandedCost     int64
+	PaidTotal      int64
+	Notes          string
+	IdempotencyKey string
 }
 
 // Result نتیجه ثبت خرید
@@ -844,7 +844,7 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 	}
 
 	type draftLine struct {
-		id                                           string
+		id                                            string
 		qty, price, lineDiscount, taxInput, taxRateBP int64
 	}
 	rows, err := tx.QueryContext(ctx,
