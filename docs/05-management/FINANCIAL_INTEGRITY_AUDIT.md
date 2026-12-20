@@ -77,3 +77,27 @@
 | AUDIT-010 | گزارش‌های سود کالا، دسته‌بندی و فروش ماهانه `line_total` را درآمد می‌گرفتند که شامل مالیات فروش است؛ سود ناخالص بیش از واقع نمایش داده می‌شد و با صورت سود و زیان دفتر کل هم‌خوان نبود. | Migration `0050_sales_return_tax.sql` ستون `return_tax` را به اقلام برگشت فروش افزود و ردیف‌های تاریخی را با همان قاعدهٔ تخصیص تجمعی بازمحاسبه کرد؛ `sales.Return` مالیات هر برگشت را ذخیره می‌کند؛ گزارش‌های `SalesByProduct`، `ProfitByCategory` و `MonthlySales` درآمد و برگشت را بدون مالیات محاسبه می‌کنند. آزمون‌ها: `TestProfitReportsExcludeSalesTax`، `TestReturnTaxAllocationKeepsNetRevenueExact`. |
 
 | AUDIT-011 | گزارش ماهانه درآمد و سود ناخالص را از فروش ثبت‌شده محاسبه می‌کرد، اما برگشت‌های ثبت‌شده را در ماه تاریخ مالی برگشت لحاظ نمی‌کرد؛ بنابراین سود ماهانه پس از برگشت کالا بیش‌نمایی می‌شد. | `MonthlySales` اکنون فروش خالص از مالیات را مثبت و برگشت خالص از مالیات را همراه با بهای بازیافتی در ماه تاریخ مالی برگشت منفی می‌کند. آزمون `TestMonthlySalesReflectReturnsInReturnMonth` فروش و برگشت در دو ماه متفاوت را کنترل می‌کند. |\n\n**محدودیت اعتبارسنجی:** این آزمون‌ها صحت ناوردهای حسابداری را روی سناریوهای تعریف‌شده اثبات می‌کنند، نه صحت مطلق همهٔ مسیرها؛ پذیرش عملیاتی (بارکدخوان واقعی، سخت‌افزار ضعیف، قطع برق، ویندوز) همچنان باقی است.
+
+## AUDIT-012 — Invoice-level discount allocation (implementation in progress)
+
+**Contract:** An invoice discount is applied after line discounts and before tax. It is allocated across item net bases with one shared cumulative integer-allocation helper; no floating-point arithmetic is used and allocated shares must sum exactly to the invoice discount.
+
+- `sales.invoice_discount_total` and `purchases.invoice_discount_total` preserve the invoice-level amount independently.
+- `sale_items.invoice_discount_allocated` and `purchase_items.invoice_discount_allocated` persist each line's share.
+- Existing `discount_total` remains the combined line + invoice discount used by the existing posting rules.
+- `line_total` remains net line value after all discounts plus final line tax.
+- Explicit line tax is proportionally reduced against the pre-invoice-discount net base. Automatic tax is computed on the post-allocation base.
+- Each draft line snapshots the automatic tax rate so a later settings change does not silently rewrite an existing draft during item edits.
+- Purchase landed cost is allocated after invoice discount, using discounted net line values; stock valuation uses the discounted line amount plus landed-cost share.
+- Both sale and purchase return items persist `return_tax`, calculated cumulatively from the final tax amount on the source item. Returns do not recalculate tax using current settings.
+- Migration `0051_invoice_discount.sql` defaults new invoice-discount fields to zero for historical documents and preserves existing line discounts/taxes. Historical draft tax is copied into `tax_input` to preserve its current amount when edited.
+
+**Required verification before considering this audit closed:**
+1. 100 units of invoice discount across three equal item weights allocates 33/33/34.
+2. Automatic and explicit tax calculations after invoice discount, including a zero-net line with no invoice discount.
+3. Purchase stock value equals account 1301 and payable 2101 equals the invoice total, with landed cost separately capitalized.
+4. Sales account 4102, output tax 2200, cash/receivable balances, and product gross-profit reports reconcile to the general ledger.
+5. Full and partial returns reverse exactly the original discounted line total and tax across the source document's return history.
+6. Upgrade from migration 0050 preserves historical invoice values and backfills return-tax allocations without changing prior accounting entries.
+
+Automated tests have been added for the shared allocation helper, sales/purchase tax and ledger behavior, discounted returns, and migration from version 0050. This audit remains **open** until the full Go race suite, frontend E2E, desktop smoke, Linux package workflow, and any reported failures have been reviewed.
