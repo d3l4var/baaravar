@@ -10,6 +10,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/inventory"
 	"github.com/d3l4var/baaravar/internal/sales"
@@ -262,6 +263,48 @@ func TestSaleReturnPartial(t *testing.T) {
 	}
 	if returned != 2 {
 		t.Fatalf("expected returned_quantity 2, got %d", returned)
+	}
+}
+
+// SALE-RET-TAX-001: tax allocation must use the quantity returned before this line.
+func TestSaleReturnTaxUsesPreviousReturnedQuantity(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-S-TAX", "کالای مشمول مالیات", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 5, 80000, "P-S-TAX")
+
+	svc := sales.New(db)
+	sale, err := svc.Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000, Tax: 10001}},
+		PaidTotal: 310001,
+	})
+	if err != nil {
+		t.Fatalf("cannot post taxed sale: %v", err)
+	}
+
+	var saleItemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&saleItemID); err != nil {
+		t.Fatalf("cannot read sale item: %v", err)
+	}
+
+	before := balanceOf(t, db, "2200")
+	if _, err := svc.Return(context.Background(), sales.ReturnRequest{
+		SaleID: sale.SaleID, FinancialDate: testsupport.FinancialDate,
+		Items: []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
+	}); err != nil {
+		t.Fatalf("cannot return one unit: %v", err)
+	}
+	after := balanceOf(t, db, "2200")
+	delta := after - before
+	if delta < 0 {
+		delta = -delta
+	}
+	expected, err := money.MulDiv(10001, 1, 3)
+	if err != nil {
+		t.Fatalf("cannot calculate expected tax share: %v", err)
+	}
+	if delta != expected {
+		t.Fatalf("first partial return must reverse tax share %d, got account movement %d (before=%d after=%d)", expected, delta, before, after)
 	}
 }
 
