@@ -55,6 +55,30 @@ type Service struct {
 // New ایجاد سرویس.
 func New(db *sql.DB) *Service { return &Service{db: db, acc: accounting.New(db)} }
 
+// restrictedAccounts حساب‌هایی که زیردفتر یا projection دارند و نباید از سند
+// دستی تغییر کنند.
+var restrictedAccounts = map[string]bool{
+	"1301": true, // موجودی کالا (موتور بهای تمام‌شده)
+	"1201": true, // مطالبات (زیردفتر receivables)
+	"2101": true, // بدهی‌ها (زیردفتر payables)
+	"1202": true, // چک‌های دریافتنی (زیردفتر cheques)
+	"2102": true, // چک‌های پرداختنی (زیردفتر cheques)
+	"1401": true, // پیش‌پرداخت تأمین‌کنندگان (بُعد contact)
+	"2300": true, // بستانکاری مشتریان (بُعد contact)
+}
+
+func isRestrictedAccount(ctx context.Context, tx *sql.Tx, code string) (bool, error) {
+	if restrictedAccounts[code] {
+		return true, nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM cash_accounts WHERE account_code = ?`, code).Scan(&n); err != nil {
+		return false, fmt.Errorf("cannot check cash account code: %w", err)
+	}
+	return n > 0, nil
+}
+
 // Create سند اصلاحی را ثبت و قطعی می‌کند.
 func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	if strings.TrimSpace(req.IdempotencyKey) == "" {
@@ -131,6 +155,21 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 	if err != nil {
 		return Result{}, err
+	}
+
+	// حساب‌های دارای زیردفتر (صندوق/بانک، انبار، مطالبات/بدهی‌ها، چک،
+	// پیش‌دریافت/بستانکاری) نباید از سند دستی تغییر کنند؛ وگرنه projection
+	// صندوق، ارزش انبار یا زیردفتر طرف حساب‌ها با دفتر کل واگرا می‌شود.
+	for _, l := range req.Lines {
+		restricted, err := isRestrictedAccount(ctx, tx, strings.TrimSpace(l.AccountCode))
+		if err != nil {
+			return Result{}, err
+		}
+		if restricted {
+			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"این حساب زیردفتر دارد و در سند اصلاحی دستی قابل استفاده نیست؛ از ماژول مربوطه استفاده کنید",
+				l.AccountCode)
+		}
 	}
 
 	docID := ids.New("jv")

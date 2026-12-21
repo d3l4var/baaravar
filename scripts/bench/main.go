@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
+	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/products"
@@ -323,12 +324,10 @@ func healthCheck(db *sql.DB) []string {
 		problems = append(problems, fmt.Sprintf("fifo stock mismatch: %d", stockMismatch))
 	}
 	var cashMismatch int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM cash_accounts ca
-		 WHERE ca.current_balance <> COALESCE((
-		       SELECT SUM(CASE WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement')
-		                       THEN t.amount ELSE -t.amount END)
-		         FROM cash_transactions t
-		        WHERE t.cash_account_id = ca.id AND t.status = 'posted'), 0)`).Scan(&cashMismatch); err == nil && cashMismatch > 0 {
+	if n, err := cash.ProjectionMismatchCount(context.Background(), db); err == nil {
+		cashMismatch = n
+	}
+	if cashMismatch > 0 {
 		problems = append(problems, fmt.Sprintf("cash projection mismatch: %d", cashMismatch))
 	}
 	var invLedger, invValue int64

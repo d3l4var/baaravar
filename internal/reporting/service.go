@@ -12,6 +12,7 @@ import (
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/jalali"
+	"github.com/d3l4var/baaravar/internal/core/money"
 )
 
 // Service سرویس گزارش‌گیری
@@ -70,8 +71,12 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 
 	var provisional int64
 	var count int
+	// مقدار حل‌نشده باید بر اساس باقی‌ماندهٔ کسری (منهای تسویه‌شده و برگشتی)
+	// محاسبه شود، نه provisional_total اولیه؛ وگرنه تسویهٔ جزئی، بهای موقت را
+	// بیش از واقع نشان می‌دهد.
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(provisional_total), 0), COUNT(*)
+		`SELECT COALESCE(SUM((shortfall_quantity - settled_quantity - COALESCE(returned_quantity, 0))
+		                     * COALESCE(provisional_unit_cost, 0)), 0), COUNT(*)
 		   FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
 		Scan(&provisional, &count); err != nil {
 		return PnL{}, fmt.Errorf("cannot compute provisional cost: %w", err)
@@ -119,8 +124,10 @@ type CashFlow struct {
 
 // cashAccountsSQL فهرست کد حساب‌های نقدی را از خود جدول cash_accounts
 // می‌خواند تا حساب‌های تازه‌ساخته (صندوق/بانک دوم به بعد) هم در گزارش‌ها
-// دیده شوند؛ پیش‌تر سه کد ثابت در کد نوشته شده بود.
-const cashAccountsSQL = `SELECT account_code FROM cash_accounts WHERE is_active = 1`
+// دیده شوند؛ پیش‌تر سه کد ثابت در کد نوشته شده بود. حساب غیرفعال هم باید در
+// گزارش‌های تاریخی بماند: فعال‌بودن فقط انتخاب برای عملیات جدید را کنترل
+// می‌کند، نه سوابق مالی گذشته را؛ وگرنه مانده نقدی با دفتر کل واگرا می‌شود.
+const cashAccountsSQL = `SELECT account_code FROM cash_accounts`
 
 // cashFlowLabels برچسب فارسی هر نوع رویداد و بخش آن
 var cashFlowLabels = map[string]struct {
@@ -199,7 +206,10 @@ func (s *Service) CashFlow(ctx context.Context, from, to string) (CashFlow, erro
 			byLabel[key] = line
 			order = append(order, key)
 		}
-		line.Amount += net
+		line.Amount, err = money.AddInt64(line.Amount, net)
+		if err != nil {
+			return CashFlow{}, fmt.Errorf("cash flow amount overflow: %w", err)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return CashFlow{}, err
@@ -213,14 +223,23 @@ func (s *Service) CashFlow(ctx context.Context, from, to string) (CashFlow, erro
 		cf.Lines = append(cf.Lines, *line)
 		switch line.Section {
 		case "operating":
-			cf.Operating += line.Amount
+			cf.Operating, err = money.AddInt64(cf.Operating, line.Amount)
 		case "investing":
-			cf.Investing += line.Amount
+			cf.Investing, err = money.AddInt64(cf.Investing, line.Amount)
 		case "financing":
-			cf.Financing += line.Amount
+			cf.Financing, err = money.AddInt64(cf.Financing, line.Amount)
+		}
+		if err != nil {
+			return CashFlow{}, fmt.Errorf("cash flow section overflow: %w", err)
 		}
 	}
-	cf.NetChange = cf.Operating + cf.Investing + cf.Financing
+	var addErr error
+	if cf.NetChange, addErr = money.AddInt64(cf.Operating, cf.Investing); addErr != nil {
+		return CashFlow{}, fmt.Errorf("cash flow net change overflow: %w", addErr)
+	}
+	if cf.NetChange, addErr = money.AddInt64(cf.NetChange, cf.Financing); addErr != nil {
+		return CashFlow{}, fmt.Errorf("cash flow net change overflow: %w", addErr)
+	}
 
 	// مانده نقد ابتدا و انتهای بازه از دفتر کل (نه از تراکنش‌ها)
 	if cf.OpeningCash, err = s.cashBalanceAsOf(ctx, from, true); err != nil {

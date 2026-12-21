@@ -19,6 +19,7 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
+	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
@@ -281,18 +282,13 @@ func handleHealthCheck() {
 
 	// Projection مانده صندوق‌ها باید با تراکنش‌های ثبت‌شده بخواند
 	var cashMismatch int
-	if err := db.QueryRow(`
-		SELECT COUNT(*) FROM cash_accounts ca
-		 WHERE ca.current_balance <> COALESCE((
-		       SELECT SUM(CASE WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement')
-		                       THEN t.amount ELSE -t.amount END)
-		         FROM cash_transactions t
-		        WHERE t.cash_account_id = ca.id AND t.status = 'posted'), 0)`).Scan(&cashMismatch); err == nil {
-		if cashMismatch == 0 {
-			fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
-		} else {
-			fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
-		}
+	if n, err := cash.ProjectionMismatchCount(context.Background(), db); err == nil {
+		cashMismatch = n
+	}
+	if cashMismatch == 0 {
+		fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
+	} else {
+		fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
 	}
 
 	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)

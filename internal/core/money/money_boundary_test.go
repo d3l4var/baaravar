@@ -30,4 +30,16 @@ func TestCheckedArithmeticBoundaries(t *testing.T) {
 	if got, err := FromTomanChecked(123); err != nil || got != 1230 {
 		t.Fatalf("expected 123 toman = 1230 rial: got=%d err=%v", got, err)
 	}
+	if got, err := FromTomanChecked(math.MaxInt64 / 10); err != nil || int64(got) != (math.MaxInt64/10)*10 {
+		t.Fatalf("MaxInt64/10 toman must be representable: got=%d err=%v", got, err)
+	}
+	if _, err := FromTomanChecked(math.MaxInt64/10 + 1); err == nil {
+		t.Fatal("expected overflow just above MaxInt64/10 toman")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("FromToman must panic instead of silently overflowing")
+		}
+	}()
+	_ = FromToman(math.MaxInt64)
 }

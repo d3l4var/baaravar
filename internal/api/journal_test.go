@@ -15,7 +15,7 @@ func TestJournalEntryEndpoint(t *testing.T) {
 		"financialDate": testsupport.FinancialDate,
 		"description":   "اصلاح دستی آزمون",
 		"lines": []map[string]any{
-			{"accountCode": "1101", "debit": 25000},
+			{"accountCode": "5101", "debit": 25000},
 			{"accountCode": "3001", "credit": 25000},
 		},
 	}
@@ -42,12 +42,25 @@ func TestJournalEntryEndpoint(t *testing.T) {
 		"financialDate": testsupport.FinancialDate,
 		"description":   "نامتوازن",
 		"lines": []map[string]any{
-			{"accountCode": "1101", "debit": 25000},
+			{"accountCode": "5101", "debit": 25000},
 			{"accountCode": "3001", "credit": 24000},
 		},
 	}
 	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/journal-entries", "jv-api-2", unbalanced)
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("unbalanced entry: expected 422, got %d (%v)", resp.StatusCode, body)
+	}
+
+	restricted := map[string]any{
+		"financialDate": testsupport.FinancialDate,
+		"description":   "حساب زیردفتری",
+		"lines": []map[string]any{
+			{"accountCode": "1101", "debit": 25000},
+			{"accountCode": "3001", "credit": 25000},
+		},
+	}
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/journal-entries", "jv-api-3", restricted)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("restricted account: expected 400, got %d (%v)", resp.StatusCode, body)
 	}
 }

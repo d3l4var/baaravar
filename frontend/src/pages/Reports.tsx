@@ -49,6 +49,14 @@ export default function Reports() {
   const [jvError, setJvError] = useState<string | null>(null)
   const [jvMessage, setJvMessage] = useState<string | null>(null)
 
+  // حساب‌های دارای زیردفتر/پروجکشن از سند دستی قابل انتخاب نیستند.
+  const restrictedJournalCodes = new Set([
+    '1301', '1201', '2101', '1202', '2102', '1401', '2300',
+  ])
+  const journalAccounts = accounts.filter(
+    (a) => !a.code.startsWith('110') && !restrictedJournalCodes.has(a.code),
+  )
+
   const jvDebitTotal = jvLines.reduce((sum, l) => sum + l.debit, 0)
   const jvCreditTotal = jvLines.reduce((sum, l) => sum + l.credit, 0)
 
@@ -597,7 +605,7 @@ export default function Reports() {
                       }
                     >
                       <option value="">— انتخاب حساب —</option>
-                      {accounts.map((a) => (
+                      {journalAccounts.map((a) => (
                         <option key={a.code} value={a.code}>
                           {a.code} — {a.name}
                         </option>

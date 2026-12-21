@@ -17,7 +17,7 @@ func TestCreateJournalEntryPostsBalancedEntry(t *testing.T) {
 		FinancialDate:  testsupport.FinancialDate,
 		Description:    "اصلاح سرمایه",
 		Lines: []journal.Line{
-			{AccountCode: "1101", Debit: 50000},
+			{AccountCode: "5101", Debit: 50000},
 			{AccountCode: "3001", Credit: 50000},
 		},
 	})
@@ -28,7 +28,7 @@ func TestCreateJournalEntryPostsBalancedEntry(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 	acc := accounting.New(db)
-	bal1101, err := acc.Balance(ctx, "1101", testsupport.CloseDate)
+	bal5101, err := acc.Balance(ctx, "5101", testsupport.CloseDate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,8 +36,8 @@ func TestCreateJournalEntryPostsBalancedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bal1101 != 50000 || bal3001 != -50000 {
-		t.Fatalf("balances 1101/3001 = %d/%d, want 50000/-50000", bal1101, bal3001)
+	if bal5101 != 50000 || bal3001 != -50000 {
+		t.Fatalf("balances 5101/3001 = %d/%d, want 50000/-50000", bal5101, bal3001)
 	}
 	debit, credit, err := acc.TrialBalance(ctx, testsupport.CloseDate)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestJournalEntryIdempotencyReplayAndConflict(t *testing.T) {
 		FinancialDate:  testsupport.FinancialDate,
 		Description:    "اصلاح",
 		Lines: []journal.Line{
-			{AccountCode: "1101", Debit: 10000},
+			{AccountCode: "5101", Debit: 10000},
 			{AccountCode: "3001", Credit: 10000},
 		},
 	}
@@ -109,25 +109,57 @@ func TestJournalEntryValidation(t *testing.T) {
 		req  journal.Request
 	}{
 		{"missing key", journal.Request{FinancialDate: testsupport.FinancialDate, Description: "x",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
 		{"unbalanced", journal.Request{IdempotencyKey: "v1", FinancialDate: testsupport.FinancialDate, Description: "x",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: 100}, {AccountCode: "3001", Credit: 90}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: 100}, {AccountCode: "3001", Credit: 90}}}},
 		{"single line", journal.Request{IdempotencyKey: "v2", FinancialDate: testsupport.FinancialDate, Description: "x",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: 100}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: 100}}}},
 		{"both sides", journal.Request{IdempotencyKey: "v3", FinancialDate: testsupport.FinancialDate, Description: "x",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: 100, Credit: 100}, {AccountCode: "3001", Credit: 100}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: 100, Credit: 100}, {AccountCode: "3001", Credit: 100}}}},
 		{"negative", journal.Request{IdempotencyKey: "v4", FinancialDate: testsupport.FinancialDate, Description: "x",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: -100}, {AccountCode: "3001", Credit: -100}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: -100}, {AccountCode: "3001", Credit: -100}}}},
 		{"unknown account", journal.Request{IdempotencyKey: "v5", FinancialDate: testsupport.FinancialDate, Description: "x",
 			Lines: []journal.Line{{AccountCode: "9999", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
 		{"no open period", journal.Request{IdempotencyKey: "v6", FinancialDate: "2030-01-01", Description: "x",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
 		{"empty description", journal.Request{IdempotencyKey: "v7", FinancialDate: testsupport.FinancialDate, Description: " ",
-			Lines: []journal.Line{{AccountCode: "1101", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
+			Lines: []journal.Line{{AccountCode: "5101", Debit: 100}, {AccountCode: "3001", Credit: 100}}}},
 	}
 	for _, tc := range cases {
 		if _, err := svc.Create(ctx, tc.req); err == nil {
 			t.Errorf("%s: expected validation error", tc.name)
+		}
+	}
+}
+
+func TestJournalEntryRejectsSubledgerAccounts(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	svc := journal.New(db)
+	// حساب‌های دارای زیردفتر (صندوق، انبار، مطالبات/بدهی‌ها، چک) نباید از سند
+	// دستی تغییر کنند؛ وگرنه projection صندوق/ارزش انبار/زیردفترها با دفتر کل
+	// واگرا می‌شوند.
+	cases := [][2]string{
+		{"1101", "3001"}, // صندوق فروش
+		{"1301", "3001"}, // موجودی کالا
+		{"1201", "3001"}, // مطالبات
+		{"3001", "2101"}, // بدهی تأمین‌کنندگان
+		{"1202", "3001"}, // چک‌های دریافتنی
+		{"3001", "2102"}, // چک‌های پرداختنی
+	}
+	for i, c := range cases {
+		req := journal.Request{
+			IdempotencyKey: "sub-" + string(rune('a'+i)),
+			FinancialDate:  testsupport.FinancialDate,
+			Description:    "سند روی حساب زیردفتری",
+		}
+		if c[0] == "3001" {
+			req.Lines = []journal.Line{{AccountCode: c[0], Debit: 1000}, {AccountCode: c[1], Credit: 1000}}
+		} else {
+			req.Lines = []journal.Line{{AccountCode: c[0], Debit: 1000}, {AccountCode: c[1], Credit: 1000}}
+		}
+		if _, err := svc.Create(ctx, req); err == nil {
+			t.Errorf("account %s must be rejected for manual journal entry", c[0])
 		}
 	}
 }

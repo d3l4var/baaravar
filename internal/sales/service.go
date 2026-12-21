@@ -873,7 +873,11 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 				"بهای تمام‌شده این کالا نامشخص است؛ ابتدا خرید یا موجودی اولیه ثبت کنید",
 				it.productID)
 		}
-		totalCost += costRes.Amount
+		totalCost, err = money.AddInt64(totalCost, costRes.Amount)
+		if err != nil {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع بهای تمام‌شده از محدوده مجاز بیشتر است")
+		}
 		if costRes.Provisional {
 			provisional = true
 		}
@@ -1265,6 +1269,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				Value:              recoveredCost,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "sale",
+				SaleItemID:         orig.id,
 			}); err != nil {
 				return err
 			}

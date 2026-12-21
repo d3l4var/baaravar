@@ -21,9 +21,16 @@ func New(rial int64) Money {
 	return Money(rial)
 }
 
-// FromToman تبدیل تومان به ریال (ضرب در ۱۰)
+// FromToman تبدیل تومان به ریال (ضرب در ۱۰).
+//
+// Deprecated: برای ورودی مالی از FromTomanChecked استفاده کنید. این تابع در
+// صورت سرریز پنیک می‌کند تا ضرب خاموش و خرابی خاموش مبلغ رخ ندهد.
 func FromToman(toman int64) Money {
-	return Money(toman * 10)
+	m, err := FromTomanChecked(toman)
+	if err != nil {
+		panic(fmt.Sprintf("money.FromToman: %v", err))
+	}
+	return m
 }
 
 // ToToman تبدیل ریال به تومان (تقسیم بر ۱۰)

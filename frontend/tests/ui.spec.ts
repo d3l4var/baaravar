@@ -1256,7 +1256,7 @@ test('ثبت سند اصلاحی دستی متوازن از گزارش‌ها', 
 
   // ابتدا سند نامتوازن باید در سمت کلاینت رد شود
   await panel.getByLabel('شرح سند اصلاحی').fill('سند نامتوازن آزمون')
-  await panel.getByLabel('حساب خط 1').selectOption('1101')
+  await panel.getByLabel('حساب خط 1').selectOption('5101')
   await panel.getByLabel('بدهکار خط 1').fill('1000')
   await panel.getByLabel('حساب خط 2').selectOption('3001')
   await panel.getByLabel('بستانکار خط 2').fill('900')

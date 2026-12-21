@@ -1318,7 +1318,11 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		if err != nil {
 			return Result{}, err
 		}
-		costAdjustment += settlement.Adjustment
+		costAdjustment, err = money.AddInt64(costAdjustment, settlement.Adjustment)
+		if err != nil {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تعدیل بهای تمام‌شده از محدوده مجاز بیشتر است")
+		}
 
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE purchase_items SET received_quantity = quantity WHERE id = ?`, it.id); err != nil {
