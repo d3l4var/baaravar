@@ -388,7 +388,7 @@ export default function Reports() {
                 <tr>
                   <th>بخش</th>
                   <th>شرح</th>
-                  <th>مبلغ (ریال)</th>
+                  <th>مبلغ</th>
                 </tr>
               </thead>
               <tbody>

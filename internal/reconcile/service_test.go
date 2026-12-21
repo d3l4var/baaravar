@@ -132,3 +132,42 @@ func TestReconcileRejectsInvalidInput(t *testing.T) {
 		t.Fatal("expected zero amount rejection")
 	}
 }
+
+func TestReconcileBookBalanceIsAsOfStatementDate(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	cashSvc := cash.New(db)
+	bank, err := cashSvc.CreateAccount(ctx, cash.AccountRequest{Name: "بانک تاریخ", AccountType: "bank"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerID := testsupport.CreateCustomer(t, db, "مشتری تاریخ")
+	if _, err := cashSvc.Receive(ctx, cash.Request{
+		IdempotencyKey: "date-1", CashAccountID: bank.ID, ContactID: customerID,
+		Amount: 100000, FinancialDate: "2026-06-15",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// تراکنش بعد از تاریخ صورت‌حساب نباید در مانده/اختلاف آن تاریخ اثر کند.
+	if _, err := cashSvc.Receive(ctx, cash.Request{
+		IdempotencyKey: "date-2", CashAccountID: bank.ID, ContactID: customerID,
+		Amount: 50000, FinancialDate: "2026-06-20",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closing := int64(100000)
+	res, err := reconcile.New(db).Reconcile(ctx, bank.ID, reconcile.Request{
+		StatementDate:  "2026-06-15",
+		ClosingBalance: &closing,
+		Lines:          []reconcile.StatementLine{{Date: "2026-06-15", Amount: 100000}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.BookBalance != 100000 || res.Difference != 0 {
+		t.Fatalf("bookBalance/difference = %d/%d, want 100000/0", res.BookBalance, res.Difference)
+	}
+	if len(res.Matched) != 1 || len(res.BookOnly) != 0 {
+		t.Fatalf("matched/bookOnly = %d/%d, want 1/0", len(res.Matched), len(res.BookOnly))
+	}
+}

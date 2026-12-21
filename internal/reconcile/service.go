@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/d3l4var/baaravar/internal/accounting"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/money"
 )
@@ -99,17 +100,22 @@ func (s *Service) Reconcile(ctx context.Context, accountID string, req Request) 
 		}
 	}
 
-	var accountName string
-	var bookBalance int64
+	var accountName, accountCode string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT name, current_balance FROM cash_accounts WHERE id = ?`, accountID).
-		Scan(&accountName, &bookBalance)
+		`SELECT name, account_code FROM cash_accounts WHERE id = ?`, accountID).
+		Scan(&accountName, &accountCode)
 	if err == sql.ErrNoRows {
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 			"حساب صندوق/بانک یافت نشد", accountID)
 	}
 	if err != nil {
 		return Result{}, fmt.Errorf("cannot load cash account: %w", err)
+	}
+	// ماندهٔ دفتری «تا تاریخ صورت‌حساب» از دفتر کل خوانده می‌شود، نه ماندهٔ
+	// لحظهٔ جاری؛ وگرنه تراکنش‌های بعد از تاریخ صورت‌حساب در اختلاف اثر می‌گذارند.
+	bookBalance, err := accounting.New(s.db).Balance(ctx, accountCode, req.StatementDate)
+	if err != nil {
+		return Result{}, fmt.Errorf("cannot compute book balance as of statement date: %w", err)
 	}
 
 	book, err := s.bookLines(ctx, accountID, req.StatementDate)
