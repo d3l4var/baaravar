@@ -1,7 +1,7 @@
 import PageHelp from '../components/PageHelp'
 import JalaliDateInput from '../components/JalaliDateInput'
 import { useEffect, useState } from 'react'
-import { api, rial, type BackupInfo, type FiscalPeriod, type Setting } from '../api'
+import { api, rial, setCurrencyDisplay, type BackupInfo, type FiscalPeriod, type Setting } from '../api'
 import { gregorianToJalali } from '../jalali'
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -15,6 +15,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 const KEY_LABEL: Record<string, string> = {
   currency: 'واحد پول پایه',
+  currency_display: 'واحد نمایش مبالغ',
   calendar: 'تقویم نمایش',
   language: 'زبان رابط کاربری',
   auto_enabled: 'پشتیبان‌گیری خودکار',
@@ -198,7 +199,11 @@ export default function Settings() {
     setError(null)
     setMessage(null)
     try {
-      await api.updateSetting({ category: s.category, key: s.key, value: draft[id] ?? s.value })
+      const value = draft[id] ?? s.value
+      await api.updateSetting({ category: s.category, key: s.key, value })
+      if (s.category === 'ui' && s.key === 'currency_display') {
+        setCurrencyDisplay(value)
+      }
       setMessage(`تنظیم «${KEY_LABEL[s.key] ?? s.key}» ذخیره شد`)
       reload()
     } catch (err) {
@@ -402,6 +407,15 @@ export default function Settings() {
                         >
                           <option value="1">فعال</option>
                           <option value="0">غیرفعال</option>
+                        </select>
+                      ) : s.category === 'ui' && s.key === 'currency_display' ? (
+                        <select
+                          aria-label="واحد نمایش مبالغ"
+                          value={value}
+                          onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}
+                        >
+                          <option value="rial">ریال</option>
+                          <option value="toman">تومان</option>
                         </select>
                       ) : (
                         <input

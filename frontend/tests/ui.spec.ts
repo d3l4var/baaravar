@@ -1221,3 +1221,28 @@ test('نقطهٔ سفارش مستقل از حداقل موجودی', async ({ p
   await expect(lowRow).toHaveCount(1)
   await expect(lowRow).toContainText('45')
 })
+
+test('نمایش مبالغ به تومان با تنظیم واحد نمایش', async ({ page }) => {
+  const setMode = (value: string) =>
+    page.request.put('/api/settings', {
+      data: { category: 'ui', key: 'currency_display', value },
+    })
+  expect((await setMode('toman')).ok()).toBeTruthy()
+  try {
+    await page.goto('/')
+    await expect(page.locator('.card').first()).toContainText('تومان')
+
+    await page.getByRole('button', { name: 'تنظیمات' }).click()
+    const select = page.getByLabel('واحد نمایش مبالغ')
+    await expect(select).toHaveValue('toman')
+    await select.selectOption('rial')
+    const row = page.locator('tr', { hasText: 'واحد نمایش مبالغ' })
+    await row.getByRole('button', { name: 'ذخیره' }).click()
+    await expect(page.locator('.alert.ok')).toContainText('ذخیره شد')
+
+    await page.getByRole('button', { name: 'داشبورد', exact: true }).click()
+    await expect(page.locator('.card').first()).toContainText('ریال')
+  } finally {
+    await setMode('rial')
+  }
+})
