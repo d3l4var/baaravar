@@ -257,6 +257,8 @@ type PurchaseSuggestion struct {
 	Name          string `json:"name"`
 	OnHand        int64  `json:"onHand"`
 	MinStock      int64  `json:"minStock"`
+	ReorderPoint  int64  `json:"reorderPoint"`
+	Threshold     int64  `json:"threshold"`
 	SuggestedQty  int64  `json:"suggestedQty"`
 	LastPrice     int64  `json:"lastPrice"`
 	SupplierID    string `json:"supplierId,omitempty"`
@@ -273,15 +275,18 @@ func (s *Service) PurchaseSuggestions(ctx context.Context) ([]PurchaseSuggestion
 	}
 	out := make([]PurchaseSuggestion, 0, len(low))
 	for _, r := range low {
-		// مقدار پیشنهادی: رساندن موجودی به دو برابر حداقل (حداقل یک عدد)
-		suggested := r.MinStock*2 - r.Quantity
+		// مقدار پیشنهادی: رساندن موجودی به دو برابر آستانهٔ مؤثر (نقطهٔ سفارش در
+		// صورت تنظیم، وگرنه حداقل موجودی)؛ حداقل یک عدد.
+		suggested := r.Threshold*2 - r.Quantity
 		if suggested < 1 {
 			suggested = 1
 		}
 		ps := PurchaseSuggestion{
 			ProductID: r.ProductID, SKU: r.SKU, Name: r.Name,
-			OnHand: r.Quantity, MinStock: r.MinStock, SuggestedQty: suggested,
-			SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+			OnHand: r.Quantity, MinStock: r.MinStock,
+			ReorderPoint: r.ReorderPoint, Threshold: r.Threshold,
+			SuggestedQty: suggested,
+			SupplierID:   r.SupplierID, SupplierName: r.SupplierName,
 			SupplierPhone: r.SupplierPhone,
 		}
 		// آخرین قیمت خرید از قلم خریدهای قبلی
@@ -340,13 +345,15 @@ func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalan
 
 // StockRow یک ردیف گزارش موجودی
 type StockRow struct {
-	ProductID string `json:"productId"`
-	SKU       string `json:"sku"`
-	Name      string `json:"name"`
-	Quantity  int64  `json:"quantity"`
-	Value     int64  `json:"value"`
-	MinStock  int64  `json:"minStock"`
-	BelowMin  bool   `json:"belowMin"`
+	ProductID    string `json:"productId"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	Quantity     int64  `json:"quantity"`
+	Value        int64  `json:"value"`
+	MinStock     int64  `json:"minStock"`
+	ReorderPoint int64  `json:"reorderPoint"`
+	Threshold    int64  `json:"threshold"`
+	BelowMin     bool   `json:"belowMin"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
 	SupplierID    string `json:"supplierId,omitempty"`
 	SupplierName  string `json:"supplierName,omitempty"`
@@ -356,7 +363,7 @@ type StockRow struct {
 // StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
 func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
+		`SELECT p.id, p.sku, p.name, p.min_stock, p.reorder_point, p.cost_method,
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
 		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
 		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), ''),
@@ -391,7 +398,7 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		var r StockRow
 		var method string
 		var avgValue, fifoValue int64
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &r.ReorderPoint, &method, &r.Quantity,
 			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
@@ -412,8 +419,14 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		} else {
 			rr.row.Value = rr.avgValue
 		}
-		// «زیر حداقل» یعنی کمتر از حداقل؛ برابر بودن با حداقل هشدار نیست
-		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
+		// آستانهٔ مؤثر: نقطهٔ سفارش در صورت تنظیم (>0)، وگرنه حداقل موجودی.
+		threshold := rr.row.MinStock
+		if rr.row.ReorderPoint > 0 {
+			threshold = rr.row.ReorderPoint
+		}
+		rr.row.Threshold = threshold
+		// «زیر آستانه» یعنی کمتر از آستانه؛ برابر بودن با آستانه هشدار نیست
+		rr.row.BelowMin = threshold > 0 && rr.row.Quantity < threshold
 		out = append(out, rr.row)
 	}
 	return out, nil

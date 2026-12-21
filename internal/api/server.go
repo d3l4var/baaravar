@@ -389,17 +389,18 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 type createProductPayload struct {
-	SKU        string `json:"sku"`
-	Name       string `json:"name"`
-	BaseUnitID string `json:"baseUnitId"`
-	CostMethod string `json:"costMethod"`
-	MinStock   int64  `json:"minStock"`
-	SalePrice  int64  `json:"salePrice"`
-	Barcode    string `json:"barcode"`
-	BarcodeTyp string `json:"barcodeType"`
-	CategoryID string `json:"categoryId"`
-	SupplierID string `json:"defaultSupplierId"`
-	ExpiryDate string `json:"expiryDate"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	BaseUnitID   string `json:"baseUnitId"`
+	CostMethod   string `json:"costMethod"`
+	MinStock     int64  `json:"minStock"`
+	ReorderPoint int64  `json:"reorderPoint"`
+	SalePrice    int64  `json:"salePrice"`
+	Barcode      string `json:"barcode"`
+	BarcodeTyp   string `json:"barcodeType"`
+	CategoryID   string `json:"categoryId"`
+	SupplierID   string `json:"defaultSupplierId"`
+	ExpiryDate   string `json:"expiryDate"`
 }
 
 func (s *Server) handleImportProducts(w http.ResponseWriter, r *http.Request) {
@@ -428,6 +429,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		BaseUnitID:        payload.BaseUnitID,
 		CostMethod:        payload.CostMethod,
 		MinStock:          payload.MinStock,
+		ReorderPoint:      payload.ReorderPoint,
 		SalePrice:         payload.SalePrice,
 		CategoryID:        payload.CategoryID,
 		DefaultSupplierID: payload.SupplierID,
@@ -1028,17 +1030,18 @@ func (s *Server) handleProductDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		Name       *string `json:"name"`
-		CategoryID *string `json:"categoryId"`
-		MinStock   *int64  `json:"minStock"`
-		ExpiryDate *string `json:"expiryDate"`
+		Name         *string `json:"name"`
+		CategoryID   *string `json:"categoryId"`
+		MinStock     *int64  `json:"minStock"`
+		ReorderPoint *int64  `json:"reorderPoint"`
+		ExpiryDate   *string `json:"expiryDate"`
 	}
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
 	if err := s.prod.Update(r.Context(), r.PathValue("id"), products.UpdateRequest{
 		Name: payload.Name, CategoryID: payload.CategoryID,
-		MinStock: payload.MinStock, ExpiryDate: payload.ExpiryDate,
+		MinStock: payload.MinStock, ReorderPoint: payload.ReorderPoint, ExpiryDate: payload.ExpiryDate,
 	}); err != nil {
 		writeDomainError(w, err)
 		return

@@ -64,6 +64,8 @@ export interface StockRow {
   quantity: number
   value: number
   minStock: number
+  reorderPoint: number
+  threshold: number
   belowMin: boolean
   supplierId?: string
   supplierName?: string
@@ -406,6 +408,7 @@ export interface ProductDetail {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   quantity: number
   stockValue: number
@@ -421,6 +424,7 @@ export interface ProductListItem {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   isActive: boolean
   baseUnitRowId: string
@@ -615,7 +619,13 @@ export const api = {
   productDetail: (id: string) => request<ProductDetail>(`/api/products/${id}/detail`),
   updateProduct: (
     id: string,
-    payload: { name?: string; categoryId?: string; minStock?: number; expiryDate?: string },
+    payload: {
+      name?: string
+      categoryId?: string
+      minStock?: number
+      reorderPoint?: number
+      expiryDate?: string
+    },
   ) =>
     request<ProductDetail>(`/api/products/${id}`, {
       method: 'PATCH',
@@ -852,6 +862,7 @@ export const api = {
     baseUnitId: string
     costMethod: string
     minStock: number
+    reorderPoint?: number
     salePrice: number
     barcode?: string
     barcodeType?: string
@@ -1090,6 +1101,8 @@ export interface PurchaseSuggestion {
   name: string
   onHand: number
   minStock: number
+  reorderPoint: number
+  threshold: number
   suggestedQty: number
   lastPrice: number
   supplierId?: string

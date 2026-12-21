@@ -1184,3 +1184,40 @@ test('مغایرت‌گیری صورت‌حساب بانکی', async ({ page }) 
   await expect(matchedTable).toContainText('انتقال آزمون مغایرت')
   await expect(matchedTable).toContainText('12٬345')
 })
+
+test('نقطهٔ سفارش مستقل از حداقل موجودی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'کالاها و انبار', exact: true }).click()
+
+  const sku = `SKU-ROP-${Date.now()}`
+  await page.getByPlaceholder('کد کالا (SKU)').fill(sku)
+  await page.getByPlaceholder('نام کالا').fill('کالای نقطه سفارش آزمون')
+  const minField = page.getByLabel('حداقل موجودی').first()
+  await minField.fill('2')
+  await minField.blur()
+  const reorderField = page.getByLabel('نقطهٔ سفارش').first()
+  await reorderField.fill('40')
+  await reorderField.blur()
+  await page.getByRole('button', { name: 'ثبت کالا' }).click()
+  await expect(page.getByText(/کالای «کالای نقطه سفارش آزمون» ثبت شد/)).toBeVisible()
+
+  // پنل جزئیات نقطهٔ سفارش را نشان می‌دهد
+  await page.locator('.pcard', { hasText: sku }).click()
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'جزئیات کالا' })
+  await expect(panel).toContainText('نقطهٔ سفارش')
+  await expect(panel).toContainText('40')
+
+  // ویرایش نقطهٔ سفارش
+  const editReorder = panel.getByLabel('نقطهٔ سفارش')
+  await editReorder.fill('45')
+  await editReorder.blur()
+  await panel.getByRole('button', { name: 'ذخیره تغییرات' }).click()
+  await expect(page.getByText(/به‌روز شد/)).toBeVisible()
+  await expect(panel).toContainText('45')
+
+  // داشبورد در ستون آستانه مقدار نقطهٔ سفارش (۴۵) را نشان می‌دهد، نه حداقل (۲)
+  await page.getByRole('button', { name: 'داشبورد', exact: true }).click()
+  const lowRow = page.locator('table tbody tr', { hasText: sku })
+  await expect(lowRow).toHaveCount(1)
+  await expect(lowRow).toContainText('45')
+})

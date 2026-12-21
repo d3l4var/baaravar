@@ -352,7 +352,7 @@ export default function Reports() {
                   <th>کد</th>
                   <th>نام</th>
                   <th>موجودی</th>
-                  <th>حداقل</th>
+                  <th>آستانه</th>
                   <th>پیشنهاد سفارش</th>
                   <th>آخرین قیمت خرید</th>
                   <th>تأمین‌کننده</th>
@@ -364,7 +364,7 @@ export default function Reports() {
                     <td>{r.sku}</td>
                     <td>{r.name}</td>
                     <td>{r.onHand}</td>
-                    <td>{r.minStock}</td>
+                    <td title={r.reorderPoint > 0 ? `نقطهٔ سفارش ${r.reorderPoint} (حداقل موجودی ${r.minStock})` : `حداقل موجودی ${r.minStock}`}>{r.threshold}</td>
                     <td>{r.suggestedQty}</td>
                     <td>{r.lastPrice > 0 ? rial(r.lastPrice) : '—'}</td>
                     <td>
