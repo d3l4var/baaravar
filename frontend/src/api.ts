@@ -176,6 +176,19 @@ export interface ReconcileResult {
   bookOnly: ReconcileBookLine[]
 }
 
+export interface JournalLineInput {
+  accountCode: string
+  debit: number
+  credit: number
+}
+
+export interface JournalResult {
+  entryId: string
+  documentNo: string
+  totalDebit: number
+  totalCredit: number
+}
+
 export interface CashResult {
   transactionId: string
   eventId: string
@@ -691,6 +704,12 @@ export const api = {
     payload: { actualBalance: number; reason?: string; financialDate: string },
   ) =>
     requestIdempotent<CashAccount>('cash.adjust', `/api/cash/accounts/${id}/balance`, payload),
+  createJournalEntry: (payload: {
+    financialDate: string
+    description: string
+    lines: JournalLineInput[]
+  }) =>
+    requestIdempotent<JournalResult>('journal.adjustment', '/api/journal-entries', payload),
   reconcileAccount: (
     id: string,
     payload: {

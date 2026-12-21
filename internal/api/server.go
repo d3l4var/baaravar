@@ -31,6 +31,7 @@ import (
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/expenses"
 	"github.com/d3l4var/baaravar/internal/fiscal"
+	"github.com/d3l4var/baaravar/internal/journal"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reconcile"
@@ -239,6 +240,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
 	mux.HandleFunc("POST /api/expenses", s.handleCreateExpense)
 	mux.HandleFunc("GET /api/expense-accounts", s.handleExpenseAccounts)
+	mux.HandleFunc("POST /api/journal-entries", s.handleCreateJournalEntry)
 
 	mux.HandleFunc("GET /api/backup", s.handleListBackups)
 	mux.HandleFunc("POST /api/backup", s.handleCreateBackup)
@@ -945,6 +947,41 @@ func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleCreateJournalEntry(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	var payload struct {
+		FinancialDate string `json:"financialDate"`
+		Description   string `json:"description"`
+		Lines         []struct {
+			AccountCode string `json:"accountCode"`
+			Debit       int64  `json:"debit"`
+			Credit      int64  `json:"credit"`
+		} `json:"lines"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	lines := make([]journal.Line, 0, len(payload.Lines))
+	for _, l := range payload.Lines {
+		lines = append(lines, journal.Line{AccountCode: l.AccountCode, Debit: l.Debit, Credit: l.Credit})
+	}
+	res, err := journal.New(s.db).Create(r.Context(), journal.Request{
+		IdempotencyKey: key,
+		FinancialDate:  payload.FinancialDate,
+		Description:    payload.Description,
+		Lines:          lines,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
 }
 
 func (s *Server) handleReconcileAccount(w http.ResponseWriter, r *http.Request) {

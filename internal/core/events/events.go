@@ -51,6 +51,9 @@ const (
 
 	// رویدادهای دوره مالی
 	EventTypeFiscalPeriodClosed EventType = "fiscal_period.closed"
+
+	// سند اصلاحی دستی
+	EventTypeJournalAdjustment EventType = "journal.adjustment"
 )
 
 // EventStatus وضعیت پردازش رویداد
@@ -110,7 +113,7 @@ func (et EventType) IsValid() bool {
 		EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease,
 		EventTypeExpenseRecorded,
 		EventTypeInventoryRevalued, EventTypeCostMethodChanged,
-		EventTypeFiscalPeriodClosed:
+		EventTypeFiscalPeriodClosed, EventTypeJournalAdjustment:
 		return true
 	}
 	return false
@@ -151,6 +154,8 @@ func (et EventType) AllowedEffects() []string {
 		return []string{"cost_transfer", "journal_entry"}
 	case EventTypeFiscalPeriodClosed:
 		return []string{"closing_journal", "balance_transfer"}
+	case EventTypeJournalAdjustment:
+		return []string{"journal_entry"}
 	default:
 		return nil
 	}

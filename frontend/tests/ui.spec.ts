@@ -1246,3 +1246,27 @@ test('نمایش مبالغ به تومان با تنظیم واحد نمایش'
     await setMode('rial')
   }
 })
+
+test('ثبت سند اصلاحی دستی متوازن از گزارش‌ها', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها', exact: true }).click()
+
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'سند اصلاحی دستی' })
+  await expect(panel).toBeVisible()
+
+  // ابتدا سند نامتوازن باید در سمت کلاینت رد شود
+  await panel.getByLabel('شرح سند اصلاحی').fill('سند نامتوازن آزمون')
+  await panel.getByLabel('حساب خط 1').selectOption('1101')
+  await panel.getByLabel('بدهکار خط 1').fill('1000')
+  await panel.getByLabel('حساب خط 2').selectOption('3001')
+  await panel.getByLabel('بستانکار خط 2').fill('900')
+  await panel.getByRole('button', { name: 'ثبت سند اصلاحی' }).click()
+  await expect(panel.locator('.alert.error')).toContainText('برابر باشد')
+
+  // سند متوازن ثبت می‌شود
+  await panel.getByLabel('شرح سند اصلاحی').fill('سند اصلاحی متوازن آزمون')
+  await panel.getByLabel('بستانکار خط 2').fill('1000')
+  await panel.getByRole('button', { name: 'ثبت سند اصلاحی' }).click()
+  await expect(panel.locator('.alert.ok')).toContainText('سند اصلاحی J-')
+  await expect(panel.locator('.alert.ok')).toContainText('ثبت شد')
+})
