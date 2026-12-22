@@ -500,8 +500,10 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	today := time.Now().In(time.Local)
 	limit := today.AddDate(0, 0, days).Format("2006-01-02")
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.expiry_date,
+		`SELECT p.id, p.sku, p.name, p.expiry_date, p.cost_method,
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
+		        COALESCE((SELECT mav.value_total FROM moving_average_values mav
+		                   WHERE mav.product_id = p.id), 0),
 		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
 		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0)
 		   FROM products p
@@ -517,9 +519,16 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	out := []ExpiringRow{}
 	for rows.Next() {
 		var r ExpiringRow
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate,
-			&r.Quantity, &r.StockValue); err != nil {
+		var method string
+		var avgValue, fifoValue int64
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate, &method,
+			&r.Quantity, &avgValue, &fifoValue); err != nil {
 			return nil, fmt.Errorf("cannot scan expiring product: %w", err)
+		}
+		if method == "fifo" {
+			r.StockValue = fifoValue
+		} else {
+			r.StockValue = avgValue
 		}
 		if r.Quantity <= 0 {
 			continue
@@ -693,7 +702,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		   ) sold ON sold.product_id = p.id
 		   LEFT JOIN (
 		        SELECT sri.product_id,
-		               SUM(sri.return_quantity) AS qty,
+		               SUM(sri.return_quantity_base) AS qty,
 		               SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS amount,
 		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
 		          FROM sales_return_items sri
@@ -720,14 +729,16 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 	out := []ProductSales{}
 	for rows.Next() {
 		var r ProductSales
-		var soldCost, retQty, retCost int64
+		var soldQty, soldCost, retQty, retCost int64
 		var pendingShortfalls, settledShortfalls int64
 		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name,
-			&r.QuantitySold, &r.Revenue, &soldCost,
+			&soldQty, &r.Revenue, &soldCost,
 			&retQty, &r.Returns, &retCost,
 			&pendingShortfalls, &settledShortfalls); err != nil {
 			return nil, fmt.Errorf("cannot scan product sales row: %w", err)
 		}
+		// مقدار خالص فروش = مقدار پایهٔ فروش − مقدار پایهٔ برگشت
+		r.QuantitySold = soldQty - retQty
 		r.COGS = soldCost - retCost
 		r.NetRevenue = r.Revenue - r.Returns
 		r.GrossProfit = r.NetRevenue - r.COGS
@@ -1068,7 +1079,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 		   LEFT JOIN categories c ON c.id = p.category_id
 		   LEFT JOIN (
 		        SELECT sri.original_sale_item_id AS sale_item_id,
-		               SUM(sri.return_quantity) AS qty,
+		               SUM(sri.return_quantity_base) AS qty,
 		               SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS amount,
 		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
 		          FROM sales_return_items sri

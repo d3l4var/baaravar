@@ -2250,3 +2250,23 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
 
 **آزمون‌ها:** `go test -count=1 ./...` کامل سبز (۱۰۳ فایل آزمون، ۳۷۰ تابع Test شامل ۱۲۵
 آزمون بازبینی و ۱۴ آزمون ممیزی)؛ Migration تازه ۵۹ و `health-check` سبز.
+
+---
+
+## دور هفتادوچهارم — واحد پایهٔ برگشت در گزارش‌ها و ارزش انقضای میانگین موزون (۲۰۲۶-۱۲-۲۲)
+
+- **AUD-042 — گزارش فروش/دسته با واحد بسته‌ای:** `SalesByProduct` مقدار برگشت را از
+  `QuantitySold` کم نمی‌کرد و هر دو گزارش، فروش را در واحد پایه و برگشت را در واحد
+  انتخابی جمع می‌زدند (فروش ۲ بستهٔ ۹۰۰ گرمی و برگشت ۱ بسته → ۱۸۰۰/۱۷۹۹ به‌جای ۹۰۰).
+  Migration **0060** ستون `sales_return_items.return_quantity_base` را با backfill
+  افزود؛ `sales.Return` آن را با `baseQty` پر می‌کند و گزارش‌ها از آن استفاده
+  می‌کنند؛ `QuantitySold` خالص = فروش پایه − برگشت پایه. آزمون:
+  `TestAUD042ProductSalesReportUsesBaseReturnQuantity` (مقدار ۹۰۰، خالص درآمد
+  ۱۵۰٬۰۰۰، COGS خالص ۹۰٬۰۰۰).
+- **AUD-043 — ارزش انبار در گزارش انقضا برای MA:** `ExpiringSoon` فقط `cost_layers` را
+  جمع می‌زد و برای کالای میانگین موزون `StockValue=0` برمی‌گرداند. اکنون بر اساس
+  `cost_method` از `cost_layers` یا `moving_average_values` می‌خواند. آزمون:
+  `TestAUD043ExpiringSoonStockValueForMovingAverage`.
+
+**آزمون‌ها:** `go test -count=1 ./...` کامل سبز (۱۰۴ فایل آزمون، ۳۷۲ تابع Test شامل ۱۲۷
+آزمون بازبینی و ۱۴ آزمون ممیزی)؛ Migration تازه ۶۰ و `health-check` سبز.

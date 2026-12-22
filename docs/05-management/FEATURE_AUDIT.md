@@ -138,3 +138,8 @@
 بهای واقعی تسویه (`shortfall_settlements`) محاسبه می‌شود و کسری باز، تسویه‌شده و واحدهای
 واقعی به ترتیب ارزش‌گذاری می‌شوند؛ Migration 0059 ستون `settled_returned_quantity` را
 افزود. آزمون: `TestAUD041ReturnAfterSettlementUsesActualCost`.
+
+**به‌روزرسانی ۲۰۲۶-۱۲-۲۲ (دور هشتم ممیزی):** مقدار برگشت فروش در واحد پایه ذخیره
+می‌شود (Migration 0060، `return_quantity_base`) و گزارش‌های فروش کالا/دسته مقدار خالص
+را درست می‌سازند؛ گزارش انقضا ارزش انبار کالاهای میانگین موزون را از
+`moving_average_values` می‌خواند. آزمون‌های `TestAUD042`/`TestAUD043`.
