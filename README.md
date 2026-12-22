@@ -158,7 +158,7 @@ internal/
   audit, core/events   ممیزی، رویداد ایدمپوتنت، پول و تاریخ جلالی
 adapters/database/sqlite   Migration runner با checksum SHA-256
 frontend/                  React + TypeScript (RTL، تقویم شمسی)
-migrations/                ۵۸ Migration (STRICT، WAL، Triggerهای یکپارچگی)
+migrations/                ۵۹ Migration (STRICT، WAL، Triggerهای یکپارچگی)
 tests/                     آزمون‌های سناریوی واقعی و مرور (REVIEW-xxx)
 ```
 
@@ -179,7 +179,7 @@ CI در هر push سه کار را اجرا می‌کند: Go (gofmt/vet/`-race`
 
 آزمون‌های کلیدی: سناریوی کامل چرخهٔ اقتصادی، نامتغیر «ارزش انبار = ۱۳۰۱» در
 هر گام، رد سند در دورهٔ بسته‌شده، تغییرناپذیری اسناد قطعی، و آزمون‌های
-REVIEW-001…124 و آزمون‌های AUD که هر یافتهٔ ممیزی را به یک آزمون پایدار تبدیل کرده‌اند.
+REVIEW-001…125 و آزمون‌های AUD که هر یافتهٔ ممیزی را به یک آزمون پایدار تبدیل کرده‌اند.
 
 ---
 

@@ -1226,23 +1226,24 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 			// سهم بهای تمام‌شدهٔ برگشتی باید ترکیب همان قلم را در نظر بگیرد:
-			// واحدهای کسری در cost_amount با نرخ موقت P ثبت شده‌اند، در حالی
-			// که میانگین بهای واحدهای واقعی می‌تواند متفاوت باشد (FIFO با
-			// لایه‌های مختلف). اگر از میانگین ساده استفاده شود، برگشتِ کسری
-			// کمتر از P بازمی‌گرداند و پس از رفع کسری، مانده ۱۳۰۱ منفی و
-			// ناسازگار با StockValue باقی می‌ماند.
-			var shortQty, provUnit int64
-			err = tx.QueryRowContext(ctx,
-				`SELECT COALESCE(shortfall_quantity, 0), COALESCE(provisional_unit_cost, 0)
-				   FROM negative_stock_shortfalls WHERE sale_item_id = ?
-				  ORDER BY created_at LIMIT 1`, orig.id).Scan(&shortQty, &provUnit)
-			if err != nil && err != sql.ErrNoRows {
-				return fmt.Errorf("cannot read sale item shortfall: %w", err)
-			}
-			recoveredCost, err := recoveredCostShare(orig.costAmount, orig.quantityBase,
-				shortQty, provUnit, prevBase, baseQty)
+			// واحدهای کسریِ باز با نرخ موقت P، واحدهای کسریِ تسویه‌شده با بهای
+			// واقعی تسویه (A) و واحدهای واقعی به نسبت تجمعی از realCost.
+			comp, err := loadShortfallComposition(ctx, tx, orig.id)
 			if err != nil {
 				return err
+			}
+			recoveredCost, settledReturned, err := returnedCostShare(ctx, tx, comp,
+				orig.costAmount, orig.quantityBase, prevBase, baseQty)
+			if err != nil {
+				return err
+			}
+			if settledReturned > 0 {
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE negative_stock_shortfalls
+					    SET settled_returned_quantity = settled_returned_quantity + ?
+					  WHERE id = ?`, settledReturned, comp.id); err != nil {
+					return fmt.Errorf("cannot update settled returned quantity: %w", err)
+				}
 			}
 			// Compute tax using the pre-update returned quantity, matching the
 			// cumulative allocation basis used for returnAmount and recoveredCost.
@@ -1670,80 +1671,245 @@ func returnBaseQuantity(ctx context.Context, tx *sql.Tx, productID, unitRowID st
 	return scaled / denominator, nil
 }
 
-// recoveredCumCost بهای تمام‌شدهٔ تجمعی n واحد پایهٔ برگشتی از یک قلم فروش است.
-// واحدهای کسری (تا shortQty) با نرخ موقت provUnit و واحدهای واقعی مازاد به
-// نسبت تجمعی از realCost = costAmount − shortQty×provUnit برمی‌گردند؛ بنابراین
-// برگشت کامل دقیقاً costAmount و برگشتِ صرفاً کسری دقیقاً qty×provUnit است.
-func recoveredCumCost(costAmount, quantityBase, shortQty, provUnit, base int64) (int64, error) {
-	if base <= 0 {
-		return 0, nil
-	}
-	if base > quantityBase {
-		base = quantityBase
-	}
-	if shortQty < 0 {
-		shortQty = 0
-	}
-	if shortQty > quantityBase {
-		shortQty = quantityBase
-	}
-	shortPart := base
-	if shortPart > shortQty {
-		shortPart = shortQty
-	}
-	total, err := money.MulInt64(shortPart, provUnit)
-	if err != nil {
-		return 0, err
-	}
-	shortCost, err := money.MulInt64(shortQty, provUnit)
-	if err != nil {
-		return 0, err
-	}
-	realCost := int64(0)
-	if costAmount > shortCost {
-		realCost = costAmount - shortCost
-	}
-	realQty := quantityBase - shortQty
-	if extra := base - shortPart; extra > 0 && realQty > 0 {
-		if extra > realQty {
-			extra = realQty
-		}
-		part, err := money.MulDiv(realCost, extra, realQty)
-		if err != nil {
-			return 0, err
-		}
-		total, err = money.AddInt64(total, part)
-		if err != nil {
-			return 0, err
-		}
-	}
-	return total, nil
+type shortfallComposition struct {
+	found           bool
+	id              string
+	quantity        int64
+	settled         int64
+	returned        int64
+	settledReturned int64
+	provUnit        int64
 }
 
-// recoveredCostShare سهم بهای تمام‌شدهٔ این مرحله از برگشت را به روش تجمعی
-// برمی‌گرداند تا مجموع برگشت‌های چندمرحله‌ای با برگشت کامل برابر costAmount شود.
-func recoveredCostShare(costAmount, quantityBase, shortQty, provUnit, prevBase, baseQty int64) (int64, error) {
-	if quantityBase <= 0 {
-		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
+// loadShortfallComposition ترکیب کسری یک قلم فروش را پیش از اعمال برگشت جاری
+// می‌خواند.
+func loadShortfallComposition(ctx context.Context, tx *sql.Tx, saleItemID string) (shortfallComposition, error) {
+	var c shortfallComposition
+	err := tx.QueryRowContext(ctx,
+		`SELECT id, shortfall_quantity, settled_quantity, COALESCE(returned_quantity, 0),
+		        COALESCE(settled_returned_quantity, 0), COALESCE(provisional_unit_cost, 0)
+		   FROM negative_stock_shortfalls
+		  WHERE sale_item_id = ? ORDER BY created_at LIMIT 1`, saleItemID).
+		Scan(&c.id, &c.quantity, &c.settled, &c.returned, &c.settledReturned, &c.provUnit)
+	if err == sql.ErrNoRows {
+		return shortfallComposition{}, nil
 	}
-	newBase, err := money.AddInt64(prevBase, baseQty)
 	if err != nil {
-		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
+		return shortfallComposition{}, fmt.Errorf("cannot read sale item shortfall: %w", err)
+	}
+	c.found = true
+	return c, nil
+}
+
+// settledActualCost بهای واقعی تجمعی تسویهٔ بخش [start, start+qty) از واحدهای
+// کسریِ تسویه‌شده را بر اساس رکوردهای shortfall_settlements برمی‌گرداند.
+// تقسیم داخل هر تسویه تناسبی و تجمعی است تا جمع سهم‌ها در پایان دقیقاً برابر
+// مجموع actual_total همان تسویه‌ها شود.
+func settledActualCost(ctx context.Context, tx *sql.Tx, shortfallID string, start, qty int64) (int64, error) {
+	if qty <= 0 {
+		return 0, nil
+	}
+	end, err := money.AddInt64(start, qty)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT settled_quantity, actual_total FROM shortfall_settlements
+		  WHERE shortfall_id = ? ORDER BY settled_at, id`, shortfallID)
+	if err != nil {
+		return 0, fmt.Errorf("cannot read shortfall settlements: %w", err)
+	}
+	type seg struct{ qty, total int64 }
+	var segs []seg
+	for rows.Next() {
+		var s seg
+		if err := rows.Scan(&s.qty, &s.total); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("cannot scan shortfall settlement: %w", err)
+		}
+		segs = append(segs, s)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	var cum, before, upTo int64
+	for _, s := range segs {
+		if s.qty <= 0 {
+			continue
+		}
+		segStart := cum
+		segEnd, err := money.AddInt64(cum, s.qty)
+		if err != nil {
+			return 0, err
+		}
+		cum = segEnd
+		if segEnd <= start {
+			continue
+		}
+		if segStart >= end {
+			break
+		}
+		beforeUnits := int64(0)
+		if start > segStart {
+			beforeUnits = start - segStart
+			if beforeUnits > s.qty {
+				beforeUnits = s.qty
+			}
+		}
+		upToUnits := int64(0)
+		if end > segStart {
+			upToUnits = end - segStart
+			if upToUnits > s.qty {
+				upToUnits = s.qty
+			}
+		}
+		if beforeUnits > 0 {
+			p, err := money.MulDiv(s.total, beforeUnits, s.qty)
+			if err != nil {
+				return 0, err
+			}
+			if before, err = money.AddInt64(before, p); err != nil {
+				return 0, err
+			}
+		}
+		if upToUnits > 0 {
+			p, err := money.MulDiv(s.total, upToUnits, s.qty)
+			if err != nil {
+				return 0, err
+			}
+			if upTo, err = money.AddInt64(upTo, p); err != nil {
+				return 0, err
+			}
+		}
+	}
+	diff, err := money.Money(upTo).Sub(money.Money(before))
+	if err != nil {
+		return 0, err
+	}
+	return int64(diff), nil
+}
+
+// returnedCostShare سهم بهای تمام‌شدهٔ برگشت جاری را بر اساس ترکیب قلم حساب
+// می‌کند و تعداد واحدهای تسویه‌شده‌ای را که باید در settled_returned_quantity
+// ثبت شوند برمی‌گرداند:
+//
+//	۱) واحدهای کسریِ باز → نرخ موقت P (همان واحدهایی که موتور resolve می‌کند)
+//	۲) واحدهای کسریِ تسویه‌شده → بهای واقعی تسویه A (به ترتیب زمانی تسویه‌ها)
+//	۳) واحدهای واقعی → سهم تجمعی از realCost = costAmount − S×P
+//
+// مجموع در برگشت کامل برابر costAmount + مجموع تعدیل‌های تسویه است تا COGS و
+// ارزش موجودی با بهای واقعی خرید هم‌خوان بمانند.
+func returnedCostShare(ctx context.Context, tx *sql.Tx, comp shortfallComposition,
+	costAmount, quantityBase, prevBase, baseQty int64) (int64, int64, error) {
+	if quantityBase <= 0 {
+		return 0, 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
+	}
+	if _, err := money.AddInt64(prevBase, baseQty); err != nil {
+		return 0, 0, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
 	}
-	upTo, err := recoveredCumCost(costAmount, quantityBase, shortQty, provUnit, newBase)
-	if err != nil {
-		return 0, err
+	var total int64
+	add := func(v int64) error {
+		var err error
+		total, err = money.AddInt64(total, v)
+		return err
 	}
-	before, err := recoveredCumCost(costAmount, quantityBase, shortQty, provUnit, prevBase)
-	if err != nil {
-		return 0, err
+	remaining := baseQty
+
+	// ۱) کسری باز با نرخ موقت
+	if comp.found {
+		open := comp.quantity - comp.settled - comp.returned
+		if open < 0 {
+			open = 0
+		}
+		take := remaining
+		if take > open {
+			take = open
+		}
+		if take > 0 {
+			v, err := money.MulInt64(take, comp.provUnit)
+			if err != nil {
+				return 0, 0, err
+			}
+			if err := add(v); err != nil {
+				return 0, 0, err
+			}
+			remaining -= take
+		}
 	}
-	share, err := money.Money(upTo).Sub(money.Money(before))
-	if err != nil {
-		return 0, err
+
+	// ۲) کسری تسویه‌شده با بهای واقعی تسویه
+	var settledReturned int64
+	if comp.found && remaining > 0 {
+		avail := comp.settled - comp.settledReturned
+		if avail > 0 {
+			settledReturned = remaining
+			if settledReturned > avail {
+				settledReturned = avail
+			}
+			v, err := settledActualCost(ctx, tx, comp.id, comp.settledReturned, settledReturned)
+			if err != nil {
+				return 0, 0, err
+			}
+			if err := add(v); err != nil {
+				return 0, 0, err
+			}
+			remaining -= settledReturned
+		}
 	}
-	return int64(share), nil
+
+	// ۳) واحدهای واقعی با سهم تجمعی
+	if remaining > 0 {
+		shortQty := int64(0)
+		if comp.found {
+			shortQty = comp.quantity
+		}
+		realQty := quantityBase - shortQty
+		if realQty < 0 {
+			realQty = 0
+		}
+		shortCost, err := money.MulInt64(shortQty, comp.provUnit)
+		if err != nil {
+			return 0, 0, err
+		}
+		realCost := int64(0)
+		if costAmount > shortCost {
+			realCost = costAmount - shortCost
+		}
+		realReturnedPrev := prevBase - comp.returned - comp.settledReturned
+		if realReturnedPrev < 0 {
+			realReturnedPrev = 0
+		}
+		if realReturnedPrev > realQty {
+			realReturnedPrev = realQty
+		}
+		take := remaining
+		if realReturnedPrev+take > realQty {
+			take = realQty - realReturnedPrev
+		}
+		if take > 0 && realQty > 0 {
+			newReal := realReturnedPrev + take
+			upTo, err := money.MulDiv(realCost, newReal, realQty)
+			if err != nil {
+				return 0, 0, err
+			}
+			before, err := money.MulDiv(realCost, realReturnedPrev, realQty)
+			if err != nil {
+				return 0, 0, err
+			}
+			diff, err := money.Money(upTo).Sub(money.Money(before))
+			if err != nil {
+				return 0, 0, err
+			}
+			if err := add(int64(diff)); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	return total, settledReturned, nil
 }
 
 // proportionalShare سهم گردش جاری را از کل مبلغ به روش تجمعی برمی‌گرداند:
