@@ -133,6 +133,20 @@
 
 ---
 
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۰ — وضعیت امنیت روی شاخهٔ P0
+
+| کنترل | وضعیت | شاهد |
+|-------|-------|------|
+| bind پیش‌فرض روی 127.0.0.1 | ✅ پیاده | `cmd/baravar serve` |
+| رد bind غیرمحلی بدون توکن + هدر Bearer با مقایسهٔ ثابت‌زمان | ✅ پیاده | v0.5.0، `TestAPITokenGate` |
+| مجوز پوشهٔ داده/پشتیبان 0700 و فایل 0600 (بدون دنبال‌کردن Symlink) | ✅ پیاده | `internal/backup/perms.go`، Migration/آزمون‌های backup |
+| بازیابی اتمیک با اعتبارسنجی یکپارچگی و fsync | ✅ پیاده | `backup.Replace`، `TestFailedRestoreLeavesPreviousDatabase` |
+| ایدمپوتنسی درخواست روی همهٔ مسیرهای مالی | ✅ پیاده | `internal/core/idempotency` + هدر `Idempotency-Key` |
+| رمزنگاری دادهٔ در حال سکون (SQLCipher) | ❌ باز | تصمیم محصولی لازم است؛ مجوز فایل جایگزین رمزنگاری نیست |
+| آزمون نصب/مجوز/بازیابی روی ویندوز واقعی | ❌ باز | NTFS ACLها با `os.Chmod` پوشش داده نمی‌شوند |
+
+---
+
 *اسناد مرتبط:*
 - *[REPOSITORY_STRUCTURE.md](./REPOSITORY_STRUCTURE.md) — ساختار مخزن و استاندارد کد*
 - *[ARCHITECTURE.md](../02-architecture/ARCHITECTURE.md) — معماری*

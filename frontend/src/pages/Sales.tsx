@@ -11,7 +11,7 @@ import {
   type SaleResult,
 } from '../api'
 import { todayISO } from '../jalali'
-import { useBarcodeScanner } from '../useBarcodeScanner'
+import { normalizeBarcode, useBarcodeScanner } from '../useBarcodeScanner'
 import JalaliDateInput from '../components/JalaliDateInput'
 import NumberPadInput from '../components/NumberPadInput'
 
@@ -26,6 +26,7 @@ export default function Sales() {
   const [sugg, setSugg] = useState<ProductMatch[]>([])
   const [suggOpen, setSuggOpen] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
+  const [invoiceDiscount, setInvoiceDiscount] = useState(0)
   const [selected, setSelected] = useState(-1)
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
   const [paid, setPaid] = useState<number | null>(null)
@@ -35,6 +36,13 @@ export default function Sales() {
   const [lastSale, setLastSale] = useState<SaleResult | null>(null)
   const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (cart.length === 0 && invoiceDiscount !== 0) {
+      setInvoiceDiscount(0)
+    }
+  }, [cart.length, invoiceDiscount])
+
 
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
   // مشتری برای فروش نسیه/جزئی؛ امکان ثبت سریع با شماره همراه
@@ -108,17 +116,33 @@ export default function Sales() {
   }, [])
 
   const netTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  const discountWeights = cart.map((l) => l.quantity * l.unitPrice - l.lineDiscount)
+  const weightSum = discountWeights.reduce((sum, weight) => sum + weight, 0)
+  let cumulativeWeight = 0
+  let previousShare = 0
+  const invoiceDiscountShares = discountWeights.map((weight, index) => {
+    cumulativeWeight += weight
+    const cumulativeShare =
+      index === discountWeights.length - 1
+        ? Math.min(invoiceDiscount, weightSum)
+        : weightSum > 0
+          ? Math.floor((Math.min(invoiceDiscount, weightSum) * cumulativeWeight) / weightSum)
+          : 0
+    const share = cumulativeShare - previousShare
+    previousShare = cumulativeShare
+    return share
+  })
   const taxTotal = taxCfg.enabled
-    ? cart.reduce((sum, l) => {
-        const net = l.quantity * l.unitPrice - l.lineDiscount
-        return sum + Math.round((net * taxCfg.rateBP) / 10000)
+    ? cart.reduce((sum, l, index) => {
+        const net = l.quantity * l.unitPrice - l.lineDiscount - (invoiceDiscountShares[index] ?? 0)
+        return sum + Math.trunc((net * taxCfg.rateBP) / 10000)
       }, 0)
     : 0
-  const total = netTotal + taxTotal
+  const total = netTotal - invoiceDiscount + taxTotal
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
-    await addByCode(barcode.trim())
+    await addByCode(normalizeBarcode(barcode))
   }
 
   // اسکن بارکد بدون فوکوس روی فیلد (بارکدخوان‌ها Enter می‌فرستند)
@@ -128,7 +152,7 @@ export default function Sales() {
 
   // پیشنهاد زنده: با تایپ نام/کد/بارکد، کالاهای مشابه پیشنهاد می‌شوند
   useEffect(() => {
-    const q = barcode.trim()
+    const q = normalizeBarcode(barcode)
     if (q.length < 2) {
       setSugg([])
       return
@@ -145,7 +169,8 @@ export default function Sales() {
     return () => clearTimeout(t)
   }, [barcode])
 
-  async function addByCode(code: string) {
+  async function addByCode(raw: string) {
+    const code = normalizeBarcode(raw)
     if (!code) return
     try {
       let m: ProductMatch
@@ -345,12 +370,14 @@ export default function Sales() {
           unitPrice,
           lineDiscount,
         })),
+        invoiceDiscountTotal: invoiceDiscount,
         paidTotal: effectivePaid,
       })
       draftId = draft.saleId
       const result = await api.postSale(draft.saleId)
       setLastSale(result)
       setCart([])
+      setInvoiceDiscount(0)
       setPaid(null)
       if (customerId) {
         api.contactBalance(customerId).then(setCustBalance).catch(() => undefined)
@@ -501,7 +528,17 @@ export default function Sales() {
 
             <div className="totals">
               <div>
-                مبلغ کالا: <strong>{rial(netTotal)}</strong>
+                مبلغ کالا پس از تخفیف سطری: <strong>{rial(netTotal)}</strong>
+              </div>
+              <NumberPadInput
+                label="تخفیف کل فاکتور (ریال)"
+                value={invoiceDiscount}
+                onChange={setInvoiceDiscount}
+                max={netTotal}
+                placeholder="۰ تا جمع خالص کالا"
+              />
+              <div>
+                مبلغ کالا پس از تخفیف کل: <strong>{rial(netTotal - invoiceDiscount)}</strong>
               </div>
               {taxTotal > 0 && (
                 <div title={`نرخ ${(taxCfg.rateBP / 100).toFixed(2)}٪`}>

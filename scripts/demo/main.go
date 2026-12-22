@@ -15,6 +15,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/sales"
@@ -22,7 +23,6 @@ import (
 
 const (
 	dbPath        = "data/baravar.db"
-	periodID      = "fp-demo-1405"
 	financialDate = "2026-06-15"
 )
 
@@ -36,10 +36,9 @@ func main() {
 	ctx := context.Background()
 	now := time.Now().UTC().UnixMilli()
 
-	if _, err := db.Exec(
-		`INSERT OR IGNORE INTO fiscal_periods (id, name, start_date, end_date, status, is_current, created_at)
-		 VALUES (?, 'دوره نمایشی ۱۴۰۵', '2026-01-01', '2026-12-31', 'open', 1, ?)`,
-		periodID, now); err != nil {
+	// همان دورهٔ سال شمسی که migrate up / serve می‌سازند؛ دورهٔ جداگانه نمی‌سازیم
+	// تا تاریخ مالی دمو در همان دورهٔ جاری و بدون هم‌پوشانی باشد.
+	if _, err := fiscal.EnsureYearPeriod(ctx, db, financialDate); err != nil {
 		fail("ایجاد دوره مالی", err)
 	}
 

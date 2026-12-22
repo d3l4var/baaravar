@@ -18,6 +18,8 @@ export default function Cheques() {
   const [contactId, setContactId] = useState('')
   const [amount, setAmount] = useState(0)
   const [dueDate, setDueDate] = useState(todayISO())
+  const [financialDate, setFinancialDate] = useState(todayISO())
+  const [actionDate, setActionDate] = useState(todayISO())
   const [chequeNo, setChequeNo] = useState('')
   const [bankName, setBankName] = useState('')
   const [filter, setFilter] = useState<'all' | 'in_hand'>('all')
@@ -62,7 +64,7 @@ export default function Cheques() {
         dueDate,
         chequeNo: chequeNo.trim() || undefined,
         bankName: bankName.trim() || undefined,
-        financialDate: todayISO(),
+        financialDate,
       })
       setMessage('چک ثبت شد')
       setAmount(0)
@@ -80,9 +82,9 @@ export default function Cheques() {
     setBusy(true)
     setError(null)
     try {
-      if (kind === 'collect') await api.collectCheque(id)
-      else if (kind === 'bounce') await api.bounceCheque(id)
-      else await api.settleCheque(id)
+      if (kind === 'collect') await api.collectCheque(id, actionDate)
+      else if (kind === 'bounce') await api.bounceCheque(id, actionDate)
+      else await api.settleCheque(id, actionDate)
       setMessage('وضعیت چک به‌روز شد')
       reload()
     } catch (err) {
@@ -145,6 +147,8 @@ export default function Cheques() {
           <div className="row">
             <span className="muted">سررسید:</span>
             <JalaliDateInput value={dueDate} onChange={setDueDate} />
+            <span className="muted">تاریخ مالی ثبت:</span>
+            <JalaliDateInput value={financialDate} onChange={setFinancialDate} />
             <input
               placeholder="شماره چک"
               value={chequeNo}
@@ -164,10 +168,14 @@ export default function Cheques() {
       <section className="panel">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2>چک‌ها</h2>
-          <select value={filter} onChange={(e) => setFilter(e.target.value as 'all' | 'in_hand')}>
-            <option value="all">همه</option>
-            <option value="in_hand">فقط در جریان</option>
-          </select>
+          <div className="row" style={{ alignItems: 'center' }}>
+            <span className="muted">تاریخ مالی عملیات:</span>
+            <JalaliDateInput value={actionDate} onChange={setActionDate} />
+            <select value={filter} onChange={(e) => setFilter(e.target.value as 'all' | 'in_hand')}>
+              <option value="all">همه</option>
+              <option value="in_hand">فقط در جریان</option>
+            </select>
+          </div>
         </div>
         {rows.length === 0 ? (
           <p className="muted">چکی ثبت نشده است.</p>

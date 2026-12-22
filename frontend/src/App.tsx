@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { setAccessToken } from './api'
+import { api, setAccessToken, setCurrencyDisplay } from './api'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
 import Invoices from './pages/Invoices'
@@ -49,10 +49,26 @@ export default function App() {
   // کد دسترسی فقط وقتی لازم می‌شود که سرور با --host غیرمحلی و توکن اجرا شده باشد
   const [needToken, setNeedToken] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
+  const [, setCurrencyMode] = useState('rial')
   useEffect(() => {
     const onUnauthorized = () => setNeedToken(true)
     window.addEventListener('baravar:unauthorized', onUnauthorized)
     return () => window.removeEventListener('baravar:unauthorized', onUnauthorized)
+  }, [])
+
+  // واحد نمایش مبالغ از تنظیمات خوانده می‌شود (ذخیره‌سازی همیشه ریال است)
+  useEffect(() => {
+    api
+      .settings()
+      .then((list) => {
+        const row = (Array.isArray(list) ? list : []).find(
+          (s) => s.category === 'ui' && s.key === 'currency_display',
+        )
+        const mode = row?.value === 'toman' ? 'toman' : 'rial'
+        setCurrencyDisplay(mode)
+        setCurrencyMode(mode)
+      })
+      .catch(() => undefined)
   }, [])
 
   // ساعت جاری برای نمایش تاریخ و ساعت در سرصفحه

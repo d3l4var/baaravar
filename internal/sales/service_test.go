@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/inventory"
 	"github.com/d3l4var/baaravar/internal/sales"
@@ -264,6 +266,48 @@ func TestSaleReturnPartial(t *testing.T) {
 	}
 }
 
+// SALE-RET-TAX-001: tax allocation must use the quantity returned before this line.
+func TestSaleReturnTaxUsesPreviousReturnedQuantity(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-S-TAX", "کالای مشمول مالیات", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 5, 80000, "P-S-TAX")
+
+	svc := sales.New(db)
+	sale, err := svc.Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 100000, Tax: 10001}},
+		PaidTotal:     310001,
+	})
+	if err != nil {
+		t.Fatalf("cannot post taxed sale: %v", err)
+	}
+
+	var saleItemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&saleItemID); err != nil {
+		t.Fatalf("cannot read sale item: %v", err)
+	}
+
+	before := balanceOf(t, db, "2200")
+	if _, err := svc.Return(context.Background(), sales.ReturnRequest{
+		SaleID: sale.SaleID, FinancialDate: testsupport.FinancialDate,
+		Items: []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 1, QualityStatus: "sellable"}},
+	}); err != nil {
+		t.Fatalf("cannot return one unit: %v", err)
+	}
+	after := balanceOf(t, db, "2200")
+	delta := after - before
+	if delta < 0 {
+		delta = -delta
+	}
+	expected, err := money.MulDiv(10001, 1, 3)
+	if err != nil {
+		t.Fatalf("cannot calculate expected tax share: %v", err)
+	}
+	if delta != expected {
+		t.Fatalf("first partial return must reverse tax share %d, got account movement %d (before=%d after=%d)", expected, delta, before, after)
+	}
+}
+
 // SALE-004: برگشت بیش از مقدار فروش باید رد شود (REV-007).
 func TestSaleReturnExceedsOriginalQuantity(t *testing.T) {
 	db := testsupport.OpenDB(t)
@@ -313,15 +357,17 @@ func TestSalePostIsIdempotent(t *testing.T) {
 		PaidTotal:      100000,
 		IdempotencyKey: "sale.posted:external-1",
 	}
-	if _, err := svc.Post(context.Background(), req); err != nil {
+	first, err := svc.Post(context.Background(), req)
+	if err != nil {
 		t.Fatalf("first post failed: %v", err)
 	}
-	_, err := svc.Post(context.Background(), req)
-	if err == nil {
-		t.Fatal("expected conflict on duplicate post")
+	// با کلید درخواست، ارسال مجدد همان پاسخ قبلی را بازپخش می‌کند (نه خطا).
+	second, err := svc.Post(context.Background(), req)
+	if err != nil {
+		t.Fatalf("duplicate post must replay, got error: %v", err)
 	}
-	if !domainerrors.Is(err, domainerrors.CodeConflict) {
-		t.Fatalf("expected conflict, got %v", err)
+	if first != second {
+		t.Fatalf("replay must return original result: first=%+v second=%+v", first, second)
 	}
 	if got := stockOf(t, db, productID); got != 9 {
 		t.Fatalf("stock must change only once (9), got %d", got)
@@ -416,7 +462,7 @@ func TestPostDraftAppliesEffects(t *testing.T) {
 		t.Fatalf("cannot create draft: %v", err)
 	}
 
-	res, err := svc.PostDraft(context.Background(), saleID)
+	res, err := svc.PostDraft(context.Background(), saleID, "")
 	if err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
@@ -454,10 +500,10 @@ func TestPostDraftTwiceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), saleID); err != nil {
+	if _, err := svc.PostDraft(context.Background(), saleID, ""); err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), saleID); err == nil {
+	if _, err := svc.PostDraft(context.Background(), saleID, ""); err == nil {
 		t.Fatal("expected conflict on second post")
 	}
 	if got := stockOf(t, db, productID); got != 4 {
@@ -574,5 +620,87 @@ func TestDraftEditRejectedAfterPosting(t *testing.T) {
 		ProductID: productID, Quantity: 1, UnitPrice: 100000,
 	}); err == nil {
 		t.Fatal("expected edit rejection for posted sale")
+	}
+}
+
+// SALE-RET-006: duplicate item IDs in one return request must be aggregated
+// against the same original quantity and rejected atomically when excessive.
+func TestSaleReturnDuplicateItemIDCannotExceedOriginalQuantity(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-SRET-DUP", "کالای برگشتی", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-SRET-DUP")
+	svc := sales.New(db)
+	sale, err := svc.Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 10, UnitPrice: 100000}},
+		PaidTotal:     1000000,
+	})
+	if err != nil {
+		t.Fatalf("cannot post sale: %v", err)
+	}
+	var itemID string
+	if err := db.QueryRow(`SELECT id FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&itemID); err != nil {
+		t.Fatalf("cannot load sale item: %v", err)
+	}
+	_, err = svc.Return(context.Background(), sales.ReturnRequest{
+		SaleID:        sale.SaleID,
+		FinancialDate: testsupport.FinancialDate,
+		Items: []sales.ReturnItem{
+			{SaleItemID: itemID, Quantity: 6, QualityStatus: "sellable"},
+			{SaleItemID: itemID, Quantity: 6, QualityStatus: "sellable"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected duplicate item quantity to be rejected")
+	}
+	if !domainerrors.Is(err, domainerrors.CodeReturnExceedsOrig) {
+		t.Fatalf("expected return_exceeds_original, got %v", err)
+	}
+	var returned int64
+	if err := db.QueryRow(`SELECT returned_quantity FROM sale_items WHERE id = ?`, itemID).Scan(&returned); err != nil {
+		t.Fatalf("cannot read returned quantity: %v", err)
+	}
+	if returned != 0 {
+		t.Fatalf("failed return must rollback all lines; expected 0, got %d", returned)
+	}
+	if got := stockOf(t, db, productID); got != 0 {
+		t.Fatalf("failed return must not restore stock; expected 0, got %d", got)
+	}
+	var returns int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sales_returns WHERE original_sale_id = ?`, sale.SaleID).Scan(&returns); err != nil {
+		t.Fatalf("cannot count returns: %v", err)
+	}
+	if returns != 0 {
+		t.Fatalf("failed return must not persist a return document, got %d", returns)
+	}
+}
+
+// SALE-CASH-001: a posted cash sale must rollback if its cash subledger account
+// is inactive or missing; a GL-only cash posting is not acceptable.
+func TestCashSaleRollsBackWhenCashSubledgerAccountIsInactive(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	productID := testsupport.CreateProduct(t, db, "SKU-CASH-INACTIVE", "کالای نقدی", costing.MethodMovingAverage)
+	seedStock(t, db, productID, 10, 80000, "P-CASH-INACTIVE")
+	if err := cash.New(db).DeactivateAccount(context.Background(), "cash-main"); err != nil {
+		t.Fatalf("cannot deactivate cash account: %v", err)
+	}
+
+	_, err := sales.New(db).Post(context.Background(), sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100000}},
+		PaidTotal:     100000,
+	})
+	if err == nil {
+		t.Fatal("expected cash sale to fail without an active cash subledger account")
+	}
+	var salesCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sales WHERE document_status = 'posted'`).Scan(&salesCount); err != nil {
+		t.Fatalf("cannot count posted sales: %v", err)
+	}
+	if salesCount != 0 {
+		t.Fatalf("cash sale must rollback completely; found %d posted sales", salesCount)
+	}
+	if got := stockOf(t, db, productID); got != 10 {
+		t.Fatalf("cash sale rollback must preserve stock 10, got %d", got)
 	}
 }

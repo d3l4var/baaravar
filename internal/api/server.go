@@ -30,8 +30,11 @@ import (
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/expenses"
+	"github.com/d3l4var/baaravar/internal/fiscal"
+	"github.com/d3l4var/baaravar/internal/journal"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/reconcile"
 	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
 	"github.com/d3l4var/baaravar/internal/settings"
@@ -203,6 +206,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/cash/accounts/{id}", s.handleUpdateCashAccount)
 	mux.HandleFunc("DELETE /api/cash/accounts/{id}", s.handleDeleteCashAccount)
 	mux.HandleFunc("POST /api/cash/accounts/{id}/balance", s.handleAdjustCashBalance)
+	mux.HandleFunc("POST /api/cash/accounts/{id}/reconcile", s.handleReconcileAccount)
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
 	mux.HandleFunc("POST /api/cash/transfers", s.handleTransfer)
@@ -236,6 +240,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
 	mux.HandleFunc("POST /api/expenses", s.handleCreateExpense)
 	mux.HandleFunc("GET /api/expense-accounts", s.handleExpenseAccounts)
+	mux.HandleFunc("POST /api/journal-entries", s.handleCreateJournalEntry)
 
 	mux.HandleFunc("GET /api/backup", s.handleListBackups)
 	mux.HandleFunc("POST /api/backup", s.handleCreateBackup)
@@ -244,6 +249,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSetting)
 
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
+	mux.HandleFunc("POST /api/periods", s.handleCreatePeriod)
+	mux.HandleFunc("PUT /api/periods/{id}", s.handleUpdatePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
 
@@ -384,17 +391,18 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 type createProductPayload struct {
-	SKU        string `json:"sku"`
-	Name       string `json:"name"`
-	BaseUnitID string `json:"baseUnitId"`
-	CostMethod string `json:"costMethod"`
-	MinStock   int64  `json:"minStock"`
-	SalePrice  int64  `json:"salePrice"`
-	Barcode    string `json:"barcode"`
-	BarcodeTyp string `json:"barcodeType"`
-	CategoryID string `json:"categoryId"`
-	SupplierID string `json:"defaultSupplierId"`
-	ExpiryDate string `json:"expiryDate"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	BaseUnitID   string `json:"baseUnitId"`
+	CostMethod   string `json:"costMethod"`
+	MinStock     int64  `json:"minStock"`
+	ReorderPoint int64  `json:"reorderPoint"`
+	SalePrice    int64  `json:"salePrice"`
+	Barcode      string `json:"barcode"`
+	BarcodeTyp   string `json:"barcodeType"`
+	CategoryID   string `json:"categoryId"`
+	SupplierID   string `json:"defaultSupplierId"`
+	ExpiryDate   string `json:"expiryDate"`
 }
 
 func (s *Server) handleImportProducts(w http.ResponseWriter, r *http.Request) {
@@ -423,6 +431,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		BaseUnitID:        payload.BaseUnitID,
 		CostMethod:        payload.CostMethod,
 		MinStock:          payload.MinStock,
+		ReorderPoint:      payload.ReorderPoint,
 		SalePrice:         payload.SalePrice,
 		CategoryID:        payload.CategoryID,
 		DefaultSupplierID: payload.SupplierID,
@@ -530,6 +539,22 @@ func (s *Server) handleUpcomingCheques(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+// decodeOptionalFinancialDate تاریخ مالی اختیاری بدنهٔ درخواست را می‌خواند.
+// نبود بدنه یا نبود فیلد یعنی «تاریخ امروز».
+func decodeOptionalFinancialDate(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if r.ContentLength <= 0 {
+		return "", true
+	}
+	var payload struct {
+		FinancialDate string `json:"financialDate"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "بدنهٔ درخواست نامعتبر است")
+		return "", false
+	}
+	return strings.TrimSpace(payload.FinancialDate), true
+}
+
 func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		Direction     string `json:"direction"`
@@ -544,8 +569,14 @@ func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	c, err := s.chq.Create(r.Context(), cheques.CreateRequest{
-		Direction: payload.Direction, ContactID: payload.ContactID, Amount: payload.Amount,
+		IdempotencyKey: key,
+		Direction:      payload.Direction, ContactID: payload.ContactID, Amount: payload.Amount,
 		DueDate: payload.DueDate, ChequeNo: payload.ChequeNo, BankName: payload.BankName,
 		FinancialDate: payload.FinancialDate, Notes: payload.Notes,
 	})
@@ -557,7 +588,16 @@ func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCollectCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Collect(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	date, ok := decodeOptionalFinancialDate(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.chq.CollectOn(r.Context(), r.PathValue("id"), date, key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -566,7 +606,16 @@ func (s *Server) handleCollectCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBounceCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Bounce(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	date, ok := decodeOptionalFinancialDate(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.chq.BounceOn(r.Context(), r.PathValue("id"), date, key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -575,7 +624,16 @@ func (s *Server) handleBounceCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSettleCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Settle(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	date, ok := decodeOptionalFinancialDate(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.chq.SettleOn(r.Context(), r.PathValue("id"), date, key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -645,7 +703,12 @@ func (s *Server) handleSetCount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePostStocktake(w http.ResponseWriter, r *http.Request) {
-	d, err := s.take.Post(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	d, err := s.take.Post(r.Context(), r.PathValue("id"), key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -679,14 +742,20 @@ func (s *Server) handleCreateAdjustment(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.adj.Create(r.Context(), stockadj.Request{
-		Kind:          stockadj.Kind(payload.Kind),
-		ProductID:     payload.ProductID,
-		Quantity:      payload.Quantity,
-		UnitCost:      payload.UnitCost,
-		FinancialDate: payload.FinancialDate,
-		Reason:        payload.Reason,
-		LocationID:    payload.LocationID,
+		IdempotencyKey: key,
+		Kind:           stockadj.Kind(payload.Kind),
+		ProductID:      payload.ProductID,
+		Quantity:       payload.Quantity,
+		UnitCost:       payload.UnitCost,
+		FinancialDate:  payload.FinancialDate,
+		Reason:         payload.Reason,
+		LocationID:     payload.LocationID,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -719,7 +788,13 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.exp.Create(r.Context(), expenses.Request{
+		IdempotencyKey:     key,
 		ExpenseAccountCode: payload.ExpenseAccountCode,
 		CashAccountID:      payload.CashAccountID,
 		Amount:             payload.Amount,
@@ -874,7 +949,60 @@ func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, a)
 }
 
+func (s *Server) handleCreateJournalEntry(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	var payload struct {
+		FinancialDate string `json:"financialDate"`
+		Description   string `json:"description"`
+		Lines         []struct {
+			AccountCode string `json:"accountCode"`
+			Debit       int64  `json:"debit"`
+			Credit      int64  `json:"credit"`
+		} `json:"lines"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	lines := make([]journal.Line, 0, len(payload.Lines))
+	for _, l := range payload.Lines {
+		lines = append(lines, journal.Line{AccountCode: l.AccountCode, Debit: l.Debit, Credit: l.Credit})
+	}
+	res, err := journal.New(s.db).Create(r.Context(), journal.Request{
+		IdempotencyKey: key,
+		FinancialDate:  payload.FinancialDate,
+		Description:    payload.Description,
+		Lines:          lines,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handleReconcileAccount(w http.ResponseWriter, r *http.Request) {
+	var payload reconcile.Request
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := reconcile.New(s.db).Reconcile(r.Context(), r.PathValue("id"), payload)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	var payload struct {
 		ActualBalance int64  `json:"actualBalance"`
 		Reason        string `json:"reason"`
@@ -884,7 +1012,7 @@ func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	a, err := s.cash.AdjustBalance(r.Context(), r.PathValue("id"), cash.AdjustRequest{
-		ActualBalance: payload.ActualBalance, Reason: payload.Reason,
+		IdempotencyKey: key, ActualBalance: payload.ActualBalance, Reason: payload.Reason,
 		FinancialDate: payload.FinancialDate,
 	})
 	if err != nil {
@@ -939,17 +1067,18 @@ func (s *Server) handleProductDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		Name       *string `json:"name"`
-		CategoryID *string `json:"categoryId"`
-		MinStock   *int64  `json:"minStock"`
-		ExpiryDate *string `json:"expiryDate"`
+		Name         *string `json:"name"`
+		CategoryID   *string `json:"categoryId"`
+		MinStock     *int64  `json:"minStock"`
+		ReorderPoint *int64  `json:"reorderPoint"`
+		ExpiryDate   *string `json:"expiryDate"`
 	}
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
 	if err := s.prod.Update(r.Context(), r.PathValue("id"), products.UpdateRequest{
 		Name: payload.Name, CategoryID: payload.CategoryID,
-		MinStock: payload.MinStock, ExpiryDate: payload.ExpiryDate,
+		MinStock: payload.MinStock, ReorderPoint: payload.ReorderPoint, ExpiryDate: payload.ExpiryDate,
 	}); err != nil {
 		writeDomainError(w, err)
 		return
@@ -1230,11 +1359,12 @@ type itemPayload struct {
 }
 
 type saleDraftPayload struct {
-	CustomerID    string        `json:"customerId"`
-	FinancialDate string        `json:"financialDate"`
-	Items         []itemPayload `json:"items"`
-	PaidTotal     int64         `json:"paidTotal"`
-	Notes         string        `json:"notes"`
+	CustomerID           string        `json:"customerId"`
+	FinancialDate        string        `json:"financialDate"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
+	Items                []itemPayload `json:"items"`
+	PaidTotal            int64         `json:"paidTotal"`
+	Notes                string        `json:"notes"`
 }
 
 func toSaleItems(items []itemPayload) []sales.Item {
@@ -1256,7 +1386,8 @@ func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	id, docNo, err := s.sales.CreateDraft(r.Context(), sales.SaleRequest{
 		CustomerID: payload.CustomerID, FinancialDate: payload.FinancialDate,
-		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
+		Items:                toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1277,7 +1408,12 @@ func (s *Server) syncAlerts(ctx context.Context) {
 }
 
 func (s *Server) handlePostSale(w http.ResponseWriter, r *http.Request) {
-	res, err := s.sales.PostDraft(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	res, err := s.sales.PostDraft(r.Context(), r.PathValue("id"), key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -1293,7 +1429,7 @@ func (s *Server) handleAddSaleItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.sales.AddItem(r.Context(), r.PathValue("id"), sales.Item{
 		ProductID: payload.ProductID, Quantity: payload.Quantity,
-		UnitPrice: payload.UnitPrice, LineDiscount: payload.LineDiscount,
+		UnitPrice: payload.UnitPrice, LineDiscount: payload.LineDiscount, Tax: payload.Tax,
 	}); err != nil {
 		writeDomainError(w, err)
 		return
@@ -1354,11 +1490,17 @@ func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
 			PurchaseItemID: it.PurchaseItemID, Quantity: it.Quantity,
 		})
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.purch.Return(r.Context(), purchasing.ReturnRequest{
-		PurchaseID:    r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		IdempotencyKey: key,
+		PurchaseID:     r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		Items:          items,
+		Notes:          payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1432,11 +1574,17 @@ func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
 			SaleItemID: it.SaleItemID, Quantity: it.Quantity, QualityStatus: it.QualityStatus,
 		})
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.sales.Return(r.Context(), sales.ReturnRequest{
-		SaleID:        r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		IdempotencyKey: key,
+		SaleID:         r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		Items:          items,
+		Notes:          payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1457,12 +1605,13 @@ func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
 // --- خرید ---
 
 type purchaseDraftPayload struct {
-	SupplierID    string        `json:"supplierId"`
-	FinancialDate string        `json:"financialDate"`
-	Items         []itemPayload `json:"items"`
-	LandedCost    int64         `json:"landedCost"`
-	PaidTotal     int64         `json:"paidTotal"`
-	Notes         string        `json:"notes"`
+	SupplierID           string        `json:"supplierId"`
+	FinancialDate        string        `json:"financialDate"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
+	Items                []itemPayload `json:"items"`
+	LandedCost           int64         `json:"landedCost"`
+	PaidTotal            int64         `json:"paidTotal"`
+	Notes                string        `json:"notes"`
 }
 
 func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Request) {
@@ -1479,7 +1628,8 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 	}
 	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
-		Items: items, LandedCost: payload.LandedCost,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
+		Items:                items, LandedCost: payload.LandedCost,
 		PaidTotal: payload.PaidTotal, Notes: payload.Notes,
 	})
 	if err != nil {
@@ -1490,7 +1640,12 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handlePostPurchase(w http.ResponseWriter, r *http.Request) {
-	res, err := s.purch.PostDraft(r.Context(), r.PathValue("id"))
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
+	res, err := s.purch.PostDraft(r.Context(), r.PathValue("id"), key)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -1537,10 +1692,19 @@ func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.Receive(r.Context(), cash.Request{
-		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
-		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
-		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+		IdempotencyKey: key,
+		CashAccountID:  payload.CashAccountID,
+		ContactID:      payload.ContactID,
+		Amount:         payload.Amount,
+		FinancialDate:  payload.FinancialDate,
+		Description:    payload.Description,
+		Allocations:    toAllocations(payload.Allocations),
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1562,8 +1726,14 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.Transfer(r.Context(), cash.TransferRequest{
-		FromAccountID: payload.FromAccountID, ToAccountID: payload.ToAccountID,
+		IdempotencyKey: key,
+		FromAccountID:  payload.FromAccountID, ToAccountID: payload.ToAccountID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description,
 	})
@@ -1588,8 +1758,14 @@ func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.SettlePOS(r.Context(), cash.POSSettlementRequest{
-		POSAccountID: payload.POSAccountID, BankAccountID: payload.BankAccountID,
+		IdempotencyKey: key,
+		POSAccountID:   payload.POSAccountID, BankAccountID: payload.BankAccountID,
 		Amount: payload.Amount, Fee: payload.Fee,
 		FinancialDate: payload.FinancialDate, Description: payload.Description,
 	})
@@ -1605,10 +1781,19 @@ func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	res, err := s.cash.Pay(r.Context(), cash.Request{
-		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
-		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
-		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+		IdempotencyKey: key,
+		CashAccountID:  payload.CashAccountID,
+		ContactID:      payload.ContactID,
+		Amount:         payload.Amount,
+		FinancialDate:  payload.FinancialDate,
+		Description:    payload.Description,
+		Allocations:    toAllocations(payload.Allocations),
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1739,6 +1924,56 @@ func (s *Server) handlePeriods(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type periodPayload struct {
+	Name      string `json:"name"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+}
+
+func periodResponse(p fiscal.Period, isCurrent bool) map[string]any {
+	return map[string]any{
+		"id":        p.ID,
+		"name":      p.Name,
+		"startDate": p.StartDate,
+		"endDate":   p.EndDate,
+		"status":    p.Status,
+		"isCurrent": isCurrent,
+	}
+}
+
+func (s *Server) handleCreatePeriod(w http.ResponseWriter, r *http.Request) {
+	var payload periodPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	p, err := fiscal.CreatePeriod(r.Context(), s.db, payload.Name, payload.StartDate, payload.EndDate)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var isCurrent int
+	_ = s.db.QueryRowContext(r.Context(),
+		`SELECT is_current FROM fiscal_periods WHERE id = ?`, p.ID).Scan(&isCurrent)
+	writeJSON(w, http.StatusCreated, periodResponse(p, isCurrent == 1))
+}
+
+func (s *Server) handleUpdatePeriod(w http.ResponseWriter, r *http.Request) {
+	var payload periodPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	id := r.PathValue("id")
+	p, err := fiscal.UpdatePeriod(r.Context(), s.db, id, payload.Name, payload.StartDate, payload.EndDate)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var isCurrent int
+	_ = s.db.QueryRowContext(r.Context(),
+		`SELECT is_current FROM fiscal_periods WHERE id = ?`, id).Scan(&isCurrent)
+	writeJSON(w, http.StatusOK, periodResponse(p, isCurrent == 1))
+}
+
 type periodActionPayload struct {
 	Reason string `json:"reason"`
 	User   string `json:"user"`
@@ -1758,11 +1993,16 @@ func (s *Server) handleClosePeriod(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReopenPeriod(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return
+	}
 	var payload periodActionPayload
 	if r.ContentLength > 0 && !decodeJSON(w, r, &payload) {
 		return
 	}
-	if err := s.closer.Reopen(r.Context(), r.PathValue("id"), payload.Reason, payload.User); err != nil {
+	if err := s.closer.ReopenWithKey(r.Context(), r.PathValue("id"), payload.Reason, payload.User, key); err != nil {
 		writeDomainError(w, err)
 		return
 	}

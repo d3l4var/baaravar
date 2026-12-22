@@ -154,7 +154,7 @@ export default function Dashboard() {
                 <th>کد</th>
                 <th>نام</th>
                 <th>موجودی</th>
-                <th>حداقل</th>
+                <th>آستانه</th>
                 <th>تأمین‌کننده پیشنهادی</th>
               </tr>
             </thead>
@@ -164,7 +164,7 @@ export default function Dashboard() {
                   <td>{r.sku}</td>
                   <td>{r.name}</td>
                   <td className="bad">{r.quantity}</td>
-                  <td>{r.minStock}</td>
+                  <td title={r.reorderPoint > 0 ? `نقطهٔ سفارش ${r.reorderPoint} (حداقل موجودی ${r.minStock})` : `حداقل موجودی ${r.minStock}`}>{r.threshold}</td>
                   <td>
                     {r.supplierName ? (
                       <>

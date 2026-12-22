@@ -64,6 +64,8 @@ export interface StockRow {
   quantity: number
   value: number
   minStock: number
+  reorderPoint: number
+  threshold: number
   belowMin: boolean
   supplierId?: string
   supplierName?: string
@@ -108,6 +110,20 @@ export interface SaleResult {
   provisional: boolean
 }
 
+export interface SaleReturnResult {
+  returnId: string
+  documentNo: string
+  returnTotal: number
+  recoveredCost: number
+}
+
+export interface PurchaseReturnResult {
+  returnId: string
+  documentNo: string
+  returnTotal: number
+  removedValue: number
+}
+
 export interface CashAccount {
   id: string
   name: string
@@ -121,6 +137,56 @@ export interface CashAccount {
   iban?: string
   cardNo?: string
   notes?: string
+}
+
+export interface ReconcileStatementLine {
+  date: string
+  amount: number
+  description?: string
+  reference?: string
+}
+
+export interface ReconcileMatch extends ReconcileStatementLine {
+  transactionId: string
+  bookDate: string
+  bookAmount: number
+  bookDescription?: string
+}
+
+export interface ReconcileBookLine {
+  transactionId: string
+  date: string
+  amount: number
+  type: string
+  description?: string
+}
+
+export interface ReconcileResult {
+  accountId: string
+  accountName: string
+  statementDate: string
+  bookBalance: number
+  hasClosingBalance: boolean
+  statementClosingBalance: number
+  difference: number
+  statementTotal: number
+  bookTotal: number
+  matched: ReconcileMatch[]
+  statementOnly: ReconcileStatementLine[]
+  bookOnly: ReconcileBookLine[]
+}
+
+export interface JournalLineInput {
+  accountCode: string
+  debit: number
+  credit: number
+}
+
+export interface JournalResult {
+  entryId: string
+  documentNo: string
+  totalDebit: number
+  totalCredit: number
 }
 
 export interface CashResult {
@@ -355,6 +421,7 @@ export interface ProductDetail {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   quantity: number
   stockValue: number
@@ -370,6 +437,7 @@ export interface ProductListItem {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   isActive: boolean
   baseUnitRowId: string
@@ -427,6 +495,71 @@ export interface SaleItemInput {
 
 const REQUEST_TIMEOUT_MS = 20_000
 
+const IDEMPOTENCY_STORAGE_PREFIX = 'baravar.idempotency.v1:'
+const pendingIdempotencyKeys = new Map<string, string>()
+
+// A deterministic payload fingerprint lets an uncertain retry reuse its key.
+// The full payload is never written to browser storage.
+async function requestFingerprint(value: unknown): Promise<string> {
+  const input = new TextEncoder().encode(JSON.stringify(value))
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', input)
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  }
+  // Fallback for older embedded webviews without SubtleCrypto.
+  let a = 0x811c9dc5
+  let b = 0x9e3779b9
+  for (const byte of input) {
+    a = Math.imul(a ^ byte, 0x01000193)
+    b = Math.imul(b ^ byte, 0x85ebca6b)
+  }
+  return `${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}`
+}
+
+function newRequestKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+async function requestIdempotent<T>(scope: string, path: string, payload: unknown): Promise<T> {
+  const fingerprint = await requestFingerprint(payload)
+  const storageKey = `${IDEMPOTENCY_STORAGE_PREFIX}${scope}:${fingerprint}`
+  let key = pendingIdempotencyKeys.get(storageKey)
+  try {
+    key = key ?? window.sessionStorage.getItem(storageKey) ?? undefined
+  } catch {
+    // Fall back to the in-memory key map when session storage is unavailable.
+  }
+  if (!key) {
+    key = newRequestKey()
+    pendingIdempotencyKeys.set(storageKey, key)
+    try {
+      window.sessionStorage.setItem(storageKey, key)
+    } catch {
+      // The in-memory key still protects retries during this page lifetime.
+    }
+  }
+
+  try {
+    const result = await request<T>(path, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify(payload),
+    })
+    pendingIdempotencyKeys.delete(storageKey)
+    try {
+      window.sessionStorage.removeItem(storageKey)
+    } catch {
+      // The in-memory key was already cleared.
+    }
+    return result
+  } catch (error) {
+    // Keep the key so retrying the same payload replays the original operation.
+    throw error
+  }
+}
+
 // کد دسترسی فقط در حالت --host غیرمحلی لازم است؛ در حالت معمول خالی است.
 const TOKEN_KEY = 'baravar.token'
 
@@ -451,13 +584,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   const token = getAccessToken()
+  const headers = new Headers(init?.headers)
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (token) headers.set('Authorization', `Bearer ${token}`)
   const res = await fetch(path, {
-    signal: controller.signal,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
     ...init,
+    signal: controller.signal,
+    headers,
   }).finally(() => clearTimeout(timer))
   if (res.status === 401) {
     window.dispatchEvent(new Event('baravar:unauthorized'))
@@ -499,7 +632,13 @@ export const api = {
   productDetail: (id: string) => request<ProductDetail>(`/api/products/${id}/detail`),
   updateProduct: (
     id: string,
-    payload: { name?: string; categoryId?: string; minStock?: number; expiryDate?: string },
+    payload: {
+      name?: string
+      categoryId?: string
+      minStock?: number
+      reorderPoint?: number
+      expiryDate?: string
+    },
   ) =>
     request<ProductDetail>(`/api/products/${id}`, {
       method: 'PATCH',
@@ -513,6 +652,7 @@ export const api = {
     customerId?: string
     financialDate: string
     items: SaleItemInput[]
+    invoiceDiscountTotal?: number
     paidTotal: number
     notes?: string
   }) =>
@@ -521,7 +661,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   postSale: (saleId: string) =>
-    request<SaleResult>(`/api/sales/${saleId}/post`, { method: 'POST' }),
+    requestIdempotent<SaleResult>('sale.post_draft', `/api/sales/${saleId}/post`, { saleId }),
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
   cashAccounts: () => request<CashAccount[]>('/api/cash/accounts'),
@@ -563,7 +703,22 @@ export const api = {
     id: string,
     payload: { actualBalance: number; reason?: string; financialDate: string },
   ) =>
-    request<CashAccount>(`/api/cash/accounts/${id}/balance`, {
+    requestIdempotent<CashAccount>('cash.adjust', `/api/cash/accounts/${id}/balance`, payload),
+  createJournalEntry: (payload: {
+    financialDate: string
+    description: string
+    lines: JournalLineInput[]
+  }) =>
+    requestIdempotent<JournalResult>('journal.adjustment', '/api/journal-entries', payload),
+  reconcileAccount: (
+    id: string,
+    payload: {
+      statementDate: string
+      closingBalance?: number
+      lines: ReconcileStatementLine[]
+    },
+  ) =>
+    request<ReconcileResult>(`/api/cash/accounts/${id}/reconcile`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -573,33 +728,21 @@ export const api = {
     amount: number
     financialDate: string
     description?: string
-  }) =>
-    request<CashResult>('/api/cash/receipts', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => requestIdempotent<CashResult>('cash.receipt', '/api/cash/receipts', payload),
   payment: (payload: {
     cashAccountId: string
     contactId?: string
     amount: number
     financialDate: string
     description?: string
-  }) =>
-    request<CashResult>('/api/cash/payments', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => requestIdempotent<CashResult>('cash.payment', '/api/cash/payments', payload),
   transfer: (payload: {
     fromAccountId: string
     toAccountId: string
     amount: number
     financialDate: string
     description?: string
-  }) =>
-    request<CashResult>('/api/cash/transfers', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => requestIdempotent<CashResult>('cash.transfer', '/api/cash/transfers', payload),
   settlePOS: (payload: {
     posAccountId: string
     bankAccountId: string
@@ -607,11 +750,7 @@ export const api = {
     fee: number
     financialDate: string
     description?: string
-  }) =>
-    request<CashResult>('/api/cash/pos-settlements', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => requestIdempotent<CashResult>('pos.settlement', '/api/cash/pos-settlements', payload),
   units: () => request<Unit[]>('/api/units'),
   productUnits: (productId: string) =>
     request<ProductUnit[]>(`/api/products/${productId}/units`),
@@ -630,10 +769,9 @@ export const api = {
     financialDate: string
     description?: string
   }) =>
-    request<{ expenseId: string; documentNo: string; amount: number }>('/api/expenses', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    requestIdempotent<{ expenseId: string; documentNo: string; amount: number }>(
+      'expense.create', '/api/expenses', payload,
+    ),
   categories: () => request<Category[]>('/api/categories'),
   createCategory: (payload: { code: string; name: string; parentId?: string }) =>
     request<Category>('/api/categories', { method: 'POST', body: JSON.stringify(payload) }),
@@ -660,9 +798,10 @@ export const api = {
     financialDate: string
     reason?: string
   }) =>
-    request<{ stockDocumentId: string; kind: string; quantity: number; value: number }>(
+    requestIdempotent<{ stockDocumentId: string; kind: string; quantity: number; value: number }>(
+      'stock.adjustment',
       '/api/stock-adjustments',
-      { method: 'POST', body: JSON.stringify(payload) },
+      payload,
     ),
   alerts: () => request<LowStockAlert[]>('/api/alerts/low-stock'),
   syncAlerts: () =>
@@ -698,15 +837,26 @@ export const api = {
   backups: () => request<BackupInfo[]>('/api/backup'),
   createBackup: () => request<BackupInfo>('/api/backup', { method: 'POST' }),
   periods: () => request<FiscalPeriod[]>('/api/periods'),
-  closePeriod: (id: string, reason: string) =>
-    request<{ netProfit: number; closedAccounts: number }>(`/api/periods/${id}/close`, {
+  createPeriod: (payload: { name: string; startDate: string; endDate: string }) =>
+    request<FiscalPeriod>('/api/periods', {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify(payload),
     }),
+  updatePeriod: (id: string, payload: { name: string; startDate: string; endDate: string }) =>
+    request<FiscalPeriod>(`/api/periods/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  closePeriod: (id: string, reason: string) =>
+    requestIdempotent<{ netProfit: number; closedAccounts: number }>(
+      'period.close',
+      `/api/periods/${id}/close`,
+      { periodId: id, reason },
+    ),
   reopenPeriod: (id: string, reason: string) =>
-    request<unknown>(`/api/periods/${id}/reopen`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
+    requestIdempotent<unknown>('period.reopen', `/api/periods/${id}/reopen`, {
+      periodId: id,
+      reason,
     }),
   settings: () => request<Setting[]>('/api/settings'),
   updateSetting: (payload: { category: string; key: string; value: string }) =>
@@ -731,6 +881,7 @@ export const api = {
     baseUnitId: string
     costMethod: string
     minStock: number
+    reorderPoint?: number
     salePrice: number
     barcode?: string
     barcodeType?: string
@@ -750,6 +901,15 @@ export const api = {
     return request<SaleListItem[]>(`/api/sales${suffix ? `?${suffix}` : ''}`)
   },
   saleDetail: (saleId: string) => request<SaleDetail>(`/api/sales/${saleId}`),
+  saleReturn: (
+    saleId: string,
+    payload: {
+      financialDate: string
+      items: { saleItemId: string; quantity: number; qualityStatus: string }[]
+      notes?: string
+    },
+  ) =>
+    requestIdempotent<SaleReturnResult>('sale.return', `/api/sales/${saleId}/returns`, payload),
   purchasesList: (params: { from?: string; to?: string; q?: string; drafts?: boolean } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)
@@ -761,6 +921,15 @@ export const api = {
   },
   purchaseDetail: (purchaseId: string) =>
     request<PurchaseDetail>(`/api/purchases/${purchaseId}`),
+  purchaseReturn: (
+    purchaseId: string,
+    payload: {
+      financialDate: string
+      items: { purchaseItemId: string; quantity: number }[]
+      notes?: string
+    },
+  ) =>
+    requestIdempotent<PurchaseReturnResult>('purchase.return', `/api/purchases/${purchaseId}/returns`, payload),
   productSales: (params: { from?: string; to?: string } = {}) => {
     const query = new URLSearchParams()
     if (params.from) query.set('from', params.from)
@@ -830,13 +999,22 @@ export const api = {
     financialDate?: string
     notes?: string
   }) =>
-    request<Cheque>('/api/cheques', { method: 'POST', body: JSON.stringify(payload) }),
-  collectCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/collect`, { method: 'POST' }),
-  bounceCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/bounce`, { method: 'POST' }),
-  settleCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/settle`, { method: 'POST' }),
+    requestIdempotent<Cheque>('cheque.create', '/api/cheques', payload),
+  collectCheque: (id: string, financialDate?: string) =>
+    requestIdempotent<Cheque>('cheque.collect', `/api/cheques/${id}/collect`, {
+      chequeId: id,
+      financialDate: financialDate || undefined,
+    }),
+  bounceCheque: (id: string, financialDate?: string) =>
+    requestIdempotent<Cheque>('cheque.bounce', `/api/cheques/${id}/bounce`, {
+      chequeId: id,
+      financialDate: financialDate || undefined,
+    }),
+  settleCheque: (id: string, financialDate?: string) =>
+    requestIdempotent<Cheque>('cheque.settle', `/api/cheques/${id}/settle`, {
+      chequeId: id,
+      financialDate: financialDate || undefined,
+    }),
   stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
   stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
   createStocktake: (payload: { financialDate: string; notes?: string }) =>
@@ -850,7 +1028,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   postStocktake: (id: string) =>
-    request<StocktakeDetail>(`/api/stocktakes/${id}/post`, { method: 'POST' }),
+    requestIdempotent<StocktakeDetail>('stocktake.post', `/api/stocktakes/${id}/post`, { stocktakeId: id }),
   importProducts: (csv: string) =>
     request<ImportResult>('/api/products/import', {
       method: 'POST',
@@ -868,6 +1046,7 @@ export const api = {
     supplierId: string
     financialDate: string
     items: SaleItemInput[]
+    invoiceDiscountTotal?: number
     landedCost?: number
     paidTotal: number
     notes?: string
@@ -877,14 +1056,33 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   postPurchase: (purchaseId: string) =>
-    request<PurchaseResult>(`/api/purchases/${purchaseId}/post`, { method: 'POST' }),
+    requestIdempotent<PurchaseResult>('purchase.post_draft', `/api/purchases/${purchaseId}/post`, { purchaseId }),
   deletePurchaseDraft: (purchaseId: string) =>
     request<void>(`/api/purchases/${purchaseId}`, { method: 'DELETE' }),
 }
 
+// واحد نمایش مبالغ در رابط کاربری. ذخیره‌سازی همیشه ریال است؛ این فقط
+// قالب‌بندی نمایش را عوض می‌کند (تنظیم ui/currency_display).
+let currencyDisplay: 'rial' | 'toman' = 'rial'
+
+export function setCurrencyDisplay(mode: string): void {
+  currencyDisplay = mode === 'toman' ? 'toman' : 'rial'
+}
+
+export function getCurrencyDisplay(): 'rial' | 'toman' {
+  return currencyDisplay
+}
+
 export function rial(value: number): string {
   const sign = value < 0 ? '-' : ''
-  const digits = Math.abs(value).toString()
+  const abs = Math.abs(value)
+  if (currencyDisplay === 'toman') {
+    const whole = Math.floor(abs / 10)
+    const frac = abs % 10
+    const grouped = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
+    return `${sign}${grouped}${frac ? `.${frac}` : ''} تومان`
+  }
+  const digits = abs.toString()
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
   return `${sign}${grouped} ریال`
 }
@@ -941,6 +1139,8 @@ export interface PurchaseSuggestion {
   name: string
   onHand: number
   minStock: number
+  reorderPoint: number
+  threshold: number
   suggestedQty: number
   lastPrice: number
   supplierId?: string

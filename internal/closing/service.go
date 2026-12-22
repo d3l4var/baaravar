@@ -11,12 +11,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
@@ -42,6 +45,12 @@ type CloseResult struct {
 
 // Close دوره را می‌بندد: کنترل‌های پیش‌نیاز، سند اختتامیه و تغییر وضعیت.
 func (s *Service) Close(ctx context.Context, periodID, reason, user string) (CloseResult, error) {
+	return s.CloseWithKey(ctx, periodID, reason, user, "")
+}
+
+// CloseWithKey بستن دوره با قرارداد Idempotency: ارسال مجدد همان کلید، نتیجهٔ
+// قبلی را بازپخش می‌کند و سند اختتامیهٔ دوم نمی‌سازد.
+func (s *Service) CloseWithKey(ctx context.Context, periodID, reason, user, idempotencyKey string) (CloseResult, error) {
 	if user == "" {
 		// نرم‌افزار تک‌کاربره محلی است؛ نبود نام کاربر نباید ردپا را بی‌نام کند.
 		user = "local"
@@ -51,6 +60,26 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 		return CloseResult{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	opKey := ""
+	contentHash := ""
+	if strings.TrimSpace(idempotencyKey) != "" {
+		opKey = idempotency.Key("period.close", strings.TrimSpace(idempotencyKey))
+		contentHash, err = idempotency.Hash(struct {
+			PeriodID string `json:"periodId"`
+			Reason   string `json:"reason"`
+			User     string `json:"user"`
+		}{PeriodID: periodID, Reason: reason, User: user})
+		if err != nil {
+			return CloseResult{}, err
+		}
+		var replay CloseResult
+		if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+			return CloseResult{}, replayErr
+		} else if found {
+			return replay, nil
+		}
+	}
 
 	var p fiscal.Period
 	err = tx.QueryRowContext(ctx,
@@ -105,10 +134,8 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 	rows, err := tx.QueryContext(ctx,
 		`SELECT jl.account_code, COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
 		   JOIN accounts a ON a.code = jl.account_code
-		  WHERE je.status = 'posted'
-		    AND je.financial_date >= ? AND je.financial_date <= ?
+		  WHERE jl.financial_date >= ? AND jl.financial_date <= ?
 		    AND a.account_type IN ('revenue', 'contra_revenue', 'cost', 'expense')
 		    AND jl.account_code <> ?
 		  GROUP BY jl.account_code
@@ -147,18 +174,41 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 	for _, a := range nets {
 		if a.net > 0 {
 			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Credit: a.net})
-			creditTotal += a.net
+			creditTotal, err = money.AddInt64(creditTotal, a.net)
+			if err != nil {
+				return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+					"جمع بستانکار سند اختتامیه از محدوده مجاز بیشتر است")
+			}
 		} else {
-			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Debit: -a.net})
-			debitTotal += -a.net
+			absNet, absErr := money.Money(a.net).AbsChecked()
+			if absErr != nil {
+				return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+					"مانده یکی از حساب‌های سود و زیان از محدوده مجاز بیشتر است")
+			}
+			lines = append(lines, accounting.LineSpec{AccountCode: a.code, Debit: int64(absNet)})
+			debitTotal, err = money.AddInt64(debitTotal, int64(absNet))
+			if err != nil {
+				return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+					"جمع بدهکار سند اختتامیه از محدوده مجاز بیشتر است")
+			}
 		}
 	}
 	// خالص نتیجه به حساب سود و زیان انباشته
-	netProfit := debitTotal - creditTotal
+	netValue, err := money.Money(debitTotal).Sub(money.Money(creditTotal))
+	if err != nil {
+		return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"خالص سود و زیان دوره از محدوده مجاز بیشتر است")
+	}
+	netProfit := int64(netValue)
 	if netProfit > 0 {
 		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Credit: netProfit})
 	} else if netProfit < 0 {
-		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Debit: -netProfit})
+		loss, absErr := money.Money(netProfit).AbsChecked()
+		if absErr != nil {
+			return CloseResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"زیان دوره از محدوده مجاز بیشتر است")
+		}
+		lines = append(lines, accounting.LineSpec{AccountCode: retainedEarningsCode, Debit: int64(loss)})
 	}
 
 	// هر چرخه بستن (بستن، بازگشایی، بستن دوباره) سند اختتامیه مستقل دارد؛
@@ -212,14 +262,28 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 		return CloseResult{}, err
 	}
 
+	result := CloseResult{PeriodID: p.ID, EntryID: entryID, NetProfit: netProfit, ClosedAccounts: len(nets)}
+	if opKey != "" {
+		if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
+			return CloseResult{}, err
+		}
+		if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+			return CloseResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return CloseResult{}, fmt.Errorf("cannot commit period close: %w", err)
 	}
-	return CloseResult{PeriodID: p.ID, EntryID: entryID, NetProfit: netProfit, ClosedAccounts: len(nets)}, nil
+	return result, nil
 }
 
 // Reopen دوره بسته را با ثبت دلیل و ردپا باز می‌کند.
 func (s *Service) Reopen(ctx context.Context, periodID, reason, user string) error {
+	return s.ReopenWithKey(ctx, periodID, reason, user, "")
+}
+
+// ReopenWithKey بازگشایی دوره با قرارداد Idempotency.
+func (s *Service) ReopenWithKey(ctx context.Context, periodID, reason, user, idempotencyKey string) error {
 	if user == "" {
 		user = "local"
 	}
@@ -231,6 +295,28 @@ func (s *Service) Reopen(ctx context.Context, periodID, reason, user string) err
 		return fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	opKey := ""
+	contentHash := ""
+	if strings.TrimSpace(idempotencyKey) != "" {
+		opKey = idempotency.Key("period.reopen", strings.TrimSpace(idempotencyKey))
+		contentHash, err = idempotency.Hash(struct {
+			PeriodID string `json:"periodId"`
+			Reason   string `json:"reason"`
+			User     string `json:"user"`
+		}{PeriodID: periodID, Reason: reason, User: user})
+		if err != nil {
+			return err
+		}
+		var replay struct {
+			PeriodID string `json:"periodId"`
+		}
+		if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+			return replayErr
+		} else if found {
+			return nil
+		}
+	}
 
 	var status string
 	err = tx.QueryRowContext(ctx, `SELECT status FROM fiscal_periods WHERE id = ?`, periodID).Scan(&status)
@@ -246,13 +332,29 @@ func (s *Service) Reopen(ctx context.Context, periodID, reason, user string) err
 	}
 
 	now := time.Now().UTC().UnixMilli()
+	// فقط یک دوره می‌تواند جاری باشد؛ بازگشایی یک دورهٔ قدیمی نباید دورهٔ جاری
+	// دیگری را هم‌زمان جاری نگه دارد.
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE fiscal_periods SET status = 'reopened', closed_at = NULL, closed_by = NULL, is_current = 1
+		`UPDATE fiscal_periods SET is_current = CASE WHEN id = ? THEN 1 ELSE 0 END`, periodID); err != nil {
+		return fmt.Errorf("cannot mark reopened period current: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE fiscal_periods SET status = 'reopened', closed_at = NULL, closed_by = NULL
 		  WHERE id = ?`, periodID); err != nil {
 		return fmt.Errorf("cannot reopen period: %w", err)
 	}
 	if err := insertAudit(ctx, tx, "reopen", "fiscal_period", periodID, reason, user, now); err != nil {
 		return err
+	}
+	if opKey != "" {
+		if err := idempotency.Begin(ctx, tx, opKey, contentHash); err != nil {
+			return err
+		}
+		if err := idempotency.Complete(ctx, tx, opKey, struct {
+			PeriodID string `json:"periodId"`
+		}{PeriodID: periodID}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

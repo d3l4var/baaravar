@@ -65,6 +65,9 @@ type RestoreRequest struct {
 	Value              int64
 	SourceDocumentID   string
 	SourceDocumentType string
+	// SaleItemID اختیاری؛ برای برگشت فروش، کسری‌های باز همان قلم فروش با
+	// مقدار برگشتی رفع می‌شوند تا کسری فیزیکی دوباره با خرید Settlement نشود.
+	SaleItemID string
 }
 
 // IssueRequest درخواست محاسبه بهای خروج کالا
@@ -99,7 +102,11 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 	}
 	totalValue := r.TotalValue
 	if totalValue == 0 {
-		totalValue = r.Quantity * r.UnitCost
+		var err error
+		totalValue, err = money.MulInt64(r.Quantity, r.UnitCost)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("receipt total value overflow: %w", err)
+		}
 	}
 	method, err := e.methodOf(ctx, tx, r.ProductID)
 	if err != nil {
@@ -113,8 +120,8 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 
 	remaining := r.Quantity - settlement.SettledQuantity
 	remainingValue := totalValue - settlement.SettledValue
-	if remaining <= 0 {
-		return settlement, nil
+	if remaining < 0 {
+		remaining = 0
 	}
 	if remainingValue < 0 {
 		remainingValue = 0
@@ -123,14 +130,18 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 	switch method {
 	case MethodMovingAverage:
 		// مقدار کل ورود به موجودی اضافه می‌شود (کسری قبلی را پوشش می‌دهد)،
-		// اما ارزش فقط برای مقداری که در انبار می‌ماند افزایش می‌یابد؛
+		// حتی اگر تمام رسید صرف تسویهٔ کسری شود و remaining صفر باشد؛ در غیر
+		// این صورت quantity_total منفی باقی می‌ماند و با موجودی فیزیکی واگرا
+		// می‌شود. ارزش فقط برای مقداری که در انبار می‌ماند افزایش می‌یابد؛
 		// بهای بخش تسویه‌شده به تعدیل بهای فروش‌رفته رفته است.
 		if err := e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, remainingValue); err != nil {
 			return Settlement{}, err
 		}
 	case MethodFIFO:
-		if err := e.addLayer(ctx, tx, r, remaining, remainingValue); err != nil {
-			return Settlement{}, err
+		if remaining > 0 {
+			if err := e.addLayer(ctx, tx, r, remaining, remainingValue); err != nil {
+				return Settlement{}, err
+			}
 		}
 	default:
 		return Settlement{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
@@ -177,10 +188,17 @@ func (e *Engine) addToMovingAverage(ctx context.Context, tx *sql.Tx, productID s
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("cannot read moving average: %w", err)
 	}
-	q += qtyDelta
-	v += valueDelta
-	if q < 0 {
-		// کسری تسویه‌نشده باقی نمانده باشد؛ اگر ماند، ارزش منفی معنا ندارد.
+	q, err = money.AddInt64(q, qtyDelta)
+	if err != nil {
+		return fmt.Errorf("moving-average quantity overflow: %w", err)
+	}
+	v, err = money.AddInt64(v, valueDelta)
+	if err != nil {
+		return fmt.Errorf("moving-average value overflow: %w", err)
+	}
+	if q <= 0 {
+		// با موجودی صفر یا منفی، ارزش موجودی صفر است؛ نگه‌داشتن ارزش مثبت
+		// هم CHECK جدول را می‌شکند و هم ارزش انبار را با دفتر کل ناسازگار می‌کند.
 		v = 0
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -231,8 +249,16 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 		cost = c
 	}
 
-	newQty := q - req.Quantity
-	newVal := v - cost
+	newQtyValue, err := money.Money(q).Sub(money.Money(req.Quantity))
+	if err != nil {
+		return Result{}, fmt.Errorf("moving-average quantity underflow: %w", err)
+	}
+	newValue, err := money.Money(v).Sub(money.Money(cost))
+	if err != nil {
+		return Result{}, fmt.Errorf("moving-average value underflow: %w", err)
+	}
+	newQty := int64(newQtyValue)
+	newVal := int64(newValue)
 	if newQty < 0 {
 		newVal = 0
 	}
@@ -255,7 +281,10 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 		if err != nil {
 			return Result{}, err
 		}
-		res.Amount += prov.ProvisionalAmount
+		res.Amount, err = money.AddInt64(res.Amount, prov.ProvisionalAmount)
+		if err != nil {
+			return Result{}, fmt.Errorf("moving-average issue cost overflow: %w", err)
+		}
 		res.Provisional = true
 		res.NeedsRevaluation = true
 		res.ProvisionalAmount = prov.ProvisionalAmount
@@ -364,7 +393,10 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		); err != nil {
 			return Result{}, fmt.Errorf("cannot update cost layer: %w", err)
 		}
-		cost += allocCost
+		cost, err = money.AddInt64(cost, allocCost)
+		if err != nil {
+			return Result{}, fmt.Errorf("FIFO issue cost overflow: %w", err)
+		}
 		lastCost = l.unitCost
 		need -= take
 	}
@@ -379,7 +411,10 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		if err != nil {
 			return Result{}, err
 		}
-		res.Amount += prov.ProvisionalAmount
+		res.Amount, err = money.AddInt64(res.Amount, prov.ProvisionalAmount)
+		if err != nil {
+			return Result{}, fmt.Errorf("FIFO issue cost overflow: %w", err)
+		}
 		res.Provisional = true
 		res.NeedsRevaluation = true
 		res.ProvisionalAmount = prov.ProvisionalAmount
@@ -404,7 +439,10 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 		source = "none"
 		unitCost = 0
 	}
-	total := short * unitCost
+	total, err := money.MulInt64(short, unitCost)
+	if err != nil {
+		return shortfallResult{}, fmt.Errorf("provisional shortfall value overflow: %w", err)
+	}
 	id := ids.New("shf")
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO negative_stock_shortfalls
@@ -419,9 +457,10 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 	if unitCost == 0 {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO pending_valuations
-			 (id, product_id, source_document_id, source_document_type, quantity, status, created_at)
-			 VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
-			ids.New("pv"), req.ProductID, req.SourceDocumentID, req.SourceDocumentType,
+			 (id, product_id, shortfall_id, source_document_id, source_document_type, quantity,
+			  resolved_quantity, status, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 0, 'pending', ?)`,
+			ids.New("pv"), req.ProductID, id, req.SourceDocumentID, req.SourceDocumentType,
 			short, time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return shortfallResult{}, fmt.Errorf("cannot insert pending valuation: %w", err)
@@ -433,7 +472,8 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 // settleShortfalls کسری‌های معلق را با ورود جدید تسویه می‌کند.
 func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, totalValue int64) (Settlement, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, shortfall_quantity, settled_quantity, COALESCE(provisional_unit_cost, 0)
+		`SELECT id, shortfall_quantity, settled_quantity, COALESCE(returned_quantity, 0),
+		        COALESCE(provisional_unit_cost, 0)
 		   FROM negative_stock_shortfalls
 		  WHERE product_id = ? AND status IN ('pending', 'partial')
 		  ORDER BY created_at, id`, r.ProductID)
@@ -444,12 +484,13 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		id       string
 		qty      int64
 		settled  int64
+		returned int64
 		provUnit int64
 	}
 	var list []sh
 	for rows.Next() {
 		var s sh
-		if err := rows.Scan(&s.id, &s.qty, &s.settled, &s.provUnit); err != nil {
+		if err := rows.Scan(&s.id, &s.qty, &s.settled, &s.returned, &s.provUnit); err != nil {
 			rows.Close()
 			return Settlement{}, fmt.Errorf("cannot scan shortfall: %w", err)
 		}
@@ -464,11 +505,15 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 	var out Settlement
 	left := r.Quantity
 	now := time.Now().UTC().UnixMilli()
+	// تخصیص تجمعی: سهم هر کسری از تفاضل سهم تجمعی فعلی و سهم تخصیص‌یافتهٔ قبلی
+	// به دست می‌آید؛ بنابراین باقی‌ماندهٔ تقسیم صحیح بین کسری‌ها گم نمی‌شود و
+	// مجموع تخصیص‌ها با مصرف کامل رسید دقیقاً برابر totalValue است.
+	var allocatedCum, consumedQty int64
 	for _, s := range list {
 		if left == 0 {
 			break
 		}
-		remaining := s.qty - s.settled
+		remaining := s.qty - s.settled - s.returned
 		if remaining <= 0 {
 			continue
 		}
@@ -476,17 +521,41 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		if take > remaining {
 			take = remaining
 		}
-		// تخصیص متناسب ارزش کل قلم به مقدار تسویه‌شده (بدون خطای گردکردن)
-		actualTotal, err := money.MulDiv(totalValue, take, r.Quantity)
+		newConsumed, err := money.AddInt64(consumedQty, take)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("settlement quantity overflow: %w", err)
+		}
+		shareCum, err := money.MulDiv(totalValue, newConsumed, r.Quantity)
 		if err != nil {
 			return Settlement{}, err
 		}
-		provisionalPortion := take * s.provUnit
-		adjustment := actualTotal - provisionalPortion
+		actualTotal, err := money.AddInt64(shareCum, -allocatedCum)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("settlement value overflow: %w", err)
+		}
+		consumedQty = newConsumed
+		allocatedCum = shareCum
 
-		newSettled := s.settled + take
+		provisionalPortion, err := money.MulInt64(take, s.provUnit)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("provisional settlement value overflow: %w", err)
+		}
+		adjustmentValue, err := money.Money(actualTotal).Sub(money.Money(provisionalPortion))
+		if err != nil {
+			return Settlement{}, fmt.Errorf("shortfall adjustment overflow: %w", err)
+		}
+		adjustment := int64(adjustmentValue)
+
+		newSettled, err := money.AddInt64(s.settled, take)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("shortfall settled quantity overflow: %w", err)
+		}
+		resolvedQty, err := money.AddInt64(newSettled, s.returned)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("shortfall resolved quantity overflow: %w", err)
+		}
 		status := "partial"
-		if newSettled >= s.qty {
+		if resolvedQty >= s.qty {
 			status = "settled"
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -521,16 +590,172 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 			return Settlement{}, fmt.Errorf("cannot insert cost revaluation: %w", err)
 		}
 
-		out.SettledQuantity += take
-		out.SettledValue += actualTotal
-		out.Adjustment += adjustment
+		// چرخهٔ عمر ارزش‌گذاری معلق: مقدار حل‌شده ثبت و در تسویهٔ کامل وضعیت
+		// به valued تغییر می‌کند.
+		if err := e.updatePendingValuationOnResolution(ctx, tx, s.id, take, "valued", now); err != nil {
+			return Settlement{}, err
+		}
+
+		out.SettledQuantity, err = money.AddInt64(out.SettledQuantity, take)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("settled quantity total overflow: %w", err)
+		}
+		out.SettledValue, err = money.AddInt64(out.SettledValue, actualTotal)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("settled value total overflow: %w", err)
+		}
+		out.Adjustment, err = money.AddInt64(out.Adjustment, adjustment)
+		if err != nil {
+			return Settlement{}, fmt.Errorf("settlement adjustment total overflow: %w", err)
+		}
 		left -= take
 	}
 	return out, nil
 }
 
-// Restore ورود کالای برگشتی را ثبت می‌کند (بدون تسویه کسری).
-// بهای بازیافتی از فروش اصلی می‌آید و نباید با نرخ خرید جدید جایگزین شود.
+// updatePendingValuationOnResolution رکورد ارزش‌گذاری معلق متصل به یک کسری را
+// به‌روزرسانی می‌کند؛ در تکمیل، وضعیت نهایی (valued یا cancelled) و resolved_at
+// ثبت می‌شوند.
+func (e *Engine) updatePendingValuationOnResolution(ctx context.Context, tx *sql.Tx, shortfallID string, qty int64, finalStatus string, now int64) error {
+	if shortfallID == "" || qty <= 0 {
+		return nil
+	}
+	var total, resolved int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT quantity, resolved_quantity FROM pending_valuations
+		  WHERE shortfall_id = ? AND status = 'pending'
+		  ORDER BY created_at LIMIT 1`, shortfallID).Scan(&total, &resolved)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot read pending valuation: %w", err)
+	}
+	newResolved, err := money.AddInt64(resolved, qty)
+	if err != nil {
+		return fmt.Errorf("pending valuation quantity overflow: %w", err)
+	}
+	if newResolved > total {
+		newResolved = total
+	}
+	status := "pending"
+	var resolvedAt any
+	if newResolved >= total {
+		status = finalStatus
+		resolvedAt = now
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE pending_valuations
+		    SET resolved_quantity = ?, status = ?, resolved_at = COALESCE(?, resolved_at)
+		  WHERE shortfall_id = ? AND status = 'pending'`,
+		newResolved, status, resolvedAt, shortfallID); err != nil {
+		return fmt.Errorf("cannot update pending valuation: %w", err)
+	}
+	return nil
+}
+
+// resolveShortfallsByReturn کسری‌های باز همان قلم فروش را به اندازهٔ مقدار
+// برگشتی رفع می‌کند و مقدار و ارزشی را که صرف رفع کسری شده برمی‌گرداند.
+// کالای برگشتی در وهلهٔ اول بدهی کسری منفی را تسویه می‌کند؛ فقط مقدار مازاد
+// وارد موجودی با ارزش می‌شود.
+func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, r RestoreRequest) (int64, int64, error) {
+	if r.SaleItemID == "" {
+		return 0, 0, nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, shortfall_quantity, settled_quantity, COALESCE(returned_quantity, 0),
+		        COALESCE(provisional_unit_cost, 0)
+		   FROM negative_stock_shortfalls
+		  WHERE product_id = ? AND sale_item_id = ? AND status IN ('pending', 'partial')
+		  ORDER BY created_at, id`, r.ProductID, r.SaleItemID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("cannot read return shortfalls: %w", err)
+	}
+	type sh struct {
+		id       string
+		qty      int64
+		settled  int64
+		returned int64
+		provUnit int64
+	}
+	var list []sh
+	for rows.Next() {
+		var s sh
+		if err := rows.Scan(&s.id, &s.qty, &s.settled, &s.returned, &s.provUnit); err != nil {
+			rows.Close()
+			return 0, 0, fmt.Errorf("cannot scan return shortfall: %w", err)
+		}
+		list = append(list, s)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, 0, err
+	}
+	rows.Close()
+
+	var resolvedQty, resolvedValue int64
+	left := r.Quantity
+	now := time.Now().UTC().UnixMilli()
+	for _, s := range list {
+		if left == 0 {
+			break
+		}
+		remaining := s.qty - s.settled - s.returned
+		if remaining <= 0 {
+			continue
+		}
+		take := left
+		if take > remaining {
+			take = remaining
+		}
+		newReturned, err := money.AddInt64(s.returned, take)
+		if err != nil {
+			return 0, 0, fmt.Errorf("shortfall returned quantity overflow: %w", err)
+		}
+		resolvedTotal, err := money.AddInt64(s.settled, newReturned)
+		if err != nil {
+			return 0, 0, fmt.Errorf("shortfall resolved quantity overflow: %w", err)
+		}
+		status := "partial"
+		var settledAt any
+		if resolvedTotal >= s.qty {
+			status = "settled"
+			settledAt = now
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE negative_stock_shortfalls
+			    SET returned_quantity = ?, status = ?,
+			        settled_at = COALESCE(?, settled_at)
+			  WHERE id = ?`, newReturned, status, settledAt, s.id); err != nil {
+			return 0, 0, fmt.Errorf("cannot update shortfall for return: %w", err)
+		}
+		value, err := money.MulInt64(take, s.provUnit)
+		if err != nil {
+			return 0, 0, fmt.Errorf("return shortfall value overflow: %w", err)
+		}
+		resolvedValue, err = money.AddInt64(resolvedValue, value)
+		if err != nil {
+			return 0, 0, fmt.Errorf("return shortfall value total overflow: %w", err)
+		}
+		resolvedQty, err = money.AddInt64(resolvedQty, take)
+		if err != nil {
+			return 0, 0, fmt.Errorf("return shortfall quantity total overflow: %w", err)
+		}
+		finalStatus := "cancelled"
+		if s.settled > 0 {
+			finalStatus = "valued"
+		}
+		if err := e.updatePendingValuationOnResolution(ctx, tx, s.id, take, finalStatus, now); err != nil {
+			return 0, 0, err
+		}
+		left -= take
+	}
+	return resolvedQty, resolvedValue, nil
+}
+
+// Restore ورود کالای برگشتی را ثبت می‌کند.
+// اگر برگشت مربوط به قلم یک فروش باشد، ابتدا کسری‌های باز همان قلم رفع
+// می‌شوند؛ بهای بازیافتی از فروش اصلی می‌آید و نباید با نرخ خرید جدید جایگزین شود.
 func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) error {
 	if r.Quantity <= 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار کالای برگشتی باید مثبت باشد")
@@ -542,24 +767,42 @@ func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) erro
 	if err != nil {
 		return err
 	}
+	resolvedQty, resolvedValue, err := e.resolveShortfallsByReturn(ctx, tx, r)
+	if err != nil {
+		return err
+	}
+	stockQty := r.Quantity - resolvedQty
+	if stockQty < 0 {
+		stockQty = 0
+	}
+	stockValue := r.Value - resolvedValue
+	if stockValue < 0 {
+		stockValue = 0
+	}
 	switch method {
 	case MethodMovingAverage:
-		return e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, r.Value)
+		// مقدار کل برگشتی به موجودی اضافه می‌شود (بخشی که کسری منفی را صفر
+		// می‌کند نیز quantity_total را بالا می‌برد)؛ ارزش فقط برای مقدار
+		// باقی‌مانده وارد ارزش موجودی می‌شود.
+		return e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, stockValue)
 	case MethodFIFO:
+		if stockQty == 0 {
+			return nil
+		}
 		var seq int64
 		if err := tx.QueryRowContext(ctx,
 			`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM cost_layers WHERE product_id = ?`,
 			r.ProductID).Scan(&seq); err != nil {
 			return fmt.Errorf("cannot compute layer sequence: %w", err)
 		}
-		unitCost := r.Value / r.Quantity
+		unitCost := stockValue / stockQty
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO cost_layers
 			 (id, product_id, business_event_id, source_document_id, quantity_in, quantity_remaining,
 			  unit_cost, total_cost, remaining_value, layer_date, sequence_no, is_active, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-			ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, r.Quantity, r.Quantity,
-			unitCost, r.Value, r.Value, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
+			ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, stockQty, stockQty,
+			unitCost, stockValue, stockValue, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert return cost layer: %w", err)
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/money"
 )
 
 // Contact شخص طرف حساب
@@ -385,8 +386,7 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.credit), 0) - COALESCE(SUM(jl.debit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = '2300' AND je.status = 'posted'
+		  WHERE jl.account_code = '2300'
 		    AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`,
 		contactID).Scan(&credit); err != nil {
 		return Balance{}, fmt.Errorf("cannot sum customer credit: %w", err)
@@ -394,11 +394,25 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = '1401' AND je.status = 'posted'
+		  WHERE jl.account_code = '1401'
 		    AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?`,
 		contactID).Scan(&prepaid); err != nil {
 		return Balance{}, fmt.Errorf("cannot sum supplier prepaid: %w", err)
+	}
+
+	net, err := money.AddInt64(receivable, credit)
+	if err == nil {
+		var netMoney money.Money
+		netMoney, err = money.Money(net).Sub(money.Money(payable))
+		net = int64(netMoney)
+	}
+	if err == nil {
+		var netMoney money.Money
+		netMoney, err = money.Money(net).Sub(money.Money(prepaid))
+		net = int64(netMoney)
+	}
+	if err != nil {
+		return Balance{}, fmt.Errorf("contact net balance overflow: %w", err)
 	}
 
 	return Balance{
@@ -407,7 +421,7 @@ func (s *Service) GetBalance(ctx context.Context, contactID string) (Balance, er
 		Payable:      payable,
 		Credit:       credit,
 		Prepaid:      prepaid,
-		Net:          receivable + credit - payable - prepaid,
-		HasFinancial: receivable != 0 || payable != 0,
+		Net:          net,
+		HasFinancial: receivable != 0 || payable != 0 || credit != 0 || prepaid != 0,
 	}, nil
 }

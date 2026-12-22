@@ -5,6 +5,7 @@
 package sqlite
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -31,12 +32,28 @@ func NewConnector(dbPath string) *Connector {
 
 // Connect برقراری اتصال با PRAGMA های مناسب
 func (c *Connector) Connect() (*sql.DB, error) {
-	// اطمینان از وجود پوشه داده
+	// اطمینان از وجود پوشه داده با مجوز محدود مالک (P0.3)
 	dir := filepath.Dir(c.dbPath)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("cannot create data directory: %w", err)
 		}
+		if st, err := os.Lstat(dir); err == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("data directory %s must not be a symbolic link", dir)
+			}
+			if st.IsDir() && st.Mode().Perm() != 0o700 {
+				if err := os.Chmod(dir, 0o700); err != nil && !os.IsPermission(err) {
+					// پوشهٔ مشترک مثل /tmp ممکن است مالک ما نباشد؛ محدودسازی
+					// بهترین‌تلاش است و استفاده از --db در آن مسیر را نمی‌شکند.
+					return nil, fmt.Errorf("cannot restrict data directory: %w", err)
+				}
+			}
+		}
+	}
+	// فایل پایگاه‌داده و فایل‌های جانبی موجود هم فقط برای مالک باز می‌مانند.
+	if err := tightenDatabaseFile(c.dbPath); err != nil {
+		return nil, err
 	}
 
 	db, err := sql.Open("sqlite", dsnFor(c.dbPath))
@@ -82,7 +99,35 @@ func (c *Connector) Connect() (*sql.DB, error) {
 		}
 	}
 
+	// فایل تازه‌ساخته‌شده (و WAL/SHM) پس از اتصال محدود می‌شود.
+	if err := tightenDatabaseFile(c.dbPath); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// tightenDatabaseFile مجوز فایل پایگاه‌داده و فایل‌های جانبی آن را به 0600
+// محدود می‌کند؛ پیوند نمادین دنبال نمی‌شود.
+func tightenDatabaseFile(path string) error {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		st, err := os.Lstat(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("cannot stat database file: %w", err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("database file %s must not be a symbolic link", p)
+		}
+		if st.Mode().IsRegular() && st.Mode().Perm() != 0o600 {
+			if err := os.Chmod(p, 0o600); err != nil {
+				return fmt.Errorf("cannot restrict database file: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // dsnFor رشته اتصال SQLite را با PRAGMA های لازم می‌سازد.
@@ -150,6 +195,21 @@ func (m *Migrator) Up() error {
 	applied, err := m.getAppliedMigrations()
 	if err != nil {
 		return err
+	}
+
+	// اگر پایگاه‌داده Migrationهایی دارد که این نسخه از برنامه نمی‌شناسد،
+	// یعنی با نسخهٔ جدیدتری ساخته شده است؛ اجرای نسخهٔ قدیمی روی طرح جدید
+	// می‌تواند داده را خراب کند، پس باید صریحاً متوقف شود.
+	known := make(map[int]struct{}, len(files))
+	for _, file := range files {
+		known[file.Version] = struct{}{}
+	}
+	for version := range applied {
+		if _, ok := known[version]; !ok {
+			return fmt.Errorf(
+				"database contains migration %d which this version does not know; it was created by a newer version of baravar — upgrade the application instead of downgrading the database",
+				version)
+		}
 	}
 
 	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند
@@ -351,18 +411,161 @@ func (m *Migrator) executeMigration(file migrationFile) error {
 // executeWithoutTransaction اجرای Migration بدون پوشش تراکنش اجراکننده.
 // فقط برای Migrationهایی که به PRAGMA در سطح اتصال نیاز دارند استفاده می‌شود
 // (مثلاً PRAGMA foreign_keys=OFF برای بازسازی جدول در SQLite).
+//
+// فایل‌هایی که خودشان BEGIN/COMMIT دارند (سنت قدیم) همان‌طور اجرا می‌شوند؛
+// اما فایل‌هایی که تراکنش صریح ندارند به‌طور خودکار داخل یک تراکنش اتمیک با
+// foreign_keys=OFF اجرا می‌شوند تا شکست میانهٔ Migration هیچ اثر نیمه‌کاره‌ای
+// به جا نگذارد و اجرای مجدد مسدود نشود.
 func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
+	if hasExplicitTransaction(file.Content) {
+		return m.executeScriptedNonTxMigration(file)
+	}
+	return m.executeAtomicNonTxMigration(file)
+}
+
+// hasExplicitTransaction بررسی می‌کند آیا اسکریپت خودش BEGIN دارد یا نه
+// (سطرهای توضیحی -- نادیده گرفته می‌شوند).
+func hasExplicitTransaction(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if idx := strings.Index(line, "--"); idx >= 0 {
+			line = line[:idx]
+		}
+		line = strings.TrimSpace(strings.ToUpper(line))
+		if line == "" {
+			continue
+		}
+		if fields := strings.Fields(line); len(fields) > 0 && strings.TrimRight(fields[0], ";") == "BEGIN" {
+			return true
+		}
+	}
+	return false
+}
+
+// executeAtomicNonTxMigration یک Migration بدون تراکنش صریح را به‌صورت اتمیک
+// اجرا می‌کند: کلید خارجی پیش از BEGIN روی همان اتصال خاموش، کل اسکریپت و ثبت
+// schema_migrations داخل یک تراکنش اجرا، foreign_key_check پیش از Commit بررسی،
+// و پس از Commit کلید خارجی دوباره روشن می‌شود.
+func (m *Migrator) executeAtomicNonTxMigration(file migrationFile) error {
+	ctx := context.Background()
+	conn, err := m.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot acquire connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("cannot disable foreign keys: %w", err)
+	}
+	restored := false
+	restoreFK := func() error {
+		return restoreForeignKeys(ctx, conn)
+	}
+	defer func() {
+		if !restored {
+			_ = restoreFK()
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, file.Content); err != nil {
+		return fmt.Errorf("SQL execution failed (no-transaction migration): %w", err)
+	}
+	if err := checkForeignKeysTx(ctx, tx); err != nil {
+		return err
+	}
+	checksum := checksumOf(file.Content)
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
+		file.Version, file.Name, currentTimestamp(), checksum,
+	); err != nil {
+		return fmt.Errorf("cannot record migration: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit migration: %w", err)
+	}
+	if err := restoreFK(); err != nil {
+		return fmt.Errorf("cannot re-enable foreign keys: %w", err)
+	}
+	restored = true
+	return nil
+}
+
+// executeScriptedNonTxMigration مسیر سازگاری برای فایل‌های قدیمی که خودشان
+// BEGIN/COMMIT و PRAGMA foreign_keys دارند. پس از اجرا وضعیت کلید خارجی و
+// foreign_key_check بررسی می‌شود.
+func (m *Migrator) executeScriptedNonTxMigration(file migrationFile) error {
 	if _, err := m.db.Exec(file.Content); err != nil {
 		return fmt.Errorf("SQL execution failed (no-transaction migration): %w", err)
 	}
+	ctx := context.Background()
+	conn, err := m.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot acquire connection: %w", err)
+	}
+	defer conn.Close()
+	if err := restoreForeignKeys(ctx, conn); err != nil {
+		return fmt.Errorf("foreign keys were not restored by migration: %w", err)
+	}
+	if err := checkForeignKeysConn(ctx, conn); err != nil {
+		return err
+	}
 	checksum := checksumOf(file.Content)
-	if _, err := m.db.Exec(
+	if _, err := conn.ExecContext(ctx,
 		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
 		file.Version, file.Name, currentTimestamp(), checksum,
 	); err != nil {
 		return fmt.Errorf("cannot record migration: %w", err)
 	}
 	return nil
+}
+
+func restoreForeignKeys(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return err
+	}
+	var enabled int
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enabled); err != nil {
+		return err
+	}
+	if enabled != 1 {
+		return fmt.Errorf("PRAGMA foreign_keys is still off")
+	}
+	return nil
+}
+
+func checkForeignKeysTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("foreign_key_check failed: %w", err)
+	}
+	defer rows.Close()
+	return findForeignKeyViolation(rows)
+}
+
+func checkForeignKeysConn(ctx context.Context, conn *sql.Conn) error {
+	rows, err := conn.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("foreign_key_check failed: %w", err)
+	}
+	defer rows.Close()
+	return findForeignKeyViolation(rows)
+}
+
+func findForeignKeyViolation(rows *sql.Rows) error {
+	if rows.Next() {
+		var table, parent string
+		var rowid, fkid sql.NullInt64
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return fmt.Errorf("cannot scan foreign_key_check: %w", err)
+		}
+		return fmt.Errorf("foreign key violation after migration: table %s references %s", table, parent)
+	}
+	return rows.Err()
 }
 
 // checksumPrefix نشانه الگوریتم SHA-256 در ستون checksum است.

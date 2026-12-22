@@ -26,7 +26,8 @@ func TestCashBalanceAdjustment(t *testing.T) {
 
 	// افزایش: 0 → 50,000
 	up, err := svc.AdjustBalance(ctx, acc.ID, cash.AdjustRequest{
-		ActualBalance: 50000, Reason: "شمارش اولیه", FinancialDate: testsupport.CloseDate,
+		IdempotencyKey: "review-104-adjust-up",
+		ActualBalance:  50000, Reason: "شمارش اولیه", FinancialDate: testsupport.CloseDate,
 	})
 	if err != nil {
 		t.Fatalf("adjust up: %v", err)
@@ -41,7 +42,8 @@ func TestCashBalanceAdjustment(t *testing.T) {
 
 	// کاهش: 50,000 → 20,000
 	down, err := svc.AdjustBalance(ctx, acc.ID, cash.AdjustRequest{
-		ActualBalance: 20000, Reason: "کسری صندوق", FinancialDate: testsupport.CloseDate,
+		IdempotencyKey: "review-104-adjust-down",
+		ActualBalance:  20000, Reason: "کسری صندوق", FinancialDate: testsupport.CloseDate,
 	})
 	if err != nil {
 		t.Fatalf("adjust down: %v", err)

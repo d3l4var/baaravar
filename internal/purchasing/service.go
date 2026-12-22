@@ -12,8 +12,10 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
@@ -36,9 +38,10 @@ type Item struct {
 
 // PurchaseRequest درخواست ثبت یا پیش‌نویس خرید
 type PurchaseRequest struct {
-	SupplierID    string
-	FinancialDate string
-	Items         []Item
+	InvoiceDiscountTotal int64 // تخفیف کل فاکتور، پیش از مالیات و هزینه جانبی
+	SupplierID           string
+	FinancialDate        string
+	Items                []Item
 	// LandedCost هزینه‌های جانبی خرید (حمل، بیمه، عوارض) که به بهای تمام‌شده
 	// اقلام سرشکن می‌شود.
 	LandedCost     int64
@@ -81,12 +84,13 @@ type purchaseTotals struct {
 }
 
 type purchaseItemRow struct {
-	id           string
-	product      string
-	quantity     int64
-	quantityBase int64
-	unitCost     int64
-	totalValue   int64
+	id                       string
+	product                  string
+	quantity                 int64
+	quantityBase             int64
+	unitCost                 int64
+	totalValue               int64
+	invoiceDiscountAllocated int64
 }
 
 func (r PurchaseRequest) validate() (purchaseTotals, error) {
@@ -94,35 +98,37 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"هزینه جانبی خرید نمی‌تواند منفی باشد")
 	}
+	if r.InvoiceDiscountTotal < 0 {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تخفیف کل فاکتور نمی‌تواند منفی باشد")
+	}
 	if len(r.Items) == 0 {
-		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "فاکتور خرید بدون قلم مجاز نیست")
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"فاکتور خرید بدون قلم مجاز نیست")
 	}
 	if r.SupplierID == "" {
-		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تأمین‌کننده الزامی است")
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تأمین‌کننده الزامی است")
 	}
 	if r.FinancialDate == "" {
-		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تاریخ مالی الزامی است")
 	}
+
 	var t purchaseTotals
+	weights := make([]int64, 0, len(r.Items))
 	for i, it := range r.Items {
-		if it.ProductID == "" || it.Quantity <= 0 {
+		if it.ProductID == "" || it.Quantity <= 0 || it.UnitPrice <= 0 ||
+			it.LineDiscount < 0 || it.Tax < 0 {
 			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"کالا و مقدار مثبت در هر قلم الزامی است", fmt.Sprintf("قلم %d", i+1))
-		}
-		if it.UnitPrice < 0 || it.LineDiscount < 0 {
-			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"قیمت و تخفیف نمی‌توانند منفی باشند", fmt.Sprintf("قلم %d", i+1))
-		}
-		if it.UnitPrice <= 0 {
-			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-				"قیمت خرید باید بزرگ‌تر از صفر باشد", fmt.Sprintf("قلم %d", i+1))
+				"کالا، مقدار، قیمت و تخفیف قلم نامعتبر است", fmt.Sprintf("قلم %d", i+1))
 		}
 		lineAmount, err := money.MulInt64(it.Quantity, it.UnitPrice)
 		if err != nil {
 			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"مبلغ سطر از محدوده مجاز بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
-		if lineAmount-it.LineDiscount < 0 {
+		if lineAmount < it.LineDiscount {
 			return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 				"تخفیف سطر از مبلغ سطر بیشتر است", fmt.Sprintf("قلم %d", i+1))
 		}
@@ -136,11 +142,42 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 			return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
 				"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
 		}
+		weights = append(weights, lineAmount-it.LineDiscount)
 	}
-	t.total = t.subtotal - t.discount
-	if r.PaidTotal < 0 || r.PaidTotal > t.total {
+
+	var weightSum int64
+	for _, weight := range weights {
+		var err error
+		weightSum, err = money.AddInt64(weightSum, weight)
+		if err != nil {
+			return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع خالص اقلام از محدوده مجاز بیشتر است")
+		}
+	}
+	if r.InvoiceDiscountTotal > weightSum || (weightSum == 0 && r.InvoiceDiscountTotal != 0) {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"تخفیف کل فاکتور نمی‌تواند از جمع خالص اقلام پس از تخفیف سطری بیشتر باشد")
+	}
+	var err error
+	t.discount, err = money.AddInt64(t.discount, r.InvoiceDiscountTotal)
+	if err != nil {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
+	}
+	net, err := money.Money(t.subtotal).Sub(money.Money(t.discount))
+	if err != nil {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ خالص فاکتور از محدوده مجاز خارج است")
+	}
+	withLanded, err := net.Add(money.Money(r.LandedCost))
+	if err != nil {
+		return purchaseTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ نهایی فاکتور از محدوده مجاز بیشتر است")
+	}
+	t.total = int64(withLanded)
+	if r.PaidTotal < 0 {
 		return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", r.PaidTotal, t.total))
+			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
 	}
 	t.due = t.total - r.PaidTotal
 	return t, nil
@@ -154,10 +191,11 @@ type ReturnItem struct {
 
 // ReturnRequest درخواست برگشت به تأمین‌کننده
 type ReturnRequest struct {
-	PurchaseID    string
-	FinancialDate string
-	Items         []ReturnItem
-	Notes         string
+	IdempotencyKey string
+	PurchaseID     string
+	FinancialDate  string
+	Items          []ReturnItem
+	Notes          string
 }
 
 // ReturnResult نتیجه برگشت خرید
@@ -187,6 +225,23 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 	returnID := ids.New("pret")
 	var result ReturnResult
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if req.IdempotencyKey != "" {
+			opKey = idempotency.Key("purchase.return", req.IdempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(req)
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay ReturnResult
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 		if err != nil {
 			return err
@@ -216,6 +271,12 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		if err != nil {
 			return err
 		}
+		eventKey := "purchase.returned:" + returnID
+		eventHash := events.HashContent(returnID, req.PurchaseID, fmt.Sprint(len(req.Items)))
+		if opKey != "" {
+			eventKey = opKey
+			eventHash = contentHash
+		}
 		ev, err := events.Record(ctx, tx, events.BusinessEvent{
 			EventType:        events.EventTypePurchaseReturned,
 			SourceDocumentID: returnID,
@@ -223,8 +284,8 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			OccurredAt:       time.Now().UTC(),
 			FinancialDate:    req.FinancialDate,
 			FiscalPeriodID:   period.ID,
-			IdempotencyKey:   "purchase.returned:" + returnID,
-			ContentHash:      events.HashContent(returnID, req.PurchaseID, fmt.Sprint(len(req.Items))),
+			IdempotencyKey:   eventKey,
+			ContentHash:      eventHash,
 		})
 		if err != nil {
 			return err
@@ -241,16 +302,40 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot insert purchase return: %w", err)
 		}
 
+		// Aggregate repeated purchase-item IDs before validation and allocation.
+		// Otherwise each duplicate line would read the same pre-update returned
+		// quantity and could bypass the original-quantity ceiling.
+		aggregatedItems := make([]ReturnItem, 0, len(req.Items))
+		itemIndexes := make(map[string]int, len(req.Items))
+		for _, item := range req.Items {
+			if item.PurchaseItemID == "" || item.Quantity <= 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"قلم و مقدار مثبت برای برگشت الزامی است")
+			}
+			if index, exists := itemIndexes[item.PurchaseItemID]; exists {
+				totalQuantity, addErr := money.AddInt64(aggregatedItems[index].Quantity, item.Quantity)
+				if addErr != nil {
+					return domainerrors.New(domainerrors.CodeValidationFailed,
+						"مقدار تجمیعی برگشت از محدوده مجاز بیشتر است")
+				}
+				aggregatedItems[index].Quantity = totalQuantity
+				continue
+			}
+			itemIndexes[item.PurchaseItemID] = len(aggregatedItems)
+			aggregatedItems = append(aggregatedItems, item)
+		}
+
 		var returnTotal, removedTotal, returnTaxTotal int64
-		stockLines := make([]inventory.Line, 0, len(req.Items))
-		for _, ri := range req.Items {
-			var productID string
-			var quantity, returned, lineTotal, lineTax int64
+		stockLines := make([]inventory.Line, 0, len(aggregatedItems))
+		for _, ri := range aggregatedItems {
+			var productID, productUnitID string
+			var quantity, returned, lineTotal, lineTax, landedCostAllocated int64
 			if err := tx.QueryRowContext(ctx,
-				`SELECT product_id, quantity, returned_quantity, line_total, COALESCE(line_tax, 0)
+				`SELECT product_id, product_unit_id, quantity, returned_quantity, line_total,
+				        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0)
 				   FROM purchase_items WHERE id = ? AND purchase_id = ?`,
 				ri.PurchaseItemID, req.PurchaseID).
-				Scan(&productID, &quantity, &returned, &lineTotal, &lineTax); err != nil {
+				Scan(&productID, &productUnitID, &quantity, &returned, &lineTotal, &lineTax, &landedCostAllocated); err != nil {
 				if err == sql.ErrNoRows {
 					return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 						"قلم فاکتور خرید یافت نشد", ri.PurchaseItemID)
@@ -261,15 +346,27 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return domainerrors.New(domainerrors.CodeValidationFailed,
 					"مقدار برگشت باید مثبت باشد")
 			}
-			if returned+ri.Quantity > quantity {
-				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, returned+ri.Quantity)
+			newReturned, addErr := money.AddInt64(returned, ri.Quantity)
+			if addErr != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+			}
+			if newReturned > quantity {
+				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, newReturned)
 			}
 
+			// مقدار پایهٔ برگشتی: مقدار قلم در واحد انتخابی است، اما موتور
+			// بهای تمام‌شده و انبار با مقدار پایه کار می‌کنند. تبدیل باید دقیق
+			// باشد؛ مقدار غیرقابل تبدیل (مثلاً نیم بسته) رد می‌شود.
+			baseQty, err := returnBaseQuantity(ctx, tx, productID, productUnitID, ri.Quantity)
+			if err != nil {
+				return err
+			}
 			issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 				EventID:            ev.EventID,
 				ProductID:          productID,
 				FinancialDate:      req.FinancialDate,
-				Quantity:           ri.Quantity,
+				Quantity:           baseQty,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",
 			})
@@ -277,17 +374,29 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
-			returnAmount, err := money.MulDiv(lineTotal, ri.Quantity, quantity)
+			// تخصیص تجمعی تا برگشت کامل قلم دقیقاً کل مبلغ فاکتور را برگرداند.
+			returnAmount, err := proportionalShare(lineTotal, returned, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
+			// مالیات برگشت دقیقاً از مالیات نهایی قلم مبدأ و با همان تخصیص تجمعی گرفته می‌شود.
+			taxShare, err := proportionalShare(lineTax, returned, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
+			// سهم هزینهٔ جانبی قلم نیز بخشی از جمع فاکتور و بدهی تأمین‌کننده
+			// بود؛ برگشت باید همان سهم را هم از بدهی کم کند.
+			landedShare, err := proportionalShare(landedCostAllocated, returned, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
-				  return_quantity, return_amount, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity, return_amount, return_tax, landed_cost_reversed, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
-				ri.Quantity, returnAmount, now); err != nil {
+				ri.Quantity, returnAmount, taxShare, landedShare, now); err != nil {
 				return fmt.Errorf("cannot insert purchase return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
@@ -299,16 +408,24 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			stockLines = append(stockLines, inventory.Line{
 				ProductID:     productID,
 				LocationID:    "loc-main",
-				QuantityDelta: -ri.Quantity,
+				QuantityDelta: -baseQty,
 			})
-			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی
-			taxShare, err := money.MulDiv(lineTax, ri.Quantity, quantity)
+			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
 			if err != nil {
-				return err
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مالیات برگشت از محدوده مجاز بیشتر است")
 			}
-			returnTaxTotal += taxShare
-			returnTotal += returnAmount
-			removedTotal += issue.Amount
+			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ برگشت از محدوده مجاز بیشتر است")
+			}
+			returnTotal, err = money.AddInt64(returnTotal, landedShare)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع مبلغ برگشت از محدوده مجاز بیشتر است")
+			}
+			removedTotal, err = money.AddInt64(removedTotal, issue.Amount)
+			if err != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "جمع بهای خروج انبار از محدوده مجاز بیشتر است")
+			}
 		}
 
 		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
@@ -327,12 +444,16 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot update return total: %w", err)
 		}
 
-		// بدهی تأمین‌کننده به اندازه مبلغ برگشت (کالا + مالیات) کاهش می‌یابد؛
-		// اگر از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان
-		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. مالیات ورودی (۲۲۰۰)
-		// نیز به همان نسبت معکوس می‌شود تا دارایی موهومی روی دفتر نماند.
-		returnTax := returnTaxTotal
-		returnGross := removedTotal + returnTax
+		// بدهی تأمین‌کننده به اندازهٔ «مبلغ فاکتور» قلم برگشتی (کالا + مالیات) کاهش
+		// می‌یابد؛ اگر از مانده بدهی بیشتر باشد (خرید پرداخت‌شده)، مازاد به‌عنوان
+		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. موجودی کالا (۱۳۰۱) به
+		// «بهای تمام‌شدهٔ» خروج (میانگین/FIFO) بستانکار می‌شود و اختلاف این دو
+		// (مثلاً وقتی میانگین با قیمت فاکتور فرق دارد) در حساب تعدیل ارزش
+		// موجودی (۶۰۰۱) ثبت می‌شود تا هیچ ریالی گم نشود و سند متوازن بماند.
+		// line_total در خرید شامل مالیات است؛ returnTotal اکنون «کالا + مالیات
+		// + سهم هزینهٔ جانبی برگشتی» است، یعنی همان مبلغی که در جمع فاکتور و
+		// بدهی تأمین‌کننده ثبت شده بود، پس نباید مالیات دوباره اضافه شود.
+		returnGross := returnTotal
 
 		applied := int64(0)
 		if dueTotal > 0 {
@@ -344,50 +465,35 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 		excess := returnGross - applied
 
-		// تقسیم مالیات بین بخش تخصیص‌یافته و مازاد به نسبت مبلغ
-		appliedTax := int64(0)
-		if returnGross > 0 {
-			appliedTax, err = money.MulDiv(returnTax, applied, returnGross)
-			if err != nil {
-				return err
-			}
-		}
-		appliedGoods := applied - appliedTax
-		excessTax := returnTax - appliedTax
-		excessGoods := excess - excessTax
-
+		lines := make([]accounting.LineSpec, 0, 5)
 		if applied > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:       ev.EventID,
-				EventType:     "purchase.returned",
-				FinancialDate: req.FinancialDate,
-				PeriodID:      period.ID,
-				Description:   "برگشت به تأمین‌کننده " + docNo,
-				Amounts: accounting.Amounts{
-					Amount: applied, Cost: appliedGoods, Tax: appliedTax,
-				},
-				SourceDocumentID:   returnID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
+			lines = append(lines, accounting.LineSpec{AccountCode: "2101", Debit: applied})
 		}
 		if excess > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:       ev.EventID,
-				EventType:     "purchase.returned",
-				FinancialDate: req.FinancialDate,
-				PeriodID:      period.ID,
-				Description:   "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
-				Amounts: accounting.Amounts{
-					Amount: excess, Cost: excessGoods, Tax: excessTax,
-				},
-				Override:           map[string]string{"2101": "1401"},
-				SourceDocumentID:   returnID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
+			lines = append(lines, accounting.LineSpec{AccountCode: "1401", Debit: excess})
+		}
+		if removedTotal > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "1301", Credit: removedTotal})
+		}
+		if returnTaxTotal > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "2200", Credit: returnTaxTotal})
+		}
+		if variance := returnGross - removedTotal - returnTaxTotal; variance > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "6001", Credit: variance})
+		} else if variance < 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "6001", Debit: -variance})
+		}
+		if _, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
+			EventID:            ev.EventID,
+			EventType:          "purchase.returned",
+			FinancialDate:      req.FinancialDate,
+			PeriodID:           period.ID,
+			Description:        "برگشت به تأمین‌کننده " + docNo,
+			Lines:              lines,
+			SourceDocumentID:   returnID,
+			SourceDocumentType: "purchase",
+		}); err != nil {
+			return err
 		}
 
 		// اگر همه اقلام خرید برگشت خورده باشند، رویداد خرید «معکوس‌شده» می‌شود.
@@ -415,7 +521,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			ReturnID: returnID, DocumentNo: docNo,
 			ReturnTotal: returnTotal, RemovedValue: removedTotal,
 		}
-		return nil
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return ReturnResult{}, err
@@ -570,24 +676,41 @@ func (s *Service) Post(ctx context.Context, req PurchaseRequest) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
-	key := req.IdempotencyKey
 	var result Result
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if req.IdempotencyKey != "" {
+			opKey = idempotency.Key("purchase.post", req.IdempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(req)
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay Result
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
 		purchaseID, docNo, err := s.createDraftTx(ctx, tx, req, totals)
 		if err != nil {
 			return err
 		}
-		if key == "" {
-			key = "purchase.posted:" + purchaseID
+		eventKey := "purchase.posted:" + purchaseID
+		if opKey != "" {
+			eventKey = opKey
 		}
-		result, err = s.postDraftTx(ctx, tx, purchaseID, key)
+		result, err = s.postDraftTx(ctx, tx, purchaseID, eventKey, contentHash)
 		if err != nil {
 			return err
 		}
 		if result.DocumentNo == "" {
 			result.DocumentNo = docNo
 		}
-		return nil
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return Result{}, err
@@ -614,12 +737,38 @@ func (s *Service) CreateDraft(ctx context.Context, req PurchaseRequest) (string,
 }
 
 // PostDraft پیش‌نویس را قطعی می‌کند و اثرات انبار/لایه هزینه/حسابداری را اعمال می‌کند.
-func (s *Service) PostDraft(ctx context.Context, purchaseID string) (Result, error) {
+func (s *Service) PostDraft(ctx context.Context, purchaseID, idempotencyKey string) (Result, error) {
 	var result Result
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		opKey := ""
+		contentHash := ""
+		if idempotencyKey != "" {
+			opKey = idempotency.Key("purchase.post_draft", idempotencyKey)
+			var hashErr error
+			contentHash, hashErr = idempotency.Hash(struct {
+				PurchaseID string `json:"purchaseId"`
+			}{PurchaseID: purchaseID})
+			if hashErr != nil {
+				return hashErr
+			}
+			var replay Result
+			if found, replayErr := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); replayErr != nil {
+				return replayErr
+			} else if found {
+				result = replay
+				return nil
+			}
+		}
+		eventKey := "purchase.posted:" + purchaseID
+		if opKey != "" {
+			eventKey = opKey
+		}
 		var err error
-		result, err = s.postDraftTx(ctx, tx, purchaseID, "purchase.posted:"+purchaseID)
-		return err
+		result, err = s.postDraftTx(ctx, tx, purchaseID, eventKey, contentHash)
+		if err != nil {
+			return err
+		}
+		return idempotency.Complete(ctx, tx, opKey, result)
 	})
 	if err != nil {
 		return Result{}, err
@@ -629,7 +778,7 @@ func (s *Service) PostDraft(ctx context.Context, purchaseID string) (Result, err
 
 // AddItem یک قلم به پیش‌نویس خرید اضافه می‌کند و مبالغ را بازمحاسبه می‌کند.
 func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) error {
-	if item.Quantity <= 0 || item.UnitPrice < 0 || item.LineDiscount < 0 {
+	if item.Quantity <= 0 || item.UnitPrice <= 0 || item.LineDiscount < 0 || item.Tax < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقادیر قلم نامعتبر است")
 	}
 	lineGross, err := money.MulInt64(item.Quantity, item.UnitPrice)
@@ -657,25 +806,23 @@ func (s *Service) AddItem(ctx context.Context, purchaseID string, item Item) err
 			Scan(&order); err != nil {
 			return fmt.Errorf("cannot compute line order: %w", err)
 		}
-		lineNet := lineGross - item.LineDiscount
 		taxCfg, err := tax.Load(ctx, tx)
 		if err != nil {
 			return err
 		}
-		lineTax, err := tax.LineTax(item.Tax, lineNet, taxCfg)
-		if err != nil {
-			return err
+		taxRateBP := int64(0)
+		if taxCfg.Enabled {
+			taxRateBP = taxCfg.RateBP
 		}
-		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
+			  line_discount, invoice_discount_allocated, tax_input, tax_rate_bp, line_tax, line_total, landed_cost_allocated, received_quantity,
 			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, order, item.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, lineTax, lineTotal,
+			item.Quantity, unit.QuantityInBase, item.UnitPrice, item.LineDiscount, item.Tax, taxRateBP,
 			time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert purchase item: %w", err)
@@ -708,50 +855,151 @@ func (s *Service) RemoveItem(ctx context.Context, purchaseID, purchaseItemID str
 }
 
 func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID string) error {
-	var subtotal, discount, taxTotal int64
+	var invoiceDiscount int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT invoice_discount_total FROM purchases WHERE id = ?`, purchaseID,
+	).Scan(&invoiceDiscount); err != nil {
+		return fmt.Errorf("cannot read invoice discount: %w", err)
+	}
+
+	type draftLine struct {
+		id                                            string
+		qty, price, lineDiscount, taxInput, taxRateBP int64
+	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT quantity, unit_price, line_discount, line_tax FROM purchase_items WHERE purchase_id = ?`, purchaseID)
+		`SELECT id, quantity, unit_price, line_discount, tax_input, tax_rate_bp
+		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return fmt.Errorf("cannot read draft items: %w", err)
 	}
-	var qty, price, lineDiscount, lineTax int64
-	var count int
+	var lines []draftLine
+	var weights []int64
+	var subtotal, lineDiscountTotal int64
 	for rows.Next() {
-		if err := rows.Scan(&qty, &price, &lineDiscount, &lineTax); err != nil {
+		var line draftLine
+		if err := rows.Scan(
+			&line.id, &line.qty, &line.price, &line.lineDiscount, &line.taxInput, &line.taxRateBP,
+		); err != nil {
 			rows.Close()
 			return fmt.Errorf("cannot scan draft item: %w", err)
 		}
-		lineGross, err := money.MulInt64(qty, price)
+		gross, err := money.MulInt64(line.qty, line.price)
 		if err != nil {
+			rows.Close()
 			return err
 		}
-		subtotal += lineGross
-		discount += lineDiscount
-		taxTotal += lineTax
-		count++
+		if gross < line.lineDiscount {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"تخفیف سطر از مبلغ سطر بیشتر است")
+		}
+		net := gross - line.lineDiscount
+		subtotal, err = money.AddInt64(subtotal, gross)
+		if err != nil {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مبلغ اقلام از محدوده مجاز بیشتر است")
+		}
+		lineDiscountTotal, err = money.AddInt64(lineDiscountTotal, line.lineDiscount)
+		if err != nil {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تخفیف سطری از محدوده مجاز بیشتر است")
+		}
+		lines = append(lines, line)
+		weights = append(weights, net)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
-	if count == 0 {
+	if len(lines) == 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed,
 			"پیش‌نویس بدون قلم قابل نگهداری نیست؛ آن را حذف کنید")
 	}
 
+	allocations, err := money.AllocateProportionally(invoiceDiscount, weights)
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"تخفیف کل فاکتور از جمع خالص اقلام بیشتر است")
+	}
+	var taxTotal int64
+	for i, line := range lines {
+		gross, err := money.MulInt64(line.qty, line.price)
+		if err != nil {
+			return err
+		}
+		net := gross - line.lineDiscount
+		taxable := net - allocations[i]
+		var lineTax int64
+		if line.taxInput > 0 {
+			lineTax, err = money.AdjustExplicitTax(line.taxInput, net, allocations[i], invoiceDiscount > 0)
+		} else {
+			lineTax, err = tax.LineTax(0, taxable, tax.Config{
+				Enabled: line.taxRateBP > 0,
+				RateBP:  line.taxRateBP,
+			})
+		}
+		if err != nil {
+			return err
+		}
+		lineTotal, addErr := money.AddInt64(taxable, lineTax)
+		if addErr != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"مبلغ نهایی سطر از محدوده مجاز بیشتر است")
+		}
+		taxTotal, err = money.AddInt64(taxTotal, lineTax)
+		if err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مالیات از محدوده مجاز بیشتر است")
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE purchase_items
+			    SET invoice_discount_allocated = ?, line_tax = ?, line_total = ?
+			  WHERE id = ?`,
+			allocations[i], lineTax, lineTotal, line.id,
+		); err != nil {
+			return fmt.Errorf("cannot update allocated purchase item: %w", err)
+		}
+	}
+
+	discount, err := money.AddInt64(lineDiscountTotal, invoiceDiscount)
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"جمع تخفیف فاکتور از محدوده مجاز بیشتر است")
+	}
+	net, err := money.Money(subtotal).Sub(money.Money(discount))
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ خالص فاکتور از محدوده مجاز خارج است")
+	}
+	withTax, err := net.Add(money.Money(taxTotal))
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ فاکتور از محدوده مجاز خارج است")
+	}
+
 	var landedTotal int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(landed_cost_total, 0) FROM purchases WHERE id = ?`, purchaseID).
-		Scan(&landedTotal); err != nil {
+		`SELECT COALESCE(landed_cost_total, 0) FROM purchases WHERE id = ?`, purchaseID,
+	).Scan(&landedTotal); err != nil {
 		return fmt.Errorf("cannot read landed cost: %w", err)
 	}
 	if err := allocateLandedCost(ctx, tx, purchaseID, landedTotal); err != nil {
 		return err
 	}
-	total := subtotal - discount + taxTotal + landedTotal
+	totalValue, err := withTax.Add(money.Money(landedTotal))
+	if err != nil {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"مبلغ نهایی فاکتور از محدوده مجاز بیشتر است")
+	}
+	total := int64(totalValue)
+
 	var paid int64
-	if err := tx.QueryRowContext(ctx, `SELECT paid_total FROM purchases WHERE id = ?`, purchaseID).Scan(&paid); err != nil {
+	if err := tx.QueryRowContext(ctx,
+		`SELECT paid_total FROM purchases WHERE id = ?`, purchaseID,
+	).Scan(&paid); err != nil {
 		return fmt.Errorf("cannot read draft: %w", err)
 	}
 	if paid > total {
@@ -772,7 +1020,9 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 		    SET subtotal = ?, discount_total = ?, tax_deductible = ?, total = ?, due_total = ?,
 		        payment_status = ?, updated_at = ?
 		  WHERE id = ?`,
-		subtotal, discount, taxTotal, total, due, paymentStatus, time.Now().UTC().UnixMilli(), purchaseID); err != nil {
+		subtotal, discount, taxTotal, total, due, paymentStatus,
+		time.Now().UTC().UnixMilli(), purchaseID,
+	); err != nil {
 		return fmt.Errorf("cannot update draft totals: %w", err)
 	}
 	return nil
@@ -782,24 +1032,37 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, purchaseID str
 // می‌کند؛ باقیمانده گردکردن به آخرین قلم می‌رود تا جمع دقیقاً برابر باشد.
 func allocateLandedCost(ctx context.Context, tx *sql.Tx, purchaseID string, landedTotal int64) error {
 	type line struct {
-		id    string
-		value int64
+		id       string
+		value    int64
+		quantity int64
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, line_total - COALESCE(line_tax, 0) FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
+		`SELECT id, line_total - COALESCE(line_tax, 0), quantity FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return fmt.Errorf("cannot load items for landed cost: %w", err)
 	}
 	var lines []line
 	var sum int64
+	var qtySum int64
 	for rows.Next() {
 		var l line
-		if err := rows.Scan(&l.id, &l.value); err != nil {
+		if err := rows.Scan(&l.id, &l.value, &l.quantity); err != nil {
 			rows.Close()
 			return fmt.Errorf("cannot scan item for landed cost: %w", err)
 		}
 		lines = append(lines, l)
-		sum += l.value
+		sum, err = money.AddInt64(sum, l.value)
+		if err != nil {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"ارزش اقلام فاکتور برای سرشکن هزینه جانبی از محدوده مجاز بیشتر است")
+		}
+		qtySum, err = money.AddInt64(qtySum, l.quantity)
+		if err != nil {
+			rows.Close()
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع مقدار اقلام فاکتور از محدوده مجاز بیشتر است")
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -810,24 +1073,45 @@ func allocateLandedCost(ctx context.Context, tx *sql.Tx, purchaseID string, land
 	if len(lines) == 0 {
 		return nil
 	}
-	if landedTotal <= 0 || sum <= 0 {
+	if landedTotal <= 0 {
 		_, err := tx.ExecContext(ctx,
 			`UPDATE purchase_items SET landed_cost_allocated = 0 WHERE purchase_id = ?`, purchaseID)
 		return err
+	}
+	// اگر ارزش خالص اقلام صفر باشد (کالای رایگان/هدیه)، هزینهٔ جانبی نباید
+	// بی‌صدا حذف شود؛ به نسبت مقدار و در نهایت به‌صورت مساوی سرشکن می‌شود تا
+	// جمع تخصیص‌ها دقیقاً برابر هزینهٔ جانبی و ارزش انبار درست بماند.
+	weightOf := func(l line) int64 { return l.value }
+	weightSum := sum
+	if weightSum <= 0 {
+		weightOf = func(l line) int64 { return l.quantity }
+		weightSum = qtySum
+	}
+	if weightSum <= 0 {
+		weightOf = func(line) int64 { return 1 }
+		weightSum = int64(len(lines))
 	}
 
 	var allocated int64
 	for i, l := range lines {
 		var share int64
 		if i == len(lines)-1 {
-			share = landedTotal - allocated // باقیمانده گردکردن
+			remainder, subErr := money.Money(landedTotal).Sub(money.Money(allocated))
+			if subErr != nil {
+				return subErr
+			}
+			share = int64(remainder)
 		} else {
-			share, err = money.MulDiv(landedTotal, l.value, sum)
+			share, err = money.MulDiv(landedTotal, weightOf(l), weightSum)
 			if err != nil {
 				return err
 			}
 		}
-		allocated += share
+		allocated, err = money.AddInt64(allocated, share)
+		if err != nil {
+			return domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تخصیص هزینه جانبی از محدوده مجاز بیشتر است")
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE purchase_items SET landed_cost_allocated = ? WHERE id = ?`, share, l.id); err != nil {
 			return fmt.Errorf("cannot store landed cost share: %w", err)
@@ -899,12 +1183,12 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO purchases
 		 (id, document_no, business_event_id, supplier_id, financial_date, receipt_date,
-		  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
+		  fiscal_period_id, subtotal, discount_total, invoice_discount_total, tax_deductible, tax_nondeductible,
 		  landed_cost_total, total, paid_total, due_total, invoice_status, receipt_status,
 		  payment_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
+		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
 		purchaseID, docNo, req.SupplierID, req.FinancialDate, period.ID,
-		totals.subtotal, totals.discount, req.LandedCost, totals.total, req.PaidTotal, totals.due,
+		totals.subtotal, totals.discount, req.InvoiceDiscountTotal, req.LandedCost, totals.total, req.PaidTotal, totals.due,
 		paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
@@ -913,6 +1197,10 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	taxCfg, err := tax.Load(ctx, tx)
 	if err != nil {
 		return "", "", err
+	}
+	taxRateBP := int64(0)
+	if taxCfg.Enabled {
+		taxRateBP = taxCfg.RateBP
 	}
 	for i, it := range req.Items {
 		name, sku, _, _, err := s.productSnapshot(ctx, tx, it.ProductID)
@@ -923,37 +1211,27 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		if err != nil {
 			return "", "", err
 		}
-		lineGross, err := money.MulInt64(it.Quantity, it.UnitPrice)
-		if err != nil {
-			return "", "", err
-		}
-		lineNet := lineGross - it.LineDiscount
-		lineTax, err := tax.LineTax(it.Tax, lineNet, taxCfg)
-		if err != nil {
-			return "", "", err
-		}
-		lineTotal := lineNet + lineTax
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO purchase_items
 			 (id, purchase_id, line_order, product_id, product_unit_id, product_name_snapshot,
 			  product_sku_snapshot, unit_name_snapshot, quantity, quantity_base, unit_price,
-			  line_discount, line_tax, line_total, landed_cost_allocated, received_quantity,
-			  returned_quantity, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`,
+			  line_discount, invoice_discount_allocated, tax_input, tax_rate_bp, line_tax, line_total,
+			  landed_cost_allocated, received_quantity, returned_quantity, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, 0, 0, 0, ?)`,
 			ids.New("pi"), purchaseID, i+1, it.ProductID, unit.UnitRowID, name, sku, unit.UnitName,
-			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, lineTax, lineTotal, now,
+			it.Quantity, unit.QuantityInBase, it.UnitPrice, it.LineDiscount, it.Tax, taxRateBP, now,
 		); err != nil {
 			return "", "", fmt.Errorf("cannot insert purchase item: %w", err)
 		}
 	}
-	// بازمحاسبه جمع‌ها و سرشکن هزینه جانبی پس از درج اقلام
+	// Recompute item allocations/tax first, then allocate landed cost over discounted net values.
 	if err := s.recomputeDraft(ctx, tx, purchaseID); err != nil {
 		return "", "", err
 	}
 	return purchaseID, docNo, nil
 }
 
-func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey string) (Result, error) {
+func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey, contentHash string) (Result, error) {
 	var (
 		docNo       string
 		supplierID  string
@@ -994,6 +1272,9 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 			"دوره مالی سند با تاریخ مالی هم‌خوانی ندارد", periodID)
 	}
 
+	if contentHash == "" {
+		contentHash = events.HashContent(purchaseID, fmt.Sprint(total))
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypePurchasePosted,
 		SourceDocumentID: purchaseID,
@@ -1002,7 +1283,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		FinancialDate:    date,
 		FiscalPeriodID:   period.ID,
 		IdempotencyKey:   idempotencyKey,
-		ContentHash:      events.HashContent(purchaseID, fmt.Sprint(total)),
+		ContentHash:      contentHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -1037,7 +1318,11 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		if err != nil {
 			return Result{}, err
 		}
-		costAdjustment += settlement.Adjustment
+		costAdjustment, err = money.AddInt64(costAdjustment, settlement.Adjustment)
+		if err != nil {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"جمع تعدیل بهای تمام‌شده از محدوده مجاز بیشتر است")
+		}
 
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE purchase_items SET received_quantity = quantity WHERE id = ?`, it.id); err != nil {
@@ -1076,6 +1361,18 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		return Result{}, err
 	}
 	if paid > 0 {
+		if err := cash.RecordCashMovement(ctx, tx, cash.CashMovement{
+			EventID:       ev.EventID,
+			AccountCode:   "1101",
+			IsReceipt:     false,
+			Amount:        paid,
+			FinancialDate: date,
+			PeriodID:      period.ID,
+			ContactID:     supplierID,
+			Description:   "پرداخت هم‌زمان با خرید " + docNo,
+		}); err != nil {
+			return Result{}, err
+		}
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
 			EventType:          "purchase.cash_paid",
@@ -1144,7 +1441,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) ([]purchaseItemRow, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, product_id, quantity, quantity_base, unit_price, line_discount, line_total,
-		        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0)
+		        COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0), COALESCE(invoice_discount_allocated, 0)
 		   FROM purchase_items WHERE purchase_id = ? ORDER BY line_order`, purchaseID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load purchase items: %w", err)
@@ -1155,14 +1452,18 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, purchaseID string) 
 		var it purchaseItemRow
 		var unitPrice, lineDiscount, lineTotal, lineTax, landedShare int64
 		if err := rows.Scan(&it.id, &it.product, &it.quantity, &it.quantityBase,
-			&unitPrice, &lineDiscount, &lineTotal, &lineTax, &landedShare); err != nil {
+			&unitPrice, &lineDiscount, &lineTotal, &lineTax, &landedShare, &it.invoiceDiscountAllocated); err != nil {
 			return nil, fmt.Errorf("cannot scan purchase item: %w", err)
 		}
 		// ارزش کل قلم = مبلغ خالص کالا (بدون مالیات) + سهم هزینه جانبی.
 		// مالیات ورودی به ۲۲۰۰ می‌رود و نباید بهای تمام‌شده انبار را بالا ببرد.
-		it.totalValue = lineTotal - lineTax + landedShare
+		it.totalValue, err = money.AddInt64(lineTotal-lineTax, landedShare)
+		if err != nil {
+			return nil, domainerrors.New(domainerrors.CodeValidationFailed,
+				"ارزش بهای تمام‌شده قلم از محدوده مجاز بیشتر است")
+		}
 		it.unitCost = unitPrice
-		if lineDiscount > 0 || landedShare > 0 {
+		if lineDiscount > 0 || it.invoiceDiscountAllocated > 0 || landedShare > 0 {
 			it.unitCost = it.totalValue / it.quantity
 		}
 		out = append(out, it)
@@ -1265,6 +1566,68 @@ func payableStatus(due, paid int64) string {
 		return "partial"
 	}
 	return "open"
+}
+
+// returnBaseQuantity مقدار برگشتی را از واحد انتخابی سطر به واحد پایه تبدیل
+// می‌کند. واحد غیرفعال هم پذیرفته می‌شود تا اسناد تاریخی قابل برگشت بمانند؛
+// تبدیل باید دقیق باشد و در غیر این صورت خطای اعتبارسنجی برمی‌گردد.
+func returnBaseQuantity(ctx context.Context, tx *sql.Tx, productID, unitRowID string, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار برگشت باید مثبت باشد")
+	}
+	var numerator, denominator int64
+	var err error
+	if unitRowID == "" {
+		err = tx.QueryRowContext(ctx,
+			`SELECT factor_numerator, factor_denominator FROM product_units
+			  WHERE product_id = ? AND is_base = 1`, productID).Scan(&numerator, &denominator)
+	} else {
+		err = tx.QueryRowContext(ctx,
+			`SELECT factor_numerator, factor_denominator FROM product_units
+			  WHERE product_id = ? AND id = ?`, productID, unitRowID).Scan(&numerator, &denominator)
+	}
+	if err == sql.ErrNoRows {
+		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"واحد قلم برای تبدیل به واحد پایه یافت نشد", unitRowID)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("cannot resolve return unit: %w", err)
+	}
+	if numerator <= 0 || denominator <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "ضریب تبدیل واحد نامعتبر است")
+	}
+	scaled, err := money.MulInt64(quantity, numerator)
+	if err != nil {
+		return 0, err
+	}
+	if scaled%denominator != 0 {
+		return 0, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مقدار برگشت با این واحد قابل تبدیل دقیق به واحد پایه نیست",
+			fmt.Sprintf("مقدار %d × %d ÷ %d", quantity, numerator, denominator))
+	}
+	return scaled / denominator, nil
+}
+
+// proportionalShare سهم گردش جاری را از کل مبلغ به روش تجمعی برمی‌گرداند تا
+// مجموع سهم‌ها تا برگشت کامل دقیقاً برابر کل مبلغ باشد.
+func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
+	}
+	newReturned, err := money.AddInt64(alreadyReturned, returning)
+	if err != nil {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+	}
+	upTo, err := money.MulDiv(total, newReturned, quantity)
+	if err != nil {
+		return 0, err
+	}
+	before, err := money.MulDiv(total, alreadyReturned, quantity)
+	if err != nil {
+		return 0, err
+	}
+	return upTo - before, nil
 }
 
 func yearOf(date string) string {

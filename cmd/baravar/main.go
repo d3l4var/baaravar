@@ -19,6 +19,7 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
+	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
@@ -122,6 +123,13 @@ func handleMigrate() {
 			fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
 			os.Exit(1)
 		}
+		// نصب تازه پس از Migration باید دوره مالی جاری داشته باشد (P0.2)؛
+		// همان کاری که serve و پوسته دسکتاپ در راه‌اندازی انجام می‌دهند.
+		if p, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار: آماده‌سازی دوره مالی جاری: %v\n", err)
+		} else {
+			fmt.Printf("دوره مالی جاری: %s (%s تا %s)\n", p.Name, p.StartDate, p.EndDate)
+		}
 
 	case "status":
 		statuses, err := migrator.Status()
@@ -156,7 +164,9 @@ func handleMigrate() {
 // checkStockLedgerInvariant ارزش انبار همه کالاها را با مانده حساب ۱۳۰۱ می‌سنجد.
 func checkStockLedgerInvariant(db *sql.DB) {
 	ctx := context.Background()
-	rows, err := db.QueryContext(ctx, `SELECT id, cost_method FROM products WHERE is_active = 1`)
+	// همهٔ کالاها (فعال و غیرفعال) باید جمع شوند؛ کالای غیرفعال با موجودی
+	// همچنان در مانده حساب ۱۳۰۱ ارزش دارد و حذف آن گزارش را از دفتر جدا می‌کند.
+	rows, err := db.QueryContext(ctx, `SELECT id, cost_method FROM products`)
 	if err != nil {
 		fmt.Printf("  ✗ خواندن کالاها برای بررسی ارزش انبار: %v\n", err)
 		return
@@ -244,6 +254,20 @@ func handleHealthCheck() {
 		fmt.Println("  ⚠ جدول schema_migrations وجود ندارد — Migration اجرا نشده")
 	}
 
+	// دوره مالی باز برای امروز باید وجود داشته باشد (P0.2)
+	var openToday int
+	today := time.Now().Format("2006-01-02")
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM fiscal_periods
+		  WHERE status IN ('open', 'reopened') AND start_date <= ? AND end_date >= ?`,
+		today, today).Scan(&openToday); err == nil {
+		if openToday > 0 {
+			fmt.Println("  ✓ دوره مالی باز برای امروز وجود دارد")
+		} else {
+			fmt.Printf("  ⚠ هیچ دوره مالی بازی برای امروز (%s) وجود ندارد\n", today)
+		}
+	}
+
 	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند
 	var pendingShortfalls, pendingValuations int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
@@ -260,18 +284,13 @@ func handleHealthCheck() {
 
 	// Projection مانده صندوق‌ها باید با تراکنش‌های ثبت‌شده بخواند
 	var cashMismatch int
-	if err := db.QueryRow(`
-		SELECT COUNT(*) FROM cash_accounts ca
-		 WHERE ca.current_balance <> COALESCE((
-		       SELECT SUM(CASE WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement')
-		                       THEN t.amount ELSE -t.amount END)
-		         FROM cash_transactions t
-		        WHERE t.cash_account_id = ca.id AND t.status = 'posted'), 0)`).Scan(&cashMismatch); err == nil {
-		if cashMismatch == 0 {
-			fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
-		} else {
-			fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
-		}
+	if n, err := cash.ProjectionMismatchCount(context.Background(), db); err == nil {
+		cashMismatch = n
+	}
+	if cashMismatch == 0 {
+		fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
+	} else {
+		fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
 	}
 
 	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)

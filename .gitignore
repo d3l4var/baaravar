@@ -55,6 +55,7 @@ build/bin/
 
 # رابط کاربری
 frontend/node_modules/
+frontend/node_modules
 frontend/dist/
 
 # آزمون مرورگری

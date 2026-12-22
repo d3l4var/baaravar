@@ -63,6 +63,13 @@
 |-------|---------|------|-------|------|
 | DOC-E-001 | وضعیت پروژه و نقشه راه | 1.0 | در حال توسعه | docs/05-management/PROJECT_STATE.md |
 | DOC-E-002 | نقشه راه و ریسک‌ها | 1.0 | پیش‌نویس تأییدشده | docs/05-management/ROADMAP_AND_RISKS.md |
+| DOC-E-003 | ممیزی صحت مالی و یکپارچگی داده | 1.0 | فعال (AUDIT-001..017) | docs/05-management/FINANCIAL_INTEGRITY_AUDIT.md |
+| DOC-E-004 | تطبیق قابلیت‌ها با PRD | 1.0 | فعال | docs/05-management/FEATURE_AUDIT.md |
+| DOC-E-005 | برنامهٔ اجرایی P0 | 1.0 | فعال | docs/05-management/BARAVAR_P0_EXECUTION_PLAN.md |
+| DOC-E-006 | خط پایهٔ عملکرد | 1.0 | تأییدشده | docs/05-management/PERFORMANCE_BASELINE.md |
+| DOC-E-007 | راستی‌آزمایی بازیابی و ارتقا | 1.0 | تأییدشده | docs/05-management/RESTORE_UPGRADE_VERIFICATION.md |
+| DOC-E-008 | یافتهٔ سرریز Migration 0051 | 1.0 | ثبت‌شده | docs/05-management/MIGRATION_0051_INTEGER_OVERFLOW_FINDING.md |
+| DOC-LOG-001 | گزارش دورهای اشکال‌زدایی | — | فعال (دور ۶۱) | docs/DEBUG_REPORT.md |
 | ADR-001 | Modular Monolith + Local-First | 1.0 | تأییدشده | docs/05-management/adr/ADR-001-modular-monolith-local-first.md |
 | ADR-002 | Go + React + SQLite + Wails | 1.0 | تأیید مشروط | docs/05-management/adr/ADR-002-go-react-sqlite-wails.md |
 | ADR-003 | Moving Average + FIFO | 1.0 | تأییدشده | docs/05-management/adr/ADR-003-cost-method-moving-average-fifo.md |

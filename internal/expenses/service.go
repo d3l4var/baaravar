@@ -14,12 +14,14 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
 
 // Request درخواست ثبت هزینه
 type Request struct {
+	IdempotencyKey     string
 	ExpenseAccountCode string // مثلاً 5101
 	CashAccountID      string // صندوق یا بانک پرداخت‌کننده
 	Amount             int64
@@ -58,6 +60,29 @@ func New(db *sql.DB) *Service { return &Service{db: db, acc: accounting.New(db)}
 
 // Create هزینه را ثبت می‌کند.
 func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	opKey := ""
+	contentHash := ""
+	if req.IdempotencyKey != "" {
+		opKey = idempotency.Key("expense.create", req.IdempotencyKey)
+		var err error
+		contentHash, err = idempotency.Hash(req)
+		if err != nil {
+			return Result{}, err
+		}
+		var replay Result
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Result{}, err
+		} else if found {
+			return replay, nil
+		}
+	}
+
 	if req.Amount <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مبلغ هزینه باید بزرگ‌تر از صفر باشد")
@@ -70,12 +95,6 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"حساب هزینه الزامی است")
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
-	}
-	defer tx.Rollback()
 
 	// حساب هزینه باید از نوع expense و غیرکنترلی باشد
 	var accountType string
@@ -129,6 +148,14 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
+	eventKey := "expense.recorded:" + expenseID
+	if opKey != "" {
+		eventKey = opKey
+	}
+	eventHash := events.HashContent(expenseID, req.ExpenseAccountCode, fmt.Sprint(req.Amount))
+	if contentHash != "" {
+		eventHash = contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypeExpenseRecorded,
 		SourceDocumentID: expenseID,
@@ -136,8 +163,8 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   "expense.recorded:" + expenseID,
-		ContentHash:      events.HashContent(expenseID, req.ExpenseAccountCode, fmt.Sprint(req.Amount)),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -191,10 +218,14 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}); err != nil {
 		return Result{}, err
 	}
+	result := Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}
+	if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+		return Result{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit expense: %w", err)
 	}
-	return Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}, nil
+	return result, nil
 }
 
 // List هزینه‌ها را در بازه برمی‌گرداند.

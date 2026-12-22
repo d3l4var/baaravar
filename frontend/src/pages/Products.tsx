@@ -52,6 +52,7 @@ export default function Products() {
   const [barcode, setBarcode] = useState('')
   const [barcodeType, setBarcodeType] = useState('internal')
   const [minStock, setMinStock] = useState(0)
+  const [reorderPoint, setReorderPoint] = useState(0)
   const [expiry, setExpiry] = useState('')
   const [costMethod, setCostMethod] = useState('moving_average')
   // پنل جزئیات کالا (پس از کلیک روی کارت)
@@ -60,6 +61,7 @@ export default function Products() {
   const [editName, setEditName] = useState('')
   const [editCategory, setEditCategory] = useState('')
   const [editMin, setEditMin] = useState(0)
+  const [editReorder, setEditReorder] = useState(0)
   const [editExpiry, setEditExpiry] = useState('')
   const [editPrice, setEditPrice] = useState(0)
   const [cardex, setCardex] = useState<StockCardex | null>(null)
@@ -190,6 +192,7 @@ export default function Products() {
         baseUnitId: unitId,
         costMethod,
         minStock,
+        reorderPoint,
         expiryDate: expiry || undefined,
         salePrice: price,
         barcode: barcode.trim() || undefined,
@@ -203,6 +206,7 @@ export default function Products() {
       setPrice(0)
       setBarcode('')
       setMinStock(0)
+      setReorderPoint(0)
       reload()
     } catch (err) {
       setError((err as Error).message)
@@ -258,6 +262,7 @@ export default function Products() {
       setEditName(d.name)
       setEditCategory(d.categoryId ?? '')
       setEditMin(d.minStock)
+      setEditReorder(d.reorderPoint)
       setEditExpiry(d.expiryDate ?? '')
       setEditPrice(d.salePrice)
       setError(null)
@@ -275,6 +280,7 @@ export default function Products() {
         name: editName.trim(),
         categoryId: editCategory,
         minStock: editMin,
+        reorderPoint: editReorder,
         expiryDate: editExpiry,
       })
       // قیمت فقط اگر تغییر کرده باشد ثبت می‌شود تا تاریخچه شلوغ نشود
@@ -462,6 +468,15 @@ export default function Products() {
                 max={9999}
                 placeholder="حداقل موجودی"
                 ariaLabel="حداقل موجودی"
+              />
+            </label>
+            <label className="inline-label">
+              <AmountInput
+                value={reorderPoint}
+                onChange={setReorderPoint}
+                max={9999}
+                placeholder="نقطهٔ سفارش (اختیاری)"
+                ariaLabel="نقطهٔ سفارش"
               />
             </label>
             <label className="inline-label">
@@ -756,6 +771,7 @@ export default function Products() {
             <div><span className="muted">موجودی</span><strong>{detail.quantity}</strong></div>
             <div><span className="muted">ارزش انبار</span><strong>{rial(detail.stockValue)}</strong></div>
             <div><span className="muted">حداقل موجودی</span><strong>{detail.minStock}</strong></div>
+            <div><span className="muted">نقطهٔ سفارش</span><strong>{detail.reorderPoint > 0 ? detail.reorderPoint : '—'}</strong></div>
             <div><span className="muted">روش بهای تمام‌شده</span><strong>{detail.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</strong></div>
             <div>
               <span className="muted">تاریخ انقضا</span>
@@ -806,6 +822,16 @@ export default function Products() {
                 max={9999}
                 placeholder="۰ تا ۹۹۹۹"
                 ariaLabel="حداقل موجودی"
+              />
+            </label>
+            <label className="inline-label">
+              نقطهٔ سفارش
+              <AmountInput
+                value={editReorder}
+                onChange={setEditReorder}
+                max={9999}
+                placeholder="۰ = بدون نقطهٔ سفارش"
+                ariaLabel="نقطهٔ سفارش"
               />
             </label>
             <label>

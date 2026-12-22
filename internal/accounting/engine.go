@@ -113,8 +113,14 @@ func (e *Engine) Post(ctx context.Context, tx *sql.Tx, req PostRequest) (string,
 
 	var debitTotal, creditTotal int64
 	for _, l := range lines {
-		debitTotal += l.debit
-		creditTotal += l.credit
+		debitTotal, err = money.AddInt64(debitTotal, l.debit)
+		if err != nil {
+			return "", fmt.Errorf("journal debit total overflow: %w", err)
+		}
+		creditTotal, err = money.AddInt64(creditTotal, l.credit)
+		if err != nil {
+			return "", fmt.Errorf("journal credit total overflow: %w", err)
+		}
 	}
 	if debitTotal != creditTotal {
 		return "", domainerrors.ErrUnbalancedJournal(debitTotal, creditTotal)
@@ -162,8 +168,15 @@ type entryMeta struct {
 func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, lines []builtLine) (string, error) {
 	var debitTotal, creditTotal int64
 	for _, l := range lines {
-		debitTotal += l.debit
-		creditTotal += l.credit
+		var err error
+		debitTotal, err = money.AddInt64(debitTotal, l.debit)
+		if err != nil {
+			return "", fmt.Errorf("journal debit total overflow: %w", err)
+		}
+		creditTotal, err = money.AddInt64(creditTotal, l.credit)
+		if err != nil {
+			return "", fmt.Errorf("journal credit total overflow: %w", err)
+		}
 	}
 	if debitTotal != creditTotal {
 		return "", domainerrors.ErrUnbalancedJournal(debitTotal, creditTotal)
@@ -187,11 +200,13 @@ func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, li
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO journal_lines
 			 (id, journal_entry_id, line_order, account_id, account_code, debit, credit,
-			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type,
+			  created_at, financial_date, source_event_type)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ids.New("jl"), entryID, l.order, l.accountID, l.accountCode, l.debit, l.credit,
 			desc, nullString(l.dimensionType), nullString(l.dimensionRefID),
 			nullString(meta.SourceDocumentID), nullString(meta.SourceDocumentType), now,
+			meta.FinancialDate, meta.EventType,
 		); err != nil {
 			return "", fmt.Errorf("cannot insert journal line: %w", err)
 		}
@@ -413,18 +428,24 @@ func (e *Engine) buildLines(ctx context.Context, tx *sql.Tx, rule postingRule, r
 		out = append(out, l)
 	}
 
-	// مبالغ منفی با جابه‌جایی بدهکار/بستانکار ثبت می‌شوند تا CHECK دیتابیس
-	// (debit >= 0 و credit >= 0) نقض نشود. جابه‌جایی، سند را همچنان متوازن نگه می‌دارد.
-	hasNegative := false
-	for _, l := range out {
-		if l.debit < 0 || l.credit < 0 {
-			hasNegative = true
-			break
+	// مبالغ منفی با جابه‌جایی بدهکار/بستانکار ثبت می‌شوند. مقدار مطلق
+	// باید checked باشد؛ -MinInt64 در int64 قابل نمایش نیست.
+	for i := range out {
+		if out[i].debit < 0 {
+			abs, err := money.Money(out[i].debit).AbsChecked()
+			if err != nil {
+				return nil, fmt.Errorf("negative debit amount overflow: %w", err)
+			}
+			out[i].debit = 0
+			out[i].credit = int64(abs)
 		}
-	}
-	if hasNegative {
-		for i := range out {
-			out[i].debit, out[i].credit = -out[i].credit, -out[i].debit
+		if out[i].credit < 0 {
+			abs, err := money.Money(out[i].credit).AbsChecked()
+			if err != nil {
+				return nil, fmt.Errorf("negative credit amount overflow: %w", err)
+			}
+			out[i].credit = 0
+			out[i].debit = int64(abs)
 		}
 	}
 	return out, nil
@@ -457,7 +478,15 @@ func amountFor(source string, factor int64, a Amounts) (int64, error) {
 	case "total":
 		base = a.Total
 		if base == 0 {
-			base = a.Subtotal - a.Discount + a.Tax
+			net, err := money.Money(a.Subtotal).Sub(money.Money(a.Discount))
+			if err != nil {
+				return 0, fmt.Errorf("journal total base underflow: %w", err)
+			}
+			total, err := money.AddInt64(int64(net), a.Tax)
+			if err != nil {
+				return 0, fmt.Errorf("journal total base overflow: %w", err)
+			}
+			base = total
 		}
 	case "remainder":
 		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
@@ -475,8 +504,7 @@ func (e *Engine) Balance(ctx context.Context, accountCode, asOf string) (int64, 
 	err := e.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit) - SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = ? AND je.status = 'posted' AND je.financial_date <= ?`,
+		  WHERE jl.account_code = ? AND jl.financial_date <= ?`,
 		accountCode, asOf).Scan(&bal)
 	if err != nil {
 		return 0, fmt.Errorf("cannot compute account balance: %w", err)
@@ -489,8 +517,7 @@ func (e *Engine) TrialBalance(ctx context.Context, asOf string) (debit, credit i
 	err = e.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0), COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
-		   JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE je.status = 'posted' AND je.financial_date <= ?`, asOf).Scan(&debit, &credit)
+		  WHERE jl.financial_date <= ?`, asOf).Scan(&debit, &credit)
 	if err != nil {
 		return 0, 0, fmt.Errorf("cannot compute trial balance: %w", err)
 	}

@@ -21,7 +21,9 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
@@ -39,13 +41,14 @@ const (
 
 // Request درخواست تعدیل
 type Request struct {
-	Kind          Kind
-	ProductID     string
-	Quantity      int64 // همیشه مثبت
-	UnitCost      int64 // برای opening و in الزامی
-	FinancialDate string
-	Reason        string
-	LocationID    string // پیش‌فرض loc-main
+	IdempotencyKey string
+	Kind           Kind
+	ProductID      string
+	Quantity       int64 // همیشه مثبت
+	UnitCost       int64 // برای opening و in الزامی
+	FinancialDate  string
+	Reason         string
+	LocationID     string // پیش‌فرض loc-main
 }
 
 // Result نتیجه
@@ -103,14 +106,44 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer tx.Rollback()
 
+	opKey, contentHash, err := adjustmentIdentity(req)
+	if err != nil {
+		return Result{}, err
+	}
+	if opKey != "" {
+		var replay Result
+		if found, err := idempotency.Replay(ctx, tx, opKey, contentHash, &replay); err != nil {
+			return Result{}, err
+		} else if found {
+			return replay, nil
+		}
+	}
+
 	res, err := s.CreateTx(ctx, tx, req)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := idempotency.Complete(ctx, tx, opKey, res); err != nil {
 		return Result{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit adjustment: %w", err)
 	}
 	return res, nil
+}
+
+// adjustmentIdentity کلید و هش محتوای درخواست تعدیل را می‌سازد.
+// برای فراخوانی‌های داخلی (انبارگردانی) که کلید درخواست ندارند، هر دو خالی است.
+func adjustmentIdentity(req Request) (opKey, contentHash string, err error) {
+	if req.IdempotencyKey == "" {
+		return "", "", nil
+	}
+	opKey = idempotency.Key("stock.adjustment", req.IdempotencyKey)
+	contentHash, err = idempotency.Hash(req)
+	if err != nil {
+		return "", "", err
+	}
+	return opKey, contentHash, nil
 }
 
 // CreateTx نسخهٔ تراکنشی Create برای اسناد مرکب (مثل انبارگردانی) که باید
@@ -144,6 +177,14 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 	}
 
 	stockDocID := ids.New("stk")
+	eventKey := "stock.adjusted:" + stockDocID
+	eventHash := events.HashContent(stockDocID, string(req.Kind),
+		req.ProductID, fmt.Sprint(req.Quantity))
+	if opKey, contentHash, idErr := adjustmentIdentity(req); idErr != nil {
+		return Result{}, idErr
+	} else if opKey != "" {
+		eventKey, eventHash = opKey, contentHash
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType:        events.EventTypeStockAdjusted,
 		SourceDocumentID: stockDocID,
@@ -151,9 +192,8 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 		OccurredAt:       time.Now().UTC(),
 		FinancialDate:    req.FinancialDate,
 		FiscalPeriodID:   period.ID,
-		IdempotencyKey:   "stock.adjusted:" + stockDocID,
-		ContentHash: events.HashContent(stockDocID, string(req.Kind),
-			req.ProductID, fmt.Sprint(req.Quantity)),
+		IdempotencyKey:   eventKey,
+		ContentHash:      eventHash,
 	})
 	if err != nil {
 		return Result{}, err
@@ -178,10 +218,17 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 		return Result{}, err
 	}
 
-	var value int64
+	var value, costAdjustment int64
 	if inbound {
-		value = req.Quantity * req.UnitCost
-		if _, err := s.cost.Receive(ctx, tx, costing.Receipt{
+		// حاصل‌ضرب باید checked باشد؛ ضرب خام می‌تواند به مقدار مثبت نادرست
+		// سرریز کند و ارزش موجودی و سند حسابداری را هم‌زمان خراب کند.
+		v, err := money.MulInt64(req.Quantity, req.UnitCost)
+		if err != nil {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"حاصل‌ضرب مقدار و بهای واحد از محدوده مجاز بیشتر است")
+		}
+		value = v
+		settlement, err := s.cost.Receive(ctx, tx, costing.Receipt{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
 			FinancialDate:      req.FinancialDate,
@@ -190,9 +237,11 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 			TotalValue:         value,
 			SourceDocumentID:   stockDocID,
 			SourceDocumentType: "stock_document",
-		}); err != nil {
+		})
+		if err != nil {
 			return Result{}, err
 		}
+		costAdjustment = settlement.Adjustment
 	} else {
 		issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 			EventID:            ev.EventID,
@@ -226,6 +275,23 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 			Description:        "تعدیل موجودی انبار",
 			Amounts:            accounting.Amounts{Amount: value},
 			Override:           override,
+			SourceDocumentID:   stockDocID,
+			SourceDocumentType: "stock_document",
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+	// اگر تعدیل ورودی کسری موجودی را تسویه کرده باشد، اختلاف بهای واقعی و
+	// موقت باید مثل خرید در حساب‌های ۵۰۰۱/۱۳۰۱ ثبت شود؛ وگرنه ۱۳۰۱ با ارزش
+	// موجودی موتور بهای تمام‌شده واگرا می‌شود.
+	if costAdjustment != 0 {
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          "inventory.revalued",
+			FinancialDate:      req.FinancialDate,
+			PeriodID:           period.ID,
+			Description:        "تعدیل بهای تمام‌شده کسری موجودی — تعدیل انبار",
+			Amounts:            accounting.Amounts{Amount: costAdjustment},
 			SourceDocumentID:   stockDocID,
 			SourceDocumentType: "stock_document",
 		}); err != nil {

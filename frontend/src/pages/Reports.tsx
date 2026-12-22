@@ -15,7 +15,9 @@ import {
   type SalesDaily,
   type TrialBalance,
 } from '../api'
-import { gregorianToJalali } from '../jalali'
+import { gregorianToJalali, todayISO } from '../jalali'
+import JalaliDateInput from '../components/JalaliDateInput'
+import AmountInput from '../components/AmountInput'
 import BarChart from '../components/BarChart'
 import LineChart from '../components/LineChart'
 
@@ -33,6 +35,76 @@ export default function Reports() {
   const [cashFlow, setCashFlow] = useState<CashFlowReport | null>(null)
   const [suggestions, setSuggestions] = useState<PurchaseSuggestion[]>([])
   const [error, setError] = useState<string | null>(null)
+
+  // سند اصلاحی دستی
+  const [jvDate, setJvDate] = useState(todayISO())
+  const [jvDesc, setJvDesc] = useState('')
+  const [jvLines, setJvLines] = useState<
+    { accountCode: string; debit: number; credit: number }[]
+  >([
+    { accountCode: '', debit: 0, credit: 0 },
+    { accountCode: '', debit: 0, credit: 0 },
+  ])
+  const [jvBusy, setJvBusy] = useState(false)
+  const [jvError, setJvError] = useState<string | null>(null)
+  const [jvMessage, setJvMessage] = useState<string | null>(null)
+
+  // حساب‌های دارای زیردفتر/پروجکشن از سند دستی قابل انتخاب نیستند.
+  const restrictedJournalCodes = new Set([
+    '1301', '1201', '2101', '1202', '2102', '1401', '2300',
+  ])
+  const journalAccounts = accounts.filter(
+    (a) => !a.code.startsWith('110') && !restrictedJournalCodes.has(a.code),
+  )
+
+  const jvDebitTotal = jvLines.reduce((sum, l) => sum + l.debit, 0)
+  const jvCreditTotal = jvLines.reduce((sum, l) => sum + l.credit, 0)
+
+  async function submitJournal(e: React.FormEvent) {
+    e.preventDefault()
+    if (!jvDesc.trim()) {
+      setJvError('شرح سند الزامی است')
+      return
+    }
+    const lines = jvLines.filter((l) => l.accountCode && (l.debit > 0 || l.credit > 0))
+    if (lines.length < 2) {
+      setJvError('سند باید حداقل دو خط با حساب و مبلغ داشته باشد')
+      return
+    }
+    if (lines.some((l) => l.debit > 0 && l.credit > 0)) {
+      setJvError('هر خط باید فقط بدهکار یا فقط بستانکار داشته باشد')
+      return
+    }
+    if (jvDebitTotal !== jvCreditTotal) {
+      setJvError('جمع بدهکار و بستانکار باید برابر باشد')
+      return
+    }
+    setJvBusy(true)
+    setJvError(null)
+    setJvMessage(null)
+    try {
+      const res = await api.createJournalEntry({
+        financialDate: jvDate,
+        description: jvDesc.trim(),
+        lines,
+      })
+      setJvMessage(
+        `سند اصلاحی ${res.documentNo} ثبت شد — جمع ${rial(res.totalDebit)}`,
+      )
+      setJvDesc('')
+      setJvLines([
+        { accountCode: '', debit: 0, credit: 0 },
+        { accountCode: '', debit: 0, credit: 0 },
+      ])
+      if (ledgerAccount) {
+        api.ledger(ledgerAccount).then(setLedger).catch(() => undefined)
+      }
+    } catch (err) {
+      setJvError((err as Error).message)
+    } finally {
+      setJvBusy(false)
+    }
+  }
 
   useEffect(() => {
     Promise.all([
@@ -211,6 +283,7 @@ export default function Reports() {
 
       <section className="panel">
         <h2>فروش خالص به تفکیک کالا</h2>
+        <p className="muted">مبالغ بدون مالیات فروش است؛ مالیات خروجی درآمد فروشگاه محسوب نمی‌شود.</p>
         {byProduct.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
         ) : (
@@ -351,7 +424,7 @@ export default function Reports() {
                   <th>کد</th>
                   <th>نام</th>
                   <th>موجودی</th>
-                  <th>حداقل</th>
+                  <th>آستانه</th>
                   <th>پیشنهاد سفارش</th>
                   <th>آخرین قیمت خرید</th>
                   <th>تأمین‌کننده</th>
@@ -363,7 +436,7 @@ export default function Reports() {
                     <td>{r.sku}</td>
                     <td>{r.name}</td>
                     <td>{r.onHand}</td>
-                    <td>{r.minStock}</td>
+                    <td title={r.reorderPoint > 0 ? `نقطهٔ سفارش ${r.reorderPoint} (حداقل موجودی ${r.minStock})` : `حداقل موجودی ${r.minStock}`}>{r.threshold}</td>
                     <td>{r.suggestedQty}</td>
                     <td>{r.lastPrice > 0 ? rial(r.lastPrice) : '—'}</td>
                     <td>
@@ -387,7 +460,7 @@ export default function Reports() {
                 <tr>
                   <th>بخش</th>
                   <th>شرح</th>
-                  <th>مبلغ (ریال)</th>
+                  <th>مبلغ</th>
                 </tr>
               </thead>
               <tbody>
@@ -488,6 +561,121 @@ export default function Reports() {
             )}
           </>
         )}
+      </section>
+
+      <section className="panel">
+        <h2>سند اصلاحی دستی</h2>
+        <p className="muted">
+          برای اصلاحات و ثبت‌های دستی؛ سند باید متوازن باشد و در دورهٔ باز ثبت می‌شود.
+          پس از ثبت، سند تغییرناپذیر است.
+        </p>
+        <form onSubmit={submitJournal} className="stack">
+          <div className="row">
+            <JalaliDateInput value={jvDate} onChange={setJvDate} label="تاریخ سند" />
+            <input
+              className="grow"
+              aria-label="شرح سند اصلاحی"
+              placeholder="شرح سند (مثلاً اصلاح هزینه اجاره)"
+              value={jvDesc}
+              onChange={(e) => setJvDesc(e.target.value)}
+            />
+          </div>
+          <table className="inner">
+            <thead>
+              <tr>
+                <th>حساب</th>
+                <th>بدهکار</th>
+                <th>بستانکار</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {jvLines.map((line, i) => (
+                <tr key={i}>
+                  <td>
+                    <select
+                      aria-label={`حساب خط ${i + 1}`}
+                      value={line.accountCode}
+                      onChange={(e) =>
+                        setJvLines((ls) =>
+                          ls.map((l, idx) =>
+                            idx === i ? { ...l, accountCode: e.target.value } : l,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="">— انتخاب حساب —</option>
+                      {journalAccounts.map((a) => (
+                        <option key={a.code} value={a.code}>
+                          {a.code} — {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <AmountInput
+                      value={line.debit}
+                      onChange={(v) =>
+                        setJvLines((ls) =>
+                          ls.map((l, idx) => (idx === i ? { ...l, debit: v } : l)),
+                        )
+                      }
+                      max={999999999999}
+                      placeholder="۰"
+                      ariaLabel={`بدهکار خط ${i + 1}`}
+                    />
+                  </td>
+                  <td>
+                    <AmountInput
+                      value={line.credit}
+                      onChange={(v) =>
+                        setJvLines((ls) =>
+                          ls.map((l, idx) => (idx === i ? { ...l, credit: v } : l)),
+                        )
+                      }
+                      max={999999999999}
+                      placeholder="۰"
+                      ariaLabel={`بستانکار خط ${i + 1}`}
+                    />
+                  </td>
+                  <td>
+                    {jvLines.length > 2 && (
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => setJvLines((ls) => ls.filter((_, idx) => idx !== i))}
+                      >
+                        حذف
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row">
+            <button
+              type="button"
+              className="ghost"
+              onClick={() =>
+                setJvLines((ls) => [...ls, { accountCode: '', debit: 0, credit: 0 }])
+              }
+            >
+              افزودن خط
+            </button>
+            <span className="muted">
+              جمع بدهکار: {rial(jvDebitTotal)} — جمع بستانکار: {rial(jvCreditTotal)}
+              {jvDebitTotal !== jvCreditTotal ? ' (نامتوازن)' : ''}
+            </span>
+          </div>
+          {jvError && <div className="alert error">{jvError}</div>}
+          {jvMessage && <div className="alert ok">{jvMessage}</div>}
+          <div className="row">
+            <button className="primary" type="submit" disabled={jvBusy}>
+              {jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}
+            </button>
+          </div>
+        </form>
       </section>
 
       <section className="panel">

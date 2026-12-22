@@ -82,4 +82,26 @@ fi
 API_CALLS="$(grep -c "GET /api/" "$LOG")"
 echo "   درخواست‌های API: $API_CALLS"
 
-echo "== موفق: پوسته دسکتاپ در محیط بدون نمایشگر بالا آمد و داده گرفت"
+echo "== بررسی پایگاه‌داده و دوره مالی پوسته دسکتاپ"
+DB="$DATA_DIR/baravar.db"
+if [ ! -f "$DB" ]; then
+  echo "پایگاه‌داده ساخته نشد: $DB" >&2
+  exit 1
+fi
+DIR_MODE="$(stat -c %a "$DATA_DIR")"
+DB_MODE="$(stat -c %a "$DB")"
+echo "   مجوز پوشه داده: $DIR_MODE — مجوز فایل پایگاه‌داده: $DB_MODE"
+if [ "$DIR_MODE" != "700" ] || [ "$DB_MODE" != "600" ]; then
+  echo "مجوزها محدود نیستند (انتظار 700/600)" >&2
+  exit 1
+fi
+go build -o bin/baravar ./cmd/baravar
+if ! ./bin/baravar health-check --db "$DB" >/tmp/desktop-health.log 2>&1; then
+  echo "بررسی سلامت پایگاه‌داده دسکتاپ شکست خورد:"; cat /tmp/desktop-health.log; exit 1
+fi
+if ! grep -q "دوره مالی باز برای امروز" /tmp/desktop-health.log; then
+  echo "دوره مالی جاری در پایگاه‌داده دسکتاپ ساخته نشده:"; cat /tmp/desktop-health.log; exit 1
+fi
+echo "   دوره مالی جاری موجود است"
+
+echo "== موفق: پوسته دسکتاپ در محیط بدون نمایشگر بالا آمد، داده گرفت و پایگاه‌داده سالم است"
