@@ -12,6 +12,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
+	"github.com/d3l4var/baaravar/internal/stockadj"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
 
@@ -436,5 +437,94 @@ func TestAUD038PendingValuationCancelledByReturn(t *testing.T) {
 	}
 	if qty != 0 || value != 0 {
 		t.Fatalf("expected zero stock after return, got qty=%d value=%d", qty, value)
+	}
+}
+
+// AUD-039: حاصل‌ضرب مقدار × بهای واحد در تعدیل ورودی انبار باید checked باشد
+// تا سرریز به مبلغ مثبت نادرست تبدیل نشود.
+func TestAUD039StockAdjustmentRejectsOverflow(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-AUD39", "کالای سرریز تعدیل", costing.MethodMovingAverage)
+	_, err := stockadj.New(db).Create(ctx, stockadj.Request{
+		Kind: stockadj.KindIn, ProductID: productID,
+		Quantity: 5_000_000_000, UnitCost: 4_000_000_000,
+		FinancialDate: testsupport.FinancialDate, Reason: "سرریز",
+	})
+	if err == nil {
+		t.Fatal("expected stock adjustment total multiplication overflow to be rejected")
+	}
+}
+
+// AUD-040: تعدیل ورودی انبار که کسری موجودی را تسویه می‌کند باید تعدیل
+// ارزش‌گذاری (inventory.revalued) را نیز ثبت کند؛ وگرنه ۱۳۰۱ با StockValue
+// واگرا می‌شود.
+func TestAUD040StockAdjustmentSettlesShortfallWithRevaluation(t *testing.T) {
+	cases := []struct {
+		name      string
+		unitCost  int64
+		wantStock int64
+		wantCOGS  int64
+	}{
+		{name: "higher_than_provisional", unitCost: 100000, wantStock: 800000, wantCOGS: 1000000},
+		{name: "lower_than_provisional", unitCost: 60000, wantStock: 480000, wantCOGS: 920000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testsupport.OpenDB(t)
+			ctx := context.Background()
+			productID := testsupport.CreateProduct(t, db, "SKU-AUD40-"+tc.name, "کالای تعدیل کسری", costing.MethodMovingAverage)
+			if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+				SupplierID:    testsupport.CreateSupplier(t, db, "تأمین‌کننده AUD40"),
+				FinancialDate: testsupport.FinancialDate,
+				Items:         []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 80000}},
+			}); err != nil {
+				t.Fatalf("cannot purchase: %v", err)
+			}
+			sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+				FinancialDate: testsupport.FinancialDate,
+				Items:         []sales.Item{{ProductID: productID, Quantity: 12, UnitPrice: 100000}},
+				PaidTotal:     12 * 100000,
+			})
+			if err != nil {
+				t.Fatalf("cannot sell: %v", err)
+			}
+			if !sale.Provisional {
+				t.Fatalf("expected provisional sale, got %+v", sale)
+			}
+			if _, err := stockadj.New(db).Create(ctx, stockadj.Request{
+				Kind: stockadj.KindIn, ProductID: productID,
+				Quantity: 10, UnitCost: tc.unitCost,
+				FinancialDate: testsupport.FinancialDate, Reason: "اصلاح موجودی",
+			}); err != nil {
+				t.Fatalf("stock adjustment failed: %v", err)
+			}
+			invQty, err := inventory.New().Balance(ctx, db, productID, testsupport.LocationID)
+			if err != nil {
+				t.Fatalf("cannot read inventory: %v", err)
+			}
+			qty, value, err := costing.New(db).StockValue(ctx, productID)
+			if err != nil {
+				t.Fatalf("cannot read stock value: %v", err)
+			}
+			if invQty != 8 || qty != 8 || value != tc.wantStock {
+				t.Fatalf("expected 8 units worth %d, got inventory=%d costingQty=%d value=%d",
+					tc.wantStock, invQty, qty, value)
+			}
+			if ledger := balanceOf(t, db, "1301"); ledger != value {
+				t.Fatalf("inventory ledger 1301 (%d) != stock value (%d)", ledger, value)
+			}
+			if cogs := balanceOf(t, db, "5001"); cogs != tc.wantCOGS {
+				t.Fatalf("expected net COGS %d, got %d", tc.wantCOGS, cogs)
+			}
+			var open int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls
+				WHERE product_id = ? AND status IN ('pending','partial')`, productID).Scan(&open); err != nil {
+				t.Fatalf("cannot count open shortfalls: %v", err)
+			}
+			if open != 0 {
+				t.Fatalf("shortfall must be settled by the stock adjustment, %d open", open)
+			}
+		})
 	}
 }

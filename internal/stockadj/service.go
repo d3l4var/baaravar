@@ -23,6 +23,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
+	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
@@ -217,10 +218,17 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 		return Result{}, err
 	}
 
-	var value int64
+	var value, costAdjustment int64
 	if inbound {
-		value = req.Quantity * req.UnitCost
-		if _, err := s.cost.Receive(ctx, tx, costing.Receipt{
+		// حاصل‌ضرب باید checked باشد؛ ضرب خام می‌تواند به مقدار مثبت نادرست
+		// سرریز کند و ارزش موجودی و سند حسابداری را هم‌زمان خراب کند.
+		v, err := money.MulInt64(req.Quantity, req.UnitCost)
+		if err != nil {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"حاصل‌ضرب مقدار و بهای واحد از محدوده مجاز بیشتر است")
+		}
+		value = v
+		settlement, err := s.cost.Receive(ctx, tx, costing.Receipt{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
 			FinancialDate:      req.FinancialDate,
@@ -229,9 +237,11 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 			TotalValue:         value,
 			SourceDocumentID:   stockDocID,
 			SourceDocumentType: "stock_document",
-		}); err != nil {
+		})
+		if err != nil {
 			return Result{}, err
 		}
+		costAdjustment = settlement.Adjustment
 	} else {
 		issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 			EventID:            ev.EventID,
@@ -265,6 +275,23 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 			Description:        "تعدیل موجودی انبار",
 			Amounts:            accounting.Amounts{Amount: value},
 			Override:           override,
+			SourceDocumentID:   stockDocID,
+			SourceDocumentType: "stock_document",
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+	// اگر تعدیل ورودی کسری موجودی را تسویه کرده باشد، اختلاف بهای واقعی و
+	// موقت باید مثل خرید در حساب‌های ۵۰۰۱/۱۳۰۱ ثبت شود؛ وگرنه ۱۳۰۱ با ارزش
+	// موجودی موتور بهای تمام‌شده واگرا می‌شود.
+	if costAdjustment != 0 {
+		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
+			EventID:            ev.EventID,
+			EventType:          "inventory.revalued",
+			FinancialDate:      req.FinancialDate,
+			PeriodID:           period.ID,
+			Description:        "تعدیل بهای تمام‌شده کسری موجودی — تعدیل انبار",
+			Amounts:            accounting.Amounts{Amount: costAdjustment},
 			SourceDocumentID:   stockDocID,
 			SourceDocumentType: "stock_document",
 		}); err != nil {
