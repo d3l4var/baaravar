@@ -373,6 +373,7 @@ type StockRow struct {
 	ReorderPoint int64  `json:"reorderPoint"`
 	Threshold    int64  `json:"threshold"`
 	BelowMin     bool   `json:"belowMin"`
+	IsActive     bool   `json:"isActive"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
 	SupplierID    string `json:"supplierId,omitempty"`
 	SupplierName  string `json:"supplierName,omitempty"`
@@ -382,7 +383,7 @@ type StockRow struct {
 // StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
 func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.min_stock, p.reorder_point, p.cost_method,
+		`SELECT p.id, p.sku, p.name, p.min_stock, p.reorder_point, p.cost_method, p.is_active,
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
 		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
 		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), ''),
@@ -398,6 +399,14 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		          WHERE pi.product_id = p.id
 		          ORDER BY pu.financial_date DESC, pu.created_at DESC LIMIT 1))
 		  WHERE p.is_active = 1
+		     OR EXISTS (SELECT 1 FROM stock_balances b
+		                 WHERE b.product_id = p.id AND b.quantity_balance <> 0)
+		     OR EXISTS (SELECT 1 FROM moving_average_values mav
+		                 WHERE mav.product_id = p.id
+		                   AND (mav.quantity_total <> 0 OR mav.value_total <> 0))
+		     OR EXISTS (SELECT 1 FROM cost_layers cl
+		                 WHERE cl.product_id = p.id
+		                   AND (cl.quantity_remaining <> 0 OR cl.remaining_value <> 0))
 		  ORDER BY p.sku`)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read stock on hand: %w", err)
@@ -416,12 +425,14 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	for rows.Next() {
 		var r StockRow
 		var method string
+		var active int
 		var avgValue, fifoValue int64
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &r.ReorderPoint, &method, &r.Quantity,
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &r.ReorderPoint, &method, &active, &r.Quantity,
 			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
 		}
+		r.IsActive = active == 1
 		raw = append(raw, rawRow{row: r, method: method, avgValue: avgValue, fifoValue: fifoValue})
 	}
 	if err := rows.Err(); err != nil {
@@ -444,8 +455,9 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 			threshold = rr.row.ReorderPoint
 		}
 		rr.row.Threshold = threshold
-		// «زیر آستانه» یعنی کمتر از آستانه؛ برابر بودن با آستانه هشدار نیست
-		rr.row.BelowMin = threshold > 0 && rr.row.Quantity < threshold
+		// «زیر آستانه» یعنی کمتر از آستانه؛ برابر بودن با آستانه هشدار نیست.
+		// کالای غیرفعال هشدار کمبود/پیشنهاد خرید نمی‌گیرد.
+		rr.row.BelowMin = rr.row.IsActive && threshold > 0 && rr.row.Quantity < threshold
 		out = append(out, rr.row)
 	}
 	return out, nil

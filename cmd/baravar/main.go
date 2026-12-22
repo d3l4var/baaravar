@@ -164,7 +164,9 @@ func handleMigrate() {
 // checkStockLedgerInvariant ارزش انبار همه کالاها را با مانده حساب ۱۳۰۱ می‌سنجد.
 func checkStockLedgerInvariant(db *sql.DB) {
 	ctx := context.Background()
-	rows, err := db.QueryContext(ctx, `SELECT id, cost_method FROM products WHERE is_active = 1`)
+	// همهٔ کالاها (فعال و غیرفعال) باید جمع شوند؛ کالای غیرفعال با موجودی
+	// همچنان در مانده حساب ۱۳۰۱ ارزش دارد و حذف آن گزارش را از دفتر جدا می‌کند.
+	rows, err := db.QueryContext(ctx, `SELECT id, cost_method FROM products`)
 	if err != nil {
 		fmt.Printf("  ✗ خواندن کالاها برای بررسی ارزش انبار: %v\n", err)
 		return

@@ -123,3 +123,9 @@
 `tests/review/audit_financial_integrity_test.go` نگهبان این موارد هستند؛
 اجراکنندهٔ Migration هم فایل‌های `migrate:no-transaction` بدون `BEGIN` را اتمیک
 اجرا می‌کند (`TestNoTransactionMigrationIsAtomic`).
+
+**به‌روزرسانی ۲۰۲۶-۱۲-۲۲ (دور پنجم ممیزی):** سهم بهای برگشتی فروش بر اساس ترکیب
+قلم (کسری با نرخ موقت + واحدهای واقعی) تجمعی شد تا FIFO مخلوط در برگشت چندمرحله‌ای
+با ۱۳۰۱ هم‌خوان بماند؛ گزارش ارزش انبار کالای غیرفعال دارای موجودی را هم شامل می‌شود
+(هشدار کمبود فقط برای فعال)؛ `health-check` ارزش همهٔ کالاها را جمع می‌زند. آزمون‌های
+`TestAUD031` و `TestAUD034`–`TestAUD038` در `tests/review/audit_round5_test.go`.
