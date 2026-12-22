@@ -587,7 +587,7 @@ type ZReport struct {
 	CreditTotal  int64  `json:"creditTotal"`  // بخش نسیه فروش روز
 	ReturnsCount int64  `json:"returnsCount"`
 	ReturnsTotal int64  `json:"returnsTotal"`
-	Revenue      int64  `json:"revenue"` // درآمد خالص (بدون مالیات، پس از برگشت)
+	Revenue      int64  `json:"revenue"` // درآمد خالص (بدون مالیات، پس از برگشت و تخفیف)
 	COGS         int64  `json:"cogs"`
 	GrossProfit  int64  `json:"grossProfit"`
 	Expenses     int64  `json:"expenses"`
@@ -619,21 +619,25 @@ func (s *Service) DayClosing(ctx context.Context, date string) (ZReport, error) 
 		return ZReport{}, fmt.Errorf("cannot aggregate day returns: %w", err)
 	}
 
-	// درآمد خالص و بهای تمام‌شده از دفتر کل همان روز
-	balances, err := s.accountNet(ctx, date, date, []string{"4001", "4101", "5001"})
+	// درآمد خالص و بهای تمام‌شده از دفتر کل همان روز؛ تخفیف فروش (۴۱۰۲) هم
+	// مثل صورت سود و زیان از درآمد کم می‌شود.
+	balances, err := s.accountNet(ctx, date, date, []string{"4001", "4101", "4102", "5001"})
 	if err != nil {
 		return ZReport{}, err
 	}
-	z.Revenue = -balances["4001"] - balances["4101"]
+	z.Revenue = -balances["4001"] - balances["4101"] - balances["4102"]
 	z.COGS = balances["5001"]
 	z.GrossProfit = z.Revenue - z.COGS
 
 	var expenses int64
+	// سند اختتامیهٔ دوره حساب‌های هزینه را صفر می‌کند و نباید هزینهٔ روز
+	// پایان دوره نمایش داده شود (وگرنه هزینه منفی و سود کاذب می‌دهد).
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
 		   FROM journal_lines jl
 		   JOIN accounts a ON a.code = jl.account_code
 		  WHERE jl.financial_date = ?
+		    AND jl.source_event_type <> 'fiscal_period.closed'
 		    AND a.account_type = 'expense' AND jl.account_code <> '5001'`,
 		date).Scan(&expenses); err != nil {
 		return ZReport{}, fmt.Errorf("cannot aggregate day expenses: %w", err)
