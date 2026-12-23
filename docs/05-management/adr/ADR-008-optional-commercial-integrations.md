@@ -5,7 +5,7 @@
 | Status | Accepted — product/architecture boundary; implementation pending |
 | Date | 2026-12-23 |
 | Decision owners | Baaravar product and architecture |
-| Related | ADR-001, ADR-007, DOC-B-005 |
+| Related | ADR-001, ADR-007, DOC-B-007 |
 
 ## Context
 
