@@ -832,12 +832,18 @@ export const api = {
     notes?: string
   }) =>
     request<Cheque>('/api/cheques', { method: 'POST', body: JSON.stringify(payload) }),
-  collectCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/collect`, { method: 'POST' }),
+  collectCheque: (id: string, cashAccountId?: string) =>
+    request<Cheque>(`/api/cheques/${id}/collect`, {
+      method: 'POST',
+      ...(cashAccountId ? { body: JSON.stringify({ cashAccountId }) } : {}),
+    }),
   bounceCheque: (id: string) =>
     request<Cheque>(`/api/cheques/${id}/bounce`, { method: 'POST' }),
-  settleCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/settle`, { method: 'POST' }),
+  settleCheque: (id: string, cashAccountId?: string) =>
+    request<Cheque>(`/api/cheques/${id}/settle`, {
+      method: 'POST',
+      ...(cashAccountId ? { body: JSON.stringify({ cashAccountId }) } : {}),
+    }),
   stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
   stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
   createStocktake: (payload: { financialDate: string; notes?: string }) =>
