@@ -17,7 +17,7 @@ func TestPurchaseAcceptsFullPaymentIncludingTax(t *testing.T) {
 
 	result, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100, Tax: 9}},
+		Items:     []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 100, Tax: 9}},
 		PaidTotal: 109,
 	})
 	if err != nil {
