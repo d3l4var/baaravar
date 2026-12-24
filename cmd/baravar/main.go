@@ -20,8 +20,8 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
-	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/cash"
+	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/identity"
@@ -506,7 +506,6 @@ func handleServe() {
 		os.Exit(1)
 	}
 }
-
 
 func publicHostOrLoopback(publicHost, bindHost string) string {
 	if publicHost != "" {
