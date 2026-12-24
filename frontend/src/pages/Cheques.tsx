@@ -214,6 +214,7 @@ export default function Cheques() {
                 <th>مبلغ</th>
                 <th>تخصیص به بدهی</th>
                 <th>مازاد / پیش‌پرداخت</th>
+                <th>وضعیت تخصیص</th>
                 <th>سررسید</th>
                 <th>شماره</th>
                 <th>بانک</th>
@@ -232,6 +233,7 @@ export default function Cheques() {
                     <td>{rial(c.amount)}</td>
                     <td>{rial(c.allocatedAmount)}</td>
                     <td>{rial(c.unallocatedAmount)}</td>
+                    <td>{c.allocationState === 'legacy_unreconciled' ? 'نیازمند تطبیق' : c.allocationState === 'reversed' ? 'برگشت‌شده' : 'تخصیص‌یافته'}</td>
                     <td style={{ color: overdue ? 'var(--bad, #b91c1c)' : undefined }}>
                       {gregorianToJalali(c.dueDate)}
                       {overdue ? ' (معوق)' : ''}
