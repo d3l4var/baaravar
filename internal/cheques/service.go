@@ -220,7 +220,6 @@ func reverseChequeAllocationsTx(ctx context.Context, tx *sql.Tx, chequeID string
 	rows.Close()
 	for _, item := range allocations {
 		switch item.allocationType {
-		switch item.allocationType {
 		case "receivable":
 			res, err := tx.ExecContext(ctx,
 				`UPDATE receivables
@@ -257,6 +256,10 @@ func reverseChequeAllocationsTx(ctx context.Context, tx *sql.Tx, chequeID string
 				return domainerrors.NewWithDetail(domainerrors.CodeConflict,
 					"مانده تخصیص پرداختنی با سابقه چک تطبیق ندارد", item.payableID.String)
 			}
+		case "customer_prepayment", "supplier_prepayment":
+			// مازاد پیش‌دریافت زیرحساب دریافتنی/پرداختنی ندارد؛ برگشت سند دفتر
+			// کل آن در postChequePrepaymentTx(reversal=true) انجام می‌شود و اینجا
+			// فقط ردیف تخصیص باید reversed شود.
 		default:
 			return domainerrors.NewWithDetail(domainerrors.CodeConflict,
 				"نوع تخصیص چک برای برگشت ناشناخته است", item.allocationType)
