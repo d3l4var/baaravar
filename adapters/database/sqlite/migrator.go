@@ -34,8 +34,11 @@ func (c *Connector) Connect() (*sql.DB, error) {
 	// اطمینان از وجود پوشه داده
 	dir := filepath.Dir(c.dbPath)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, fmt.Errorf("cannot create data directory: %w", err)
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			return nil, fmt.Errorf("cannot restrict data directory permissions: %w", err)
 		}
 	}
 
@@ -61,6 +64,17 @@ func (c *Connector) Connect() (*sql.DB, error) {
 		if _, err := db.Exec(pragma); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("failed to set %s: %w", pragma, err)
+		}
+	}
+
+	// Restrict the database and any WAL sidecars. The private parent directory
+	// also protects sidecars created later during the process lifetime.
+	for _, path := range []string{c.dbPath, c.dbPath + "-wal", c.dbPath + "-shm"} {
+		if _, err := os.Stat(path); err == nil {
+			if err := os.Chmod(path, 0600); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("cannot restrict database file permissions: %w", err)
+			}
 		}
 	}
 
