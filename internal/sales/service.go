@@ -42,6 +42,7 @@ type SaleRequest struct {
 	FinancialDate  string // ISO-8601 میلادی
 	Items          []Item
 	PaidTotal      int64 // مبلغ دریافتی هم‌زمان با فروش
+	CashAccountID  string // حساب نقد/کارت‌خوان/بانک دریافت وجه
 	Notes          string
 	IdempotencyKey string // اختیاری؛ پیش‌فرض از شناسه سند ساخته می‌شود
 }
@@ -582,6 +583,16 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 
 	saleID := ids.New("sale")
 	now := time.Now().UTC().UnixMilli()
+	cashAccountID := ""
+	if req.PaidTotal > 0 {
+		cashAccountID = req.CashAccountID
+		if cashAccountID == "" {
+			cashAccountID = "cash-main"
+		}
+		if _, err := cash.New(s.db).AccountCodeTx(ctx, tx, cashAccountID); err != nil {
+			return "", "", err
+		}
+	}
 	paymentStatus := "unpaid"
 	switch {
 	case totals.due == 0:
@@ -592,12 +603,12 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sales
 		 (id, document_no, business_event_id, customer_id, financial_date, fiscal_period_id,
-		  subtotal, discount_total, tax_total, total, paid_total, due_total,
+		  subtotal, discount_total, tax_total, total, paid_total, due_total, cash_account_id,
 		  document_status, payment_status, revenue_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
+		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
 		saleID, docNo, nullString(req.CustomerID), req.FinancialDate, period.ID,
 		totals.subtotal, totals.discount, totals.total, req.PaidTotal, totals.due,
-		paymentStatus, nullString(req.Notes), now, now,
+		nullString(cashAccountID), paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
 	}
@@ -655,14 +666,15 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		taxTotal   int64
 		total      int64
 		paid       int64
-		due        int64
-		status     string
+		due           int64
+		cashAccountID sql.NullString
+		status        string
 	)
 	err := tx.QueryRowContext(ctx,
 		`SELECT document_no, customer_id, financial_date, fiscal_period_id, subtotal, discount_total,
-		        tax_total, total, paid_total, due_total, document_status
+		        tax_total, total, paid_total, due_total, cash_account_id, document_status
 		   FROM sales WHERE id = ?`, saleID).
-		Scan(&docNo, &customerID, &date, &periodID, &subtotal, &discount, &taxTotal, &total, &paid, &due, &status)
+		Scan(&docNo, &customerID, &date, &periodID, &subtotal, &discount, &taxTotal, &total, &paid, &due, &cashAccountID, &status)
 	if err == sql.ErrNoRows {
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور یافت نشد", saleID)
 	}
@@ -762,11 +774,38 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		return Result{}, err
 	}
 
-	// فروش نقدی مستقیم به صندوق می‌رود؛ فروش نسیه (یا ترکیبی) ابتدا
-	// دریافتنی می‌شود و بخش پرداخت‌شده جداگانه به صندوق منتقل می‌گردد.
+	// ثبت حرکت زیرسیستم صندوق در همان تراکنش فروش؛ سند دفتر کل فروش
+	// جداگانه ثبت می‌شود و این مسیر نباید سند درآمد/دریافت دوم بسازد.
+	cashAccountIDValue := cashAccountID.String
+	applied := paid
+	if applied > total {
+		applied = total
+	}
+	excess := paid - applied
+	var cashMovement cash.DocumentMovementResult
+	if applied > 0 {
+		if cashAccountIDValue == "" {
+			cashAccountIDValue = "cash-main"
+		}
+		cashMovement, err = cash.New(s.db).RecordDocumentMovementTx(ctx, tx, cash.DocumentMovementRequest{
+			CashAccountID: cashAccountIDValue, EventID: ev.EventID,
+			SourceDocumentID: saleID, SourceDocumentType: "sale",
+			ContactID: customerID.String, Amount: applied, FinancialDate: date,
+			PeriodID: period.ID, Description: "دریافت فاکتور فروش " + docNo, IsReceipt: true,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
+	// فروش نقدی/کارت‌خوان/بانکی یا فروش اعتباری با کانال دریافت مستقل.
 	saleEventType := "sale.posted"
 	if due > 0 {
 		saleEventType = "sale.credit_posted"
+	}
+	saleOverride := map[string]string{}
+	if due == 0 && cashMovement.AccountCode != "" {
+		saleOverride["1101"] = cashMovement.AccountCode
 	}
 	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 		EventID:       ev.EventID,
@@ -778,17 +817,12 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 			Subtotal: subtotal, Discount: discount, Tax: taxTotal,
 			Total: total, Amount: total,
 		},
+		Override:           saleOverride,
 		SourceDocumentID:   saleID,
 		SourceDocumentType: "sale",
 	}); err != nil {
 		return Result{}, err
 	}
-	// مبلغ دریافتی که به این فاکتور تخصیص می‌یابد؛ مازاد صرف بدهی‌های قبلی می‌شود.
-	applied := paid
-	if applied > total {
-		applied = total
-	}
-	excess := paid - applied
 	if due > 0 && applied > 0 {
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
@@ -797,6 +831,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 			PeriodID:           period.ID,
 			Description:        "دریافت هم‌زمان با فروش " + docNo,
 			Amounts:            accounting.Amounts{Amount: applied},
+			Override:           map[string]string{"1101": cashMovement.AccountCode},
 			SourceDocumentID:   saleID,
 			SourceDocumentType: "sale",
 		}); err != nil {
@@ -836,7 +871,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 				"پرداخت بیش از مبلغ فاکتور نیازمند مشتری است")
 		}
-		if err := s.settlePriorDebtTx(ctx, tx, customerID.String, date, period.ID, excess); err != nil {
+		if err := s.settlePriorDebtTx(ctx, tx, customerID.String, date, period.ID, cashAccountIDValue, excess); err != nil {
 			return Result{}, err
 		}
 	}
@@ -868,7 +903,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 // settlePriorDebtTx مبلغ اضافهٔ دریافتی را به قدیمی‌ترین مطالبات باز مشتری
 // تخصیص می‌دهد و سند دریافت را در همان تراکنش فروش ثبت می‌کند. اگر مبلغ از
 // مجموع بدهی بیشتر باشد، باقی‌مانده به‌صورت پیش‌دریافت مشتری می‌ماند.
-func (s *Service) settlePriorDebtTx(ctx context.Context, tx *sql.Tx, customerID, date, periodID string, amount int64) error {
+func (s *Service) settlePriorDebtTx(ctx context.Context, tx *sql.Tx, customerID, date, periodID, cashAccountID string, amount int64) error {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, balance FROM receivables
 		  WHERE contact_id = ? AND balance > 0 AND status IN ('open', 'partial')
@@ -909,7 +944,7 @@ func (s *Service) settlePriorDebtTx(ctx context.Context, tx *sql.Tx, customerID,
 	}
 
 	if _, err := cash.New(s.db).ReceiveTx(ctx, tx, cash.Request{
-		CashAccountID: "cash-main",
+		CashAccountID: cashAccountID,
 		ContactID:     customerID,
 		Amount:        amount,
 		FinancialDate: date,
