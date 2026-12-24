@@ -163,8 +163,8 @@ func (s *Service) SetCount(ctx context.Context, takeID, productID string, counte
 			"شمارش قطعی‌شده قابل ویرایش نیست", status)
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET counted_qty = ? WHERE stocktake_id = ? AND product_id = ?`,
-		counted, takeID, productID)
+		`UPDATE stocktake_items SET counted_qty = ?, counted_at = ? WHERE stocktake_id = ? AND product_id = ?`,
+		counted, time.Now().UTC().UnixMilli(), takeID, productID)
 	if err != nil {
 		return fmt.Errorf("cannot update count: %w", err)
 	}
@@ -207,8 +207,18 @@ func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
 	d.Header.Notes = notes.String
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT si.product_id, p.sku, p.name, si.expected_qty, si.counted_qty, si.unit_cost
+		`SELECT si.product_id, p.sku, p.name,
+		        si.expected_qty + COALESCE((
+		            SELECT SUM(sm.quantity_delta)
+		              FROM stock_movements sm
+		              JOIN stock_documents sd ON sd.id = sm.stock_document_id
+		             WHERE sm.product_id = si.product_id
+		               AND sd.created_at > st.created_at
+		               AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		        ), 0) AS expected_at_count,
+		        si.counted_qty, si.unit_cost
 		   FROM stocktake_items si
+		   JOIN stocktakes st ON st.id = si.stocktake_id
 		   JOIN products p ON p.id = si.product_id
 		  WHERE si.stocktake_id = ?
 		  ORDER BY p.sku`, takeID)
@@ -256,15 +266,53 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 			"این شمارش قبلاً قطعی شده است", status)
 	}
 
+	// Legacy drafts may contain edited counts without a timestamp. Their
+	// physical count time cannot be reconstructed safely, so require recount
+	// instead of silently applying a potentially duplicated stock adjustment.
+	var untrackedCounts int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM stocktake_items
+		  WHERE stocktake_id = ? AND counted_qty <> expected_qty AND counted_at IS NULL`,
+		takeID).Scan(&untrackedCounts); err != nil {
+		return Detail{}, fmt.Errorf("cannot validate count timestamps: %w", err)
+	}
+	if untrackedCounts > 0 {
+		return Detail{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"برای قطعی‌سازی این پیش‌نویس قدیمی، مقدار شمارش‌شدهٔ اقلام دارای مغایرت را دوباره ثبت کنید")
+	}
+
 	type diffRow struct {
 		productID string
 		diff      int64
 		unitCost  int64
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT product_id, counted_qty - expected_qty, unit_cost
-		   FROM stocktake_items WHERE stocktake_id = ? AND counted_qty <> expected_qty
-		  ORDER BY product_id`, takeID)
+		`SELECT si.product_id,
+		        si.counted_qty - (
+		            si.expected_qty + COALESCE((
+		                SELECT SUM(sm.quantity_delta)
+		                  FROM stock_movements sm
+		                  JOIN stock_documents sd ON sd.id = sm.stock_document_id
+		                 WHERE sm.product_id = si.product_id
+		                   AND sd.created_at > st.created_at
+		                   AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		            ), 0)
+		        ) AS difference,
+		        si.unit_cost
+		   FROM stocktake_items si
+		   JOIN stocktakes st ON st.id = si.stocktake_id
+		  WHERE si.stocktake_id = ?
+		    AND si.counted_qty <> (
+		        si.expected_qty + COALESCE((
+		            SELECT SUM(sm.quantity_delta)
+		              FROM stock_movements sm
+		              JOIN stock_documents sd ON sd.id = sm.stock_document_id
+		             WHERE sm.product_id = si.product_id
+		               AND sd.created_at > st.created_at
+		               AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		        ), 0)
+		    )
+		  ORDER BY si.product_id`, takeID)
 	if err != nil {
 		return Detail{}, fmt.Errorf("cannot load differences: %w", err)
 	}
@@ -342,8 +390,18 @@ func (s *Service) List(ctx context.Context, limit int) ([]Header, error) {
 		`SELECT st.id, st.document_no, st.financial_date, st.status, COALESCE(st.notes, ''),
 		        st.created_at,
 		        (SELECT COUNT(*) FROM stocktake_items si WHERE si.stocktake_id = st.id),
-		        (SELECT COUNT(*) FROM stocktake_items si WHERE si.stocktake_id = st.id
-		          AND si.counted_qty <> si.expected_qty)
+		        (SELECT COUNT(*) FROM stocktake_items si
+		          WHERE si.stocktake_id = st.id
+		            AND si.counted_qty <> (
+		                si.expected_qty + COALESCE((
+		                    SELECT SUM(sm.quantity_delta)
+		                      FROM stock_movements sm
+		                      JOIN stock_documents sd ON sd.id = sm.stock_document_id
+		                     WHERE sm.product_id = si.product_id
+		                       AND sd.created_at > st.created_at
+		                       AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		                ), 0)
+		            ))
 		   FROM stocktakes st
 		  ORDER BY st.created_at DESC
 		  LIMIT ?`, limit)
