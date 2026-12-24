@@ -1494,6 +1494,7 @@ type purchaseDraftPayload struct {
 	Items         []itemPayload `json:"items"`
 	LandedCost    int64         `json:"landedCost"`
 	PaidTotal     int64         `json:"paidTotal"`
+	CashAccountID string        `json:"cashAccountId"`
 	Notes         string        `json:"notes"`
 }
 
@@ -1512,7 +1513,7 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
 		Items: items, LandedCost: payload.LandedCost,
-		PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+		PaidTotal: payload.PaidTotal, CashAccountID: payload.CashAccountID, Notes: payload.Notes,
 	})
 	if err != nil {
 		writeDomainError(w, err)
