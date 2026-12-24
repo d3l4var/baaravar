@@ -241,7 +241,7 @@ func TestBounceRejectsMismatchedReceivableAllocationWithoutPartialReversal(t *te
 	// شبیه‌سازی خرابی projection: سابقه تخصیص ۵۰۰۰ است، اما allocated_amount
 	// دریافتنی صفر شده است. Bounce نباید این ناسازگاری را بی‌صدا نادیده بگیرد.
 	if _, err := db.ExecContext(ctx,
-		"UPDATE receivables SET allocated_amount = 0 WHERE source_document_id = ?", sale.SaleID); err != nil {
+		"UPDATE receivables SET allocated_amount = 0, balance = original_amount, status = 'open' WHERE source_document_id = ?", sale.SaleID); err != nil {
 		t.Fatalf("corrupt receivable projection for test: %v", err)
 	}
 	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err == nil {
