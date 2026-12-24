@@ -1142,6 +1142,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 
 		var returnTotal, recoveredTotal, returnTaxTotal int64
+		var inventoryRecoveredCost, scrapWriteOffCost int64
 		stockLines := make([]inventory.Line, 0, len(req.Items))
 		for _, ri := range req.Items {
 			orig := byID[ri.SaleItemID]
@@ -1188,16 +1189,29 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return fmt.Errorf("cannot update returned quantity: %w", err)
 			}
 
-			if err := s.cost.Restore(ctx, tx, costing.RestoreRequest{
-				EventID:            ev.EventID,
-				ProductID:          orig.productID,
-				FinancialDate:      req.FinancialDate,
-				Quantity:           returnBaseQuantity,
-				Value:              recoveredCost,
-				SourceDocumentID:   returnID,
-				SourceDocumentType: "sale",
-			}); err != nil {
-				return err
+			// Unsellable returns are physically recorded in the waste location,
+			// but must not be restored to the inventory valuation engine.
+			if dest == "loc-waste" {
+				scrapWriteOffCost, err = money.AddInt64(scrapWriteOffCost, recoveredCost)
+				if err != nil {
+					return err
+				}
+			} else {
+				if err := s.cost.Restore(ctx, tx, costing.RestoreRequest{
+					EventID:            ev.EventID,
+					ProductID:          orig.productID,
+					FinancialDate:      req.FinancialDate,
+					Quantity:           returnBaseQuantity,
+					Value:              recoveredCost,
+					SourceDocumentID:   returnID,
+					SourceDocumentType: "sale",
+				}); err != nil {
+					return err
+				}
+				inventoryRecoveredCost, err = money.AddInt64(inventoryRecoveredCost, recoveredCost)
+				if err != nil {
+					return err
+				}
 			}
 
 			stockLines = append(stockLines, inventory.Line{
@@ -1212,7 +1226,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			}
 			returnTaxTotal += taxShare
 			returnTotal += returnAmount
-			recoveredTotal += recoveredCost
+			recoveredTotal, err = money.AddInt64(recoveredTotal, recoveredCost)
+			if err != nil {
+				return err
+			}
 		}
 
 		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
@@ -1321,17 +1338,36 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 		}
-		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-			EventID:            ev.EventID,
-			EventType:          "sale.return_cost",
-			FinancialDate:      req.FinancialDate,
-			PeriodID:           period.ID,
-			Description:        "برگشت بهای تمام‌شده " + docNo,
-			Amounts:            accounting.Amounts{Cost: recoveredTotal},
-			SourceDocumentID:   returnID,
-			SourceDocumentType: "sale",
-		}); err != nil {
-			return err
+		if recoveredTotal > 0 {
+			costLines := make([]accounting.LineSpec, 0, 3)
+			if inventoryRecoveredCost > 0 {
+				costLines = append(costLines, accounting.LineSpec{
+					AccountCode: "1301",
+					Debit:       inventoryRecoveredCost,
+				})
+			}
+			if scrapWriteOffCost > 0 {
+				costLines = append(costLines, accounting.LineSpec{
+					AccountCode: "5401",
+					Debit:       scrapWriteOffCost,
+				})
+			}
+			costLines = append(costLines, accounting.LineSpec{
+				AccountCode: "5001",
+				Credit:      recoveredTotal,
+			})
+			if _, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
+				EventID:            ev.EventID,
+				EventType:          "sale.return_cost",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "برگشت بهای تمام‌شده و ثبت ضایعات " + docNo,
+				Lines:              costLines,
+				SourceDocumentID:   returnID,
+				SourceDocumentType: "sale",
+			}); err != nil {
+				return err
+			}
 		}
 
 		// اگر تمام اقلام فروش برگشت خورده باشند، رویداد فروش «معکوس‌شده» علامت
