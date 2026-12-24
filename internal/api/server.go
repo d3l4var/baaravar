@@ -588,7 +588,13 @@ func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCollectCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Collect(r.Context(), r.PathValue("id"))
+	var payload struct {
+		CashAccountID string `json:"cashAccountId"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.chq.Collect(r.Context(), r.PathValue("id"), payload.CashAccountID)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -606,7 +612,13 @@ func (s *Server) handleBounceCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSettleCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Settle(r.Context(), r.PathValue("id"))
+	var payload struct {
+		CashAccountID string `json:"cashAccountId"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.chq.Settle(r.Context(), r.PathValue("id"), payload.CashAccountID)
 	if err != nil {
 		writeDomainError(w, err)
 		return
