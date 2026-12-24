@@ -712,6 +712,24 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		return Result{}, fmt.Errorf("cannot load sale: %w", err)
 	}
 	if status != "draft" {
+		if status == "posted" {
+			var eventID string
+			var existingCost int64
+			var provisional int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COALESCE(business_event_id, ''),
+				        COALESCE((SELECT SUM(cost_amount) FROM sale_items WHERE sale_id = sales.id), 0),
+				        EXISTS(SELECT 1 FROM sale_items WHERE sale_id = sales.id AND cost_status = 'provisional')
+				   FROM sales WHERE id = ?`, saleID,
+			).Scan(&eventID, &existingCost, &provisional); err != nil {
+				return Result{}, fmt.Errorf("cannot load previously posted sale result: %w", err)
+			}
+			return Result{
+				SaleID: saleID, DocumentNo: docNo, EventID: eventID,
+				Subtotal: subtotal, Discount: discount, Total: total,
+				Paid: paid, Due: due, Cost: existingCost, Provisional: provisional != 0,
+			}, nil
+		}
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
 			"این فاکتور قبلاً قطعی شده است", status)
 	}
