@@ -11,6 +11,7 @@ export interface PnL {
   netRevenue: number
   cogs: number
   grossProfit: number
+  cashOverages: number
   provisionalCost: number
   hasProvisional: boolean
   operatingExpenses: number
