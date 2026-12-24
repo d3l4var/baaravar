@@ -68,7 +68,6 @@ func TestSaleReceiptUpdatesSelectedPOSSubledgerOnly(t *testing.T) {
 	}
 }
 
-
 func TestCashSaleUpdatesCashSubledgerAndGeneralLedger(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
