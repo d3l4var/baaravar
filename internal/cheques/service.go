@@ -542,7 +542,7 @@ func (s *Service) List(ctx context.Context, direction, status string) ([]Cheque,
 		var c Cheque
 		var chequeNo, bankName, notes sql.NullString
 		if err := rows.Scan(&c.ID, &c.Direction, &c.ContactID, &c.ContactName, &c.Amount,
-			&c.AllocatedAmount, &c.UnallocatedAmount, &c.DueDate,
+			&c.AllocatedAmount, &c.UnallocatedAmount, &c.AllocationState, &c.DueDate,
 			&chequeNo, &bankName, &c.Status, &c.FinancialDate, &notes, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("cannot scan cheque: %w", err)
 		}
