@@ -7,7 +7,7 @@ import (
 )
 
 // CheckAllocationConsistency verifies that the allocation totals stored on
-// each cheque equal the immutable allocation rows, including reversed rows.
+// each cheque equal its currently active allocation rows.
 func CheckAllocationConsistency(ctx context.Context, db *sql.DB) (int, error) {
 	const query = `
 SELECT COUNT(*)
@@ -18,7 +18,7 @@ SELECT COUNT(*)
  ), 0)
     OR c.unallocated_amount <> COALESCE((
        SELECT SUM(CASE WHEN ca.allocation_type IN ('customer_prepayment', 'supplier_prepayment') THEN ca.amount ELSE 0 END)
-         FROM cheque_allocations ca WHERE ca.cheque_id = c.id
+         FROM cheque_allocations ca WHERE ca.cheque_id = c.id AND ca.status = 'active'
  ), 0)`
 	var mismatches int
 	if err := db.QueryRowContext(ctx, query).Scan(&mismatches); err != nil {
