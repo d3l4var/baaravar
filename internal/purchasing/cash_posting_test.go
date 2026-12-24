@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/cash"
+	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
@@ -12,7 +13,7 @@ import (
 func TestPurchasePaymentUpdatesSelectedBankSubledgerAndPayableAllocation(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
-	productID := testsupport.CreateProduct(t, db, "SKU-PURCHASE-BANK", "کالای خرید بانکی", "moving_average")
+	productID := testsupport.CreateProduct(t, db, "SKU-PURCHASE-BANK", "کالای خرید بانکی", costing.MethodMovingAverage)
 	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
 
 	bank, err := cash.New(db).CreateAccount(ctx, cash.AccountRequest{
