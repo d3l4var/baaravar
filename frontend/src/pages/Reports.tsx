@@ -97,6 +97,7 @@ export default function Reports() {
             <Row label="درآمد خالص" value={pnl.netRevenue} strong />
             <Row label="بهای کالای فروش‌رفته" value={pnl.cogs} />
             <Row label="سود ناخالص" value={pnl.grossProfit} strong />
+            <Row label="اضافه‌صندوق" value={pnl.cashOverages} />
             <Row label="هزینه‌های عملیاتی" value={pnl.operatingExpenses} />
             <Row label="سود خالص" value={pnl.netProfit} strong />
           </tbody>
