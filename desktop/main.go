@@ -13,11 +13,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/identity"
+	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -59,6 +61,13 @@ func main() {
 		log.Printf("وضعیت شناسهٔ نصب: ایجاد شد")
 	} else {
 		log.Printf("وضعیت شناسهٔ نصب: تأیید شد")
+	}
+
+	// نصب تازه باید پیش از نمایش رابط کاربری یک دوره مالی قابل ثبت داشته باشد.
+	if p, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+		log.Fatalf("ساخت/بازیابی دوره مالی جاری: %v", err)
+	} else {
+		log.Printf("دوره مالی فعال: %s (%s تا %s)", p.Name, p.StartDate, p.EndDate)
 	}
 
 	// پشتیبان‌گیری خودکار در پس‌زمینه
