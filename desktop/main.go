@@ -70,7 +70,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("فایل‌های رابط کاربری: %v", err)
 	}
-	handler := api.New(db).WithWebDirFS(webFS).Handler()
+	handler := api.New(db).WithWebDirFS(webFS).WithBackupDir(filepath.Join(filepath.Dir(dbPath), "backups")).Handler()
 
 	err = wails.Run(&options.App{
 		Title:     "بارآور — حسابداری و مدیریت فروشگاه",
