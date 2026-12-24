@@ -811,6 +811,9 @@ func (s *Service) UpdateAccount(ctx context.Context, id string, req AccountReque
 		args = append(args, active)
 	}
 	if len(sets) == 0 {
+		// Release the only SQLite connection before querying through s.db.
+		// With MaxOpenConns(1), accountByID would otherwise wait on this tx.
+		_ = tx.Rollback()
 		return s.accountByID(ctx, id)
 	}
 	sets = append(sets, "updated_at = ?")
@@ -867,6 +870,9 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 	}
 	diff := req.ActualBalance - current
 	if diff == 0 {
+		// The transaction owns the only pooled SQLite connection. Close it
+		// before accountByID acquires a connection from s.db.
+		_ = tx.Rollback()
 		return s.accountByID(ctx, id)
 	}
 
