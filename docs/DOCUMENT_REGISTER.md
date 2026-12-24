@@ -43,6 +43,7 @@
 |-------|---------|------|-------|------|
 | DOC-C-001 | ساختار مخزن و استاندارد کد | 1.0 | پیش‌نویس تأییدشده | docs/03-engineering/REPOSITORY_STRUCTURE.md |
 | DOC-C-002 | امنیت، ممیزی و کیفیت | 1.0 | پیش‌نویس | docs/03-engineering/SECURITY_AUDIT.md |
+| DOC-C-003 | کنترل مسیرهای نوشتن شناسهٔ نصب | 1.0 | همراه PR بستهٔ WA-01 | docs/03-engineering/INSTALLATION_IDENTITY_WRITE_PATHS.md |
 
 ### گروه D — Runbook و عملیات
 

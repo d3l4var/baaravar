@@ -33,10 +33,14 @@ type Service struct {
 func New(db *sql.DB) *Service { return &Service{db: db} }
 
 // List همه تنظیمات را برمی‌گرداند.
+// ردیف شناسهٔ نصب (general/installation_id) از فهرست عمومی حذف می‌شود تا
+// هرگز از APIهای عمومی برگردانده نشود (KEY-SPEC-BAARAVAR-ID-001 §6).
 func (s *Service) List(ctx context.Context) ([]Setting, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT category, key, value, value_type, COALESCE(description, ''), is_system
-		   FROM settings ORDER BY category, key`)
+		   FROM settings
+		  WHERE NOT (category = 'general' AND key = 'installation_id')
+		  ORDER BY category, key`)
 	if err != nil {
 		return nil, fmt.Errorf("cannot list settings: %w", err)
 	}
@@ -74,6 +78,12 @@ func (s *Service) Get(ctx context.Context, category, key string) (string, error)
 func (s *Service) Set(ctx context.Context, category, key, value string) error {
 	if category == "" || key == "" {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "دسته و کلید تنظیم الزامی است")
+	}
+	// شناسهٔ نصب از مسیر سرویس تنظیمات قابل تغییر نیست؛ تنها رویهٔ
+	// بازکلیدزنی (§7) می‌تواند آن را عوض کند (KEY-SPEC-BAARAVAR-ID-001 §6).
+	if category == "general" && key == "installation_id" {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"شناسهٔ نصب قابل ویرایش نیست؛ تنها با رویهٔ بازکلیدزنی تغییر می‌کند")
 	}
 	var valueType string
 	err := s.db.QueryRowContext(ctx,

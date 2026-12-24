@@ -17,6 +17,7 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
+	"github.com/d3l4var/baaravar/internal/identity"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -49,6 +50,15 @@ func main() {
 	}
 	if err := sqlite.NewMigrator(db, migDir).Up(); err != nil {
 		log.Fatalf("اجرای Migration: %v", err)
+	}
+
+	// شناسهٔ نصب پس از Migrationها و پیش از سرو رابط کاربری (KEY-SPEC-BAARAVAR-ID-001 §5)
+	if res, err := identity.New(db).Bootstrap(context.Background()); err != nil {
+		log.Printf("هشدار: شناسهٔ نصب نامشخص است (%v)؛ فقط حسابداری محلی ادامه می‌یابد", err)
+	} else if res.Created {
+		log.Printf("وضعیت شناسهٔ نصب: ایجاد شد")
+	} else {
+		log.Printf("وضعیت شناسهٔ نصب: تأیید شد")
 	}
 
 	// پشتیبان‌گیری خودکار در پس‌زمینه

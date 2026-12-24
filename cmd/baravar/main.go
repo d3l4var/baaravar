@@ -22,6 +22,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
+	"github.com/d3l4var/baaravar/internal/identity"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
@@ -416,6 +417,25 @@ func handleServe() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Migrationها و سپس Bootstrap شناسهٔ نصب: پس از موفقیت Migrationها و پیش از
+	// شنود HTTP (KEY-SPEC-BAARAVAR-ID-001 §5). در صورت خطای شناسه، حسابداری
+	// محلی ادامه می‌یابد ولی هیچ سطح شریکی نباید باز شود (fail-closed).
+	migDir, err := filepath.Abs(migrationsDir)
+	if err != nil {
+		migDir = migrationsDir
+	}
+	if err := sqlite.NewMigrator(db, migDir).Up(); err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
+		os.Exit(1)
+	}
+	if res, err := identity.New(db).Bootstrap(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "هشدار: شناسهٔ نصب نامشخص است (%v)؛ فقط حسابداری محلی ادامه می‌یابد.\n", err)
+	} else if res.Created {
+		fmt.Println("وضعیت شناسهٔ نصب: ایجاد شد")
+	} else {
+		fmt.Println("وضعیت شناسهٔ نصب: تأیید شد")
+	}
 
 	// نصب تازه هیچ دوره مالی ندارد و بدون آن هیچ سندی ثبت نمی‌شود؛ دوره سال
 	// جاری (شمسی) در صورت نبود، خودکار ساخته می‌شود.
