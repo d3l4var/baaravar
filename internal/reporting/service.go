@@ -122,7 +122,7 @@ type CashFlow struct {
 // cashAccountsSQL فهرست کد حساب‌های نقدی را از خود جدول cash_accounts
 // می‌خواند تا حساب‌های تازه‌ساخته (صندوق/بانک دوم به بعد) هم در گزارش‌ها
 // دیده شوند؛ پیش‌تر سه کد ثابت در کد نوشته شده بود.
-const cashAccountsSQL = `SELECT account_code FROM cash_accounts WHERE is_active = 1`
+const cashAccountsSQL = `SELECT account_code FROM cash_accounts`
 
 // cashFlowLabels برچسب فارسی هر نوع رویداد و بخش آن
 var cashFlowLabels = map[string]struct {
