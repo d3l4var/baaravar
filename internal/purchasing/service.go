@@ -997,16 +997,16 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 
 func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idempotencyKey string) (Result, error) {
 	var (
-		docNo       string
-		supplierID  string
-		date        string
-		periodID    string
-		subtotal    int64
-		discount    int64
-		taxTotal    int64
-		landedTotal int64
-		total       int64
-		paid        int64
+		docNo         string
+		supplierID    string
+		date          string
+		periodID      string
+		subtotal      int64
+		discount      int64
+		taxTotal      int64
+		landedTotal   int64
+		total         int64
+		paid          int64
 		due           int64
 		cashAccountID sql.NullString
 		status        string
