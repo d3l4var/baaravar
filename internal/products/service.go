@@ -406,8 +406,11 @@ type Detail struct {
 	CostMethod   string `json:"costMethod"`
 	MinStock     int64  `json:"minStock"`
 	SalePrice    int64  `json:"salePrice"`
-	Quantity     int64  `json:"quantity"`
-	StockValue   int64  `json:"stockValue"`
+	Quantity            int64 `json:"quantity"` // موجودی قابل فروش در loc-main
+	QuarantineQuantity int64 `json:"quarantineQuantity"`
+	ScrapQuantity      int64 `json:"scrapQuantity"`
+	PhysicalQuantity   int64 `json:"physicalQuantity"`
+	StockValue          int64 `json:"stockValue"`
 	ExpiryDate   string `json:"expiryDate,omitempty"`
 	IsActive     bool   `json:"isActive"`
 	// BaseUnitRowID ردیف واحد پایه برای به‌روزرسانی قیمت
@@ -428,6 +431,9 @@ func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) 
 		                   JOIN product_units pu ON pu.id = pr.product_unit_id AND pu.is_base = 1
 		                  WHERE pr.product_id = p.id AND pr.price_type = 'sale' AND pr.valid_until IS NULL
 		                  ORDER BY pr.valid_from DESC LIMIT 1), 0),
+		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id AND sb.stock_location_id = 'loc-main'), 0),
+		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id AND sb.stock_location_id = 'loc-quarantine'), 0),
+		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id AND sb.stock_location_id = 'loc-waste'), 0),
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
 		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
 		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0),
@@ -439,7 +445,8 @@ func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) 
 		  WHERE p.id = ?`, productID).
 		Scan(&d.ID, &d.SKU, &d.Name, &d.Barcode, &d.CategoryID, &d.CategoryName,
 			&d.UnitName, &d.CostMethod, &d.MinStock, &d.SalePrice,
-			&d.Quantity, &d.StockValue, &d.ExpiryDate, &active, &d.BaseUnitRowID)
+			&d.Quantity, &d.QuarantineQuantity, &d.ScrapQuantity, &d.PhysicalQuantity,
+			&d.StockValue, &d.ExpiryDate, &active, &d.BaseUnitRowID)
 	if err == sql.ErrNoRows {
 		return Detail{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "کالا یافت نشد", productID)
 	}
