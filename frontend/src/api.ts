@@ -63,6 +63,9 @@ export interface StockRow {
   sku: string
   name: string
   quantity: number
+  quarantineQuantity: number
+  scrapQuantity: number
+  physicalQuantity: number
   value: number
   minStock: number
   belowMin: boolean
@@ -358,6 +361,9 @@ export interface ProductDetail {
   minStock: number
   salePrice: number
   quantity: number
+  quarantineQuantity: number
+  scrapQuantity: number
+  physicalQuantity: number
   stockValue: number
   expiryDate?: string
   isActive: boolean
