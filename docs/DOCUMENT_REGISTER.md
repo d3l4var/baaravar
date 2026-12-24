@@ -52,6 +52,7 @@
 |-------|---------|------|-------|------|
 | DOC-D-001 | راه‌اندازی محیط توسعه | 1.0 | پیش‌نویس | docs/04-runbook/DEVELOPMENT_SETUP.md |
 | DOC-D-002 | ساخت نسخه، Migration و پشتیبان‌گیری | 1.0 | پیش‌نویس | docs/04-runbook/BUILD_MIGRATION_BACKUP.md |
+| DOC-D-003 | Runbook یکپارچگی شریک: Snapshot کاتالوگ/قیمت پایه | 0.1 | آماده برای dry-run (WA-02) | docs/04-runbook/PARTNER_SNAPSHOT_INTEGRATION.md |
 
 ### سند بازبینی و رفع عیوب
 

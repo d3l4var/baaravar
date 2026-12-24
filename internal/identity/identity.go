@@ -167,6 +167,40 @@ func (s *Service) Bootstrap(ctx context.Context) (Result, error) {
 	return Result{ID: value, Created: created}, nil
 }
 
+// Current شناسهٔ نصب فعلی را می‌خواند و در صورت نبود/نامتعارف‌بودن/تکراری‌بودن
+// خطای تشخیصی برمی‌گرداند؛ هیچ نوشتنی انجام نمی‌دهد و مقدار را لاگ نمی‌کند.
+// برای دروازه‌های fail-closed سطح شریک استفاده می‌شود (KEY-SPEC §5/§9).
+func Current(ctx context.Context, db *sql.DB) (string, error) {
+	rows, err := db.QueryContext(ctx,
+		`SELECT value FROM settings WHERE category = ? AND key = ?`, settingCat, settingKey)
+	if err != nil {
+		return "", &Diagnostic{Code: CodeUnwritable, Err: err}
+	}
+	defer rows.Close()
+
+	var value string
+	count := 0
+	for rows.Next() {
+		if err := rows.Scan(&value); err != nil {
+			return "", &Diagnostic{Code: CodeUnwritable, Err: err}
+		}
+		count++
+		if count > 1 {
+			return "", &Diagnostic{Code: CodeDuplicate, Err: errDuplicate}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", &Diagnostic{Code: CodeUnwritable, Err: err}
+	}
+	if count == 0 {
+		return "", &Diagnostic{Code: CodeMissing}
+	}
+	if !IsCanonical(value) {
+		return "", &Diagnostic{Code: CodeMalformed}
+	}
+	return value, nil
+}
+
 // readIdentity مقدار ردیف شناسه را می‌خواند. بیش از یک ردیف (نظری) خطای
 // تشخیصی errDuplicate می‌دهد.
 func readIdentity(ctx context.Context, tx *sql.Tx) (string, bool, error) {
