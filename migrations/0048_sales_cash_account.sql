@@ -27,7 +27,7 @@ UPDATE sale_items
 
 UPDATE sales_return_items
    SET return_quantity_base = COALESCE((
-       SELECT CAST(sri.return_quantity * si.quantity_base / si.quantity AS INTEGER)
+       SELECT CAST(sales_return_items.return_quantity * si.quantity_base / si.quantity AS INTEGER)
          FROM sale_items si
         WHERE si.id = sales_return_items.original_sale_item_id AND si.quantity > 0
    ), 0);
@@ -39,7 +39,7 @@ UPDATE purchase_items
 
 UPDATE purchase_return_items
    SET return_quantity_base = COALESCE((
-       SELECT CAST(pri.return_quantity * pi.quantity_base / pi.quantity AS INTEGER)
+       SELECT CAST(purchase_return_items.return_quantity * pi.quantity_base / pi.quantity AS INTEGER)
          FROM purchase_items pi
         WHERE pi.id = purchase_return_items.original_purchase_item_id AND pi.quantity > 0
    ), 0);
