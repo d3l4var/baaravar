@@ -67,3 +67,42 @@ func TestSaleReceiptUpdatesSelectedPOSSubledgerOnly(t *testing.T) {
 		t.Fatalf("cash-to-GL reconciliation: mismatches=%d err=%v", mismatches, err)
 	}
 }
+
+
+func TestCashSaleUpdatesCashSubledgerAndGeneralLedger(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-SALE-CASH", "کالای فروش نقدی", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 5, UnitPrice: 1000}},
+	}); err != nil {
+		t.Fatalf("seed purchase: %v", err)
+	}
+
+	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		FinancialDate: testsupport.FinancialDate,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
+		PaidTotal:     3000,
+	}); err != nil {
+		t.Fatalf("post cash sale: %v", err)
+	}
+
+	var cashBalance, posBalance int64
+	if err := db.QueryRowContext(ctx, "SELECT current_balance FROM cash_accounts WHERE id = 'cash-main'").Scan(&cashBalance); err != nil {
+		t.Fatalf("read cash balance: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT current_balance FROM cash_accounts WHERE id = 'pos-main'").Scan(&posBalance); err != nil {
+		t.Fatalf("read POS balance: %v", err)
+	}
+	if cashBalance != 3000 || posBalance != 0 {
+		t.Fatalf("cash sale channel mismatch: cash=%d POS=%d, want cash=3000 POS=0", cashBalance, posBalance)
+	}
+	if mismatches, err := cash.CheckBalanceConsistency(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash subledger consistency after cash sale: mismatches=%d err=%v", mismatches, err)
+	}
+	if mismatches, err := cash.CheckLedgerReconciliation(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash-to-GL reconciliation after cash sale: mismatches=%d err=%v", mismatches, err)
+	}
+}
