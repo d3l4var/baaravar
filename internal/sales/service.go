@@ -1000,8 +1000,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		// orig.returned value and can exceed the sold quantity.
 		requestedBySaleItem := make(map[string]int64, len(req.Items))
 		for _, ri := range req.Items {
-			orig, ok := byID[ri.SaleItemID]
-			if !ok {
+			if _, ok := byID[ri.SaleItemID]; !ok {
 				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 					"قلم فاکتور اصلی یافت نشد", ri.SaleItemID)
 			}
