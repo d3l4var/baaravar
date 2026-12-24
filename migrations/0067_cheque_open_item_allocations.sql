@@ -5,6 +5,13 @@ ALTER TABLE cheques ADD COLUMN allocated_amount INTEGER NOT NULL DEFAULT 0
 ALTER TABLE cheques ADD COLUMN unallocated_amount INTEGER NOT NULL DEFAULT 0
     CHECK (unallocated_amount >= 0);
 
+CREATE TRIGGER trg_cheques_allocation_totals_validate
+BEFORE UPDATE OF allocated_amount, unallocated_amount ON cheques
+WHEN NEW.allocated_amount + NEW.unallocated_amount <> NEW.amount
+BEGIN
+    SELECT RAISE(ABORT, 'cheque allocation totals must equal cheque amount');
+END;
+
 CREATE TABLE cheque_allocations (
     id TEXT PRIMARY KEY,
     cheque_id TEXT NOT NULL,
