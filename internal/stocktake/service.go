@@ -95,7 +95,7 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 
 	// عکس فوری موجودی: جمع گردش‌های ثبت‌شدهٔ هر کالای فعال
 	rows, err := tx.QueryContext(ctx,
-		`SELECT p.id, COALESCE(SUM(sm.quantity_delta), 0)
+		`SELECT p.id, COALESCE(SUM(sm.quantity_delta), 0), COALESCE(MAX(sm.rowid), 0)
 		   FROM products p
 		   LEFT JOIN stock_movements sm ON sm.product_id = p.id
 		  WHERE p.is_active = 1 AND p.is_service = 0
@@ -105,13 +105,14 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 		return Detail{}, fmt.Errorf("cannot snapshot stock: %w", err)
 	}
 	type snap struct {
-		productID string
-		qty       int64
+		productID   string
+		qty         int64
+		movementSeq int64
 	}
 	var snaps []snap
 	for rows.Next() {
 		var sn snap
-		if err := rows.Scan(&sn.productID, &sn.qty); err != nil {
+		if err := rows.Scan(&sn.productID, &sn.qty, &sn.movementSeq); err != nil {
 			rows.Close()
 			return Detail{}, fmt.Errorf("cannot scan snapshot: %w", err)
 		}
@@ -126,9 +127,10 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 	for _, sn := range snaps {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO stocktake_items
-			 (id, stocktake_id, product_id, expected_qty, counted_qty, unit_cost, created_at)
-			 VALUES (?, ?, ?, ?, ?, 0, ?)`,
-			ids.New("sti"), takeID, sn.productID, sn.qty, sn.qty, now); err != nil {
+			 (id, stocktake_id, product_id, expected_qty, counted_qty, unit_cost,
+			  snapshot_movement_seq, created_at)
+			 VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+			ids.New("sti"), takeID, sn.productID, sn.qty, sn.qty, sn.movementSeq, now); err != nil {
 			return Detail{}, fmt.Errorf("cannot insert stocktake item: %w", err)
 		}
 	}
@@ -163,8 +165,11 @@ func (s *Service) SetCount(ctx context.Context, takeID, productID string, counte
 			"شمارش قطعی‌شده قابل ویرایش نیست", status)
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET counted_qty = ?, counted_at = ? WHERE stocktake_id = ? AND product_id = ?`,
-		counted, time.Now().UTC().UnixMilli(), takeID, productID)
+		`UPDATE stocktake_items
+		    SET counted_qty = ?, counted_at = ?,
+		        counted_movement_seq = (SELECT COALESCE(MAX(rowid), 0) FROM stock_movements WHERE product_id = ?)
+		  WHERE stocktake_id = ? AND product_id = ?`,
+		counted, time.Now().UTC().UnixMilli(), productID, takeID, productID)
 	if err != nil {
 		return fmt.Errorf("cannot update count: %w", err)
 	}
@@ -211,10 +216,9 @@ func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
 		        si.expected_qty + COALESCE((
 		            SELECT SUM(sm.quantity_delta)
 		              FROM stock_movements sm
-		              JOIN stock_documents sd ON sd.id = sm.stock_document_id
-		             WHERE sm.product_id = si.product_id
-		               AND sd.created_at > st.created_at
-		               AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		              WHERE sm.product_id = si.product_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
 		        ), 0) AS expected_at_count,
 		        si.counted_qty, si.unit_cost
 		   FROM stocktake_items si
@@ -272,7 +276,8 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 	var untrackedCounts int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM stocktake_items
-		  WHERE stocktake_id = ? AND counted_qty <> expected_qty AND counted_at IS NULL`,
+		  WHERE stocktake_id = ? AND counted_qty <> expected_qty
+		    AND (snapshot_movement_seq IS NULL OR counted_movement_seq IS NULL)`,
 		takeID).Scan(&untrackedCounts); err != nil {
 		return Detail{}, fmt.Errorf("cannot validate count timestamps: %w", err)
 	}
@@ -292,10 +297,9 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 		            si.expected_qty + COALESCE((
 		                SELECT SUM(sm.quantity_delta)
 		                  FROM stock_movements sm
-		                  JOIN stock_documents sd ON sd.id = sm.stock_document_id
-		                 WHERE sm.product_id = si.product_id
-		                   AND sd.created_at > st.created_at
-		                   AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		                  WHERE sm.product_id = si.product_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
 		            ), 0)
 		        ) AS difference,
 		        si.unit_cost
@@ -306,10 +310,9 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 		        si.expected_qty + COALESCE((
 		            SELECT SUM(sm.quantity_delta)
 		              FROM stock_movements sm
-		              JOIN stock_documents sd ON sd.id = sm.stock_document_id
-		             WHERE sm.product_id = si.product_id
-		               AND sd.created_at > st.created_at
-		               AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		              WHERE sm.product_id = si.product_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
 		        ), 0)
 		    )
 		  ORDER BY si.product_id`, takeID)
@@ -396,10 +399,9 @@ func (s *Service) List(ctx context.Context, limit int) ([]Header, error) {
 		                si.expected_qty + COALESCE((
 		                    SELECT SUM(sm.quantity_delta)
 		                      FROM stock_movements sm
-		                      JOIN stock_documents sd ON sd.id = sm.stock_document_id
-		                     WHERE sm.product_id = si.product_id
-		                       AND sd.created_at > st.created_at
-		                       AND sd.created_at <= COALESCE(si.counted_at, st.created_at)
+		                      WHERE sm.product_id = si.product_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
 		                ), 0)
 		            ))
 		   FROM stocktakes st
