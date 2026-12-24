@@ -998,6 +998,7 @@ export interface Cheque {
   amount: number
   allocatedAmount: number
   unallocatedAmount: number
+  allocationState: 'legacy_unreconciled' | 'allocated' | 'reversed'
   dueDate: string
   chequeNo?: string
   bankName?: string
