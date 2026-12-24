@@ -29,20 +29,20 @@ func New(db *sql.DB) *Service {
 
 // Cheque یک چک
 type Cheque struct {
-	ID            string `json:"id"`
-	Direction     string `json:"direction"` // received | paid
-	ContactID     string `json:"contactId"`
-	ContactName   string `json:"contactName"`
-	Amount           int64  `json:"amount"`
-	AllocatedAmount  int64  `json:"allocatedAmount"`
-	UnallocatedAmount int64 `json:"unallocatedAmount"`
-	DueDate       string `json:"dueDate"`
-	ChequeNo      string `json:"chequeNo,omitempty"`
-	BankName      string `json:"bankName,omitempty"`
-	Status        string `json:"status"` // in_hand | collected | bounced | settled
-	FinancialDate string `json:"financialDate"`
-	Notes         string `json:"notes,omitempty"`
-	CreatedAt     int64  `json:"createdAt"`
+	ID                string `json:"id"`
+	Direction         string `json:"direction"` // received | paid
+	ContactID         string `json:"contactId"`
+	ContactName       string `json:"contactName"`
+	Amount            int64  `json:"amount"`
+	AllocatedAmount   int64  `json:"allocatedAmount"`
+	UnallocatedAmount int64  `json:"unallocatedAmount"`
+	DueDate           string `json:"dueDate"`
+	ChequeNo          string `json:"chequeNo,omitempty"`
+	BankName          string `json:"bankName,omitempty"`
+	Status            string `json:"status"` // in_hand | collected | bounced | settled
+	FinancialDate     string `json:"financialDate"`
+	Notes             string `json:"notes,omitempty"`
+	CreatedAt         int64  `json:"createdAt"`
 }
 
 // CreateRequest درخواست ثبت چک
