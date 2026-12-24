@@ -212,6 +212,8 @@ export default function Cheques() {
                 <th>نوع</th>
                 <th>طرف حساب</th>
                 <th>مبلغ</th>
+                <th>تخصیص به بدهی</th>
+                <th>مازاد / پیش‌پرداخت</th>
                 <th>سررسید</th>
                 <th>شماره</th>
                 <th>بانک</th>
@@ -228,6 +230,8 @@ export default function Cheques() {
                     <td>{c.direction === 'received' ? 'دریافتی' : 'پرداختی'}</td>
                     <td>{c.contactName}</td>
                     <td>{rial(c.amount)}</td>
+                    <td>{rial(c.allocatedAmount)}</td>
+                    <td>{rial(c.unallocatedAmount)}</td>
                     <td style={{ color: overdue ? 'var(--bad, #b91c1c)' : undefined }}>
                       {gregorianToJalali(c.dueDate)}
                       {overdue ? ' (معوق)' : ''}
