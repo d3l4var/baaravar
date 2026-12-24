@@ -457,8 +457,9 @@ func handleServe() {
 		fmt.Printf("دوره مالی فعال: %s (%s تا %s)\n", p.Name, p.StartDate, p.EndDate)
 	}
 
-	// پشتیبان‌گیری خودکار (بر اساس تنظیمات backup/*)
-	go backup.NewScheduler(db, version, backup.DefaultDir()).Start(ctx)
+	// همهٔ مسیرهای پشتیبان‌گیری (خودکار، دستی و API) کنار دیتابیس قرار می‌گیرند.
+	backupDir := filepath.Join(filepath.Dir(dbPath), "backups")
+	go backup.NewScheduler(db, version, backupDir).Start(ctx)
 
 	webDir := flagValue("--web", "frontend/dist")
 
@@ -478,7 +479,7 @@ func handleServe() {
 	}
 
 	fmt.Printf("بارآور — سرور API محلی روی http://%s:%s (رابط کاربری: %s)\n", host, port, webDir)
-	if err := api.New(db).WithWebDir(webDir).WithToken(token).ListenAndServe(ctx, host+":"+port); err != nil {
+	if err := api.New(db).WithWebDir(webDir).WithBackupDir(backupDir).WithToken(token).ListenAndServe(ctx, host+":"+port); err != nil {
 		fmt.Fprintf(os.Stderr, "خطای سرور: %v\n", err)
 		os.Exit(1)
 	}
@@ -692,11 +693,12 @@ func handleBackup() {
 	}
 	defer db.Close()
 
-	dir := flagValue("--dir", backup.DefaultDir())
+	dir := flagValue("--dir", filepath.Join(filepath.Dir(dbPath), "backups"))
 	name := ""
-	if output := flagValue("--output", ""); output != "" {
-		dir = filepath.Dir(output)
-		name = filepath.Base(output)
+	outputPath := flagValue("--output", "")
+	if outputPath != "" {
+		dir = filepath.Dir(outputPath)
+		name = filepath.Base(outputPath)
 	}
 
 	svc := backup.New(db, version)
@@ -711,9 +713,13 @@ func handleBackup() {
 			keep = n
 		}
 	}
-	removed, err := svc.Prune(dir, keep)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "هشدار در هرس پشتیبان‌های قدیمی: %v\n", err)
+	// An explicit --output path must never trigger deletion of unrelated .db files.
+	removed := 0
+	if outputPath == "" {
+		removed, err = svc.Prune(dir, keep)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار در هرس پشتیبان‌های قدیمی: %v\n", err)
+		}
 	}
 
 	fmt.Printf("پشتیبان ساخته شد: %s\n", info.Path)
