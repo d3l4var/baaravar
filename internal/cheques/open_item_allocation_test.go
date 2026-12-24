@@ -16,7 +16,7 @@ func TestReceivedChequeDoesNotSettleReceivableBeforeCollection(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
 	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR", "کالای چک دریافتی", costing.MethodMovingAverage)
-	contactID := testsupport.CreateSupplier(t, db, "مشتری چک")
+	contactID := testsupport.CreateCustomer(t, db, "مشتری چک")
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
 		Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 5000}},
@@ -50,7 +50,7 @@ func TestUncollectedExcessChequeDoesNotCreateCustomerPrepayment(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
 	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR-EXCESS", "کالای مازاد چک", costing.MethodMovingAverage)
-	contactID := testsupport.CreateSupplier(t, db, "مشتری چک مازاد")
+	contactID := testsupport.CreateCustomer(t, db, "مشتری چک مازاد")
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
 		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 10000}},
@@ -75,12 +75,19 @@ func TestUncollectedExcessChequeDoesNotCreateCustomerPrepayment(t *testing.T) {
 		t.Fatalf("uncollected cheque created customer prepayment: %d", got)
 	}
 
-	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err != nil {
-		t.Fatalf("bounce excess received cheque: %v", err)
+	collected, err := cheques.New(db).Collect(ctx, cheque.ID, "cash-main")
+	if err != nil {
+		t.Fatalf("collect received cheque: %v", err)
 	}
-	assertReceivableBalance(t, db, sale.SaleID, 10000, 0, "open")
-	if got := contactLedgerBalance(t, db, "2300", contactID, false); got != 0 {
-		t.Fatalf("bounced cheque must not create prepayment: %d", got)
+	if collected.AllocatedAmount != 10000 || collected.UnallocatedAmount != 2000 {
+		t.Fatalf("collected cheque allocation totals: allocated=%d unallocated=%d", collected.AllocatedAmount, collected.UnallocatedAmount)
+	}
+	assertReceivableBalance(t, db, sale.SaleID, 0, 10000, "settled")
+	if got := contactLedgerBalance(t, db, "2300", contactID, false); got != 2000 {
+		t.Fatalf("customer prepayment after collection = %d, want 2000", got)
+	}
+	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cheque allocation integrity after collection: mismatches=%d err=%v", mismatches, err)
 	}
 }
 
@@ -118,6 +125,25 @@ func TestUnsettledPaidChequeDoesNotReduceSupplierPayable(t *testing.T) {
 	}
 	if got := contactLedgerBalance(t, db, "1401", contactID, true); got != 0 {
 		t.Fatalf("unsettled cheque created supplier prepayment GL balance = %d, want 0", got)
+	}
+
+	settledCheque, err := cheques.New(db).Settle(ctx, cheque.ID, "cash-main")
+	if err != nil {
+		t.Fatalf("settle paid cheque: %v", err)
+	}
+	if settledCheque.AllocatedAmount != 10000 || settledCheque.UnallocatedAmount != 2000 {
+		t.Fatalf("settled cheque allocation totals: allocated=%d unallocated=%d", settledCheque.AllocatedAmount, settledCheque.UnallocatedAmount)
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT balance, allocated_amount, status FROM payables WHERE source_document_id = ?", purchase.PurchaseID,
+	).Scan(&balance, &allocated, &status); err != nil {
+		t.Fatalf("read settled payable: %v", err)
+	}
+	if balance != 0 || allocated != 10000 || status != "settled" {
+		t.Fatalf("supplier payable after cheque settlement: balance=%d allocated=%d status=%s", balance, allocated, status)
+	}
+	if got := contactLedgerBalance(t, db, "1401", contactID, true); got != 2000 {
+		t.Fatalf("supplier prepayment after cheque settlement = %d, want 2000", got)
 	}
 }
 
