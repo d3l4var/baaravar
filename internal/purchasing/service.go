@@ -43,6 +43,7 @@ type PurchaseRequest struct {
 	// اقلام سرشکن می‌شود.
 	LandedCost     int64
 	PaidTotal      int64
+	CashAccountID  string
 	Notes          string
 	IdempotencyKey string
 }
@@ -889,6 +890,16 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 
 	purchaseID := ids.New("pur")
 	now := time.Now().UTC().UnixMilli()
+	cashAccountID := ""
+	if req.PaidTotal > 0 {
+		cashAccountID = req.CashAccountID
+		if cashAccountID == "" {
+			cashAccountID = "cash-main"
+		}
+		if _, err := cash.New(s.db).AccountCodeTx(ctx, tx, cashAccountID); err != nil {
+			return "", "", err
+		}
+	}
 	paymentStatus := "unpaid"
 	switch {
 	case totals.due == 0:
@@ -900,12 +911,12 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		`INSERT INTO purchases
 		 (id, document_no, business_event_id, supplier_id, financial_date, receipt_date,
 		  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
-		  landed_cost_total, total, paid_total, due_total, invoice_status, receipt_status,
+		  landed_cost_total, total, paid_total, due_total, cash_account_id, invoice_status, receipt_status,
 		  payment_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
+		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
 		purchaseID, docNo, req.SupplierID, req.FinancialDate, period.ID,
 		totals.subtotal, totals.discount, req.LandedCost, totals.total, req.PaidTotal, totals.due,
-		paymentStatus, nullString(req.Notes), now, now,
+		nullString(cashAccountID), paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
 	}
@@ -965,15 +976,16 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		landedTotal int64
 		total       int64
 		paid        int64
-		due         int64
-		status      string
+		due           int64
+		cashAccountID sql.NullString
+		status        string
 	)
 	err := tx.QueryRowContext(ctx,
 		`SELECT document_no, supplier_id, financial_date, fiscal_period_id, subtotal, discount_total,
-		        tax_deductible, landed_cost_total, total, paid_total, due_total, invoice_status
+		        tax_deductible, landed_cost_total, total, paid_total, due_total, cash_account_id, invoice_status
 		   FROM purchases WHERE id = ?`, purchaseID).
 		Scan(&docNo, &supplierID, &date, &periodID, &subtotal, &discount, &taxTotal,
-			&landedTotal, &total, &paid, &due, &status)
+			&landedTotal, &total, &paid, &due, &cashAccountID, &status)
 	if err == sql.ErrNoRows {
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور خرید یافت نشد", purchaseID)
 	}
@@ -1075,7 +1087,20 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 	}); err != nil {
 		return Result{}, err
 	}
+	var cashMovement cash.DocumentMovementResult
 	if paid > 0 {
+		cashAccountIDValue := cashAccountID.String
+		if cashAccountIDValue == "" {
+			cashAccountIDValue = "cash-main"
+		}
+		cashMovement, err = cash.New(s.db).RecordDocumentMovementTx(ctx, tx, cash.DocumentMovementRequest{
+			CashAccountID: cashAccountIDValue, EventID: ev.EventID,
+			ContactID: supplierID, Amount: paid, FinancialDate: date,
+			PeriodID: period.ID, Description: "پرداخت فاکتور خرید " + docNo, IsReceipt: false,
+		})
+		if err != nil {
+			return Result{}, err
+		}
 		if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 			EventID:            ev.EventID,
 			EventType:          "purchase.cash_paid",
@@ -1083,6 +1108,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 			PeriodID:           period.ID,
 			Description:        "پرداخت هم‌زمان با خرید " + docNo,
 			Amounts:            accounting.Amounts{Amount: paid},
+			Override:           map[string]string{"1101": cashMovement.AccountCode},
 			SourceDocumentID:   purchaseID,
 			SourceDocumentType: "purchase",
 		}); err != nil {
@@ -1106,15 +1132,34 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 
 	now := time.Now().UTC().UnixMilli()
 	if due > 0 {
+		payableID := ids.New("pay")
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO payables
 			 (id, contact_id, source_document_id, source_document_type, business_event_id,
 			  original_amount, allocated_amount, balance, status, created_at)
 			 VALUES (?, ?, ?, 'purchase', ?, ?, ?, ?, ?, ?)`,
-			ids.New("pay"), supplierID, purchaseID, ev.EventID,
+			payableID, supplierID, purchaseID, ev.EventID,
 			total, paid, due, payableStatus(due, paid), now,
 		); err != nil {
 			return Result{}, fmt.Errorf("cannot insert payable: %w", err)
+		}
+		if paid > 0 {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO payable_allocations
+				 (id, cash_transaction_id, payable_id, allocated_amount, allocation_date, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				ids.New("pa"), cashMovement.TransactionID, payableID, paid, date, now,
+			); err != nil {
+				return Result{}, fmt.Errorf("cannot allocate same-purchase payment: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO cash_transaction_allocations
+				 (id, cash_transaction_id, target_document_id, target_document_type, allocated_amount, created_at)
+				 VALUES (?, ?, ?, 'payable', ?, ?)`,
+				ids.New("cta"), cashMovement.TransactionID, purchaseID, paid, now,
+			); err != nil {
+				return Result{}, fmt.Errorf("cannot link same-purchase payment allocation: %w", err)
+			}
 		}
 	}
 
