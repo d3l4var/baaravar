@@ -4,10 +4,13 @@ ALTER TABLE cheques ADD COLUMN allocated_amount INTEGER NOT NULL DEFAULT 0
     CHECK (allocated_amount >= 0);
 ALTER TABLE cheques ADD COLUMN unallocated_amount INTEGER NOT NULL DEFAULT 0
     CHECK (unallocated_amount >= 0);
+ALTER TABLE cheques ADD COLUMN allocation_state TEXT NOT NULL DEFAULT 'legacy_unreconciled'
+    CHECK (allocation_state IN ('legacy_unreconciled', 'allocated', 'reversed'));
 
 CREATE TRIGGER trg_cheques_allocation_totals_validate
-BEFORE UPDATE OF allocated_amount, unallocated_amount ON cheques
-WHEN NEW.status <> 'bounced' AND NEW.allocated_amount + NEW.unallocated_amount <> NEW.amount
+BEFORE UPDATE OF allocated_amount, unallocated_amount, allocation_state ON cheques
+WHEN (NEW.allocation_state = 'allocated' AND NEW.allocated_amount + NEW.unallocated_amount <> NEW.amount)
+  OR (NEW.allocation_state = 'reversed' AND (NEW.status <> 'bounced' OR NEW.allocated_amount <> 0 OR NEW.unallocated_amount <> 0))
 BEGIN
     SELECT RAISE(ABORT, 'cheque allocation totals must equal cheque amount');
 END;
