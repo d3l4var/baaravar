@@ -183,10 +183,9 @@ func (r SaleRequest) validate() (saleTotals, error) {
 			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
 	}
 	t.due = t.total - r.PaidTotal
-	if t.due > 0 && r.CustomerID == "" {
-		return saleTotals{}, domainerrors.New(domainerrors.CodeValidationFailed,
-			"فروش نسیه بدون مشتری مجاز نیست")
-	}
+	// Customer requirement is a posting rule, not a draft rule. A cashier
+	// must be able to save an incomplete draft and select/create the customer
+	// before final posting.
 	return t, nil
 }
 
@@ -732,6 +731,11 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		}
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
 			"این فاکتور قبلاً قطعی شده است", status)
+	}
+
+	if due > 0 && (!customerID.Valid || customerID.String == "") {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"فروش نسیه بدون مشتری مجاز نیست")
 	}
 
 	period, err := fiscal.RequireOpen(ctx, tx, date)
