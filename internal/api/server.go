@@ -1874,7 +1874,8 @@ func (s *Server) localBrowserBoundary(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "cross_site_request", "درخواست بین‌مبدأیی مجاز نیست")
 			return
 		}
-		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) &&
+			(r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
 			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || mediaType != "application/json" {
 				writeError(w, http.StatusUnsupportedMediaType, "json_required", "نوع محتوای درخواست باید application/json باشد")
