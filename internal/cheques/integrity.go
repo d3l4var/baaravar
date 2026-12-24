@@ -14,7 +14,7 @@ SELECT COUNT(*)
   FROM cheques c
  WHERE c.allocated_amount <> COALESCE((
        SELECT SUM(CASE WHEN ca.allocation_type IN ('receivable', 'payable') THEN ca.amount ELSE 0 END)
-         FROM cheque_allocations ca WHERE ca.cheque_id = c.id
+         FROM cheque_allocations ca WHERE ca.cheque_id = c.id AND ca.status = 'active'
  ), 0)
     OR c.unallocated_amount <> COALESCE((
        SELECT SUM(CASE WHEN ca.allocation_type IN ('customer_prepayment', 'supplier_prepayment') THEN ca.amount ELSE 0 END)
