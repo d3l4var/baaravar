@@ -36,6 +36,7 @@ type Cheque struct {
 	Amount            int64  `json:"amount"`
 	AllocatedAmount   int64  `json:"allocatedAmount"`
 	UnallocatedAmount int64  `json:"unallocatedAmount"`
+	AllocationState   string `json:"allocationState"`
 	DueDate           string `json:"dueDate"`
 	ChequeNo          string `json:"chequeNo,omitempty"`
 	BankName          string `json:"bankName,omitempty"`
@@ -147,7 +148,7 @@ func allocateChequeOpenItemsTx(ctx context.Context, tx *sql.Tx, chequeID, direct
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE cheques SET allocated_amount = ?, unallocated_amount = ? WHERE id = ?",
+		"UPDATE cheques SET allocated_amount = ?, unallocated_amount = ?, allocation_state = 'allocated' WHERE id = ?",
 		allocated, remaining, chequeID); err != nil {
 		return 0, 0, fmt.Errorf("cannot store cheque allocation totals: %w", err)
 	}
@@ -453,8 +454,9 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 		    SET status = ?,
 		        allocated_amount = CASE WHEN ? = 'bounced' THEN 0 ELSE allocated_amount END,
 		        unallocated_amount = CASE WHEN ? = 'bounced' THEN 0 ELSE unallocated_amount END,
+		        allocation_state = CASE WHEN ? = 'bounced' THEN 'reversed' ELSE allocation_state END,
 		        updated_at = ?
-		  WHERE id = ?`, newStatus, newStatus, newStatus, now, id); err != nil {
+		  WHERE id = ?`, newStatus, newStatus, newStatus, newStatus, now, id); err != nil {
 		return Cheque{}, fmt.Errorf("cannot update cheque: %w", err)
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
@@ -497,12 +499,12 @@ func (s *Service) Get(ctx context.Context, id string) (Cheque, error) {
 	var chequeNo, bankName, notes sql.NullString
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT c.id, c.direction, c.contact_id, COALESCE(ct.name, ''), c.amount,
-		        c.allocated_amount, c.unallocated_amount, c.due_date,
+		        c.allocated_amount, c.unallocated_amount, c.allocation_state, c.due_date,
 		        c.cheque_no, c.bank_name, c.status, c.financial_date, c.notes, c.created_at
 		   FROM cheques c LEFT JOIN contacts ct ON ct.id = c.contact_id
 		  WHERE c.id = ?`, id).
 		Scan(&c.ID, &c.Direction, &c.ContactID, &c.ContactName, &c.Amount,
-			&c.AllocatedAmount, &c.UnallocatedAmount, &c.DueDate,
+			&c.AllocatedAmount, &c.UnallocatedAmount, &c.AllocationState, &c.DueDate,
 			&chequeNo, &bankName, &c.Status, &c.FinancialDate, &notes, &c.CreatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "چک یافت نشد", id)
@@ -557,7 +559,7 @@ func (s *Service) Upcoming(ctx context.Context, days int) ([]Cheque, error) {
 	}
 	limit := time.Now().AddDate(0, 0, days).Format("2006-01-02")
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT c.id, c.direction, c.contact_id, COALESCE(ct.name, ''), c.amount, c.due_date,
+		`SELECT c.id, c.direction, c.contact_id, COALESCE(ct.name, ''), c.amount, c.allocated_amount, c.unallocated_amount, c.allocation_state, c.due_date,
 		        c.cheque_no, c.bank_name, c.status, c.financial_date, c.notes, c.created_at
 		   FROM cheques c LEFT JOIN contacts ct ON ct.id = c.contact_id
 		  WHERE c.status = 'in_hand' AND c.due_date <= ?
@@ -570,7 +572,7 @@ func (s *Service) Upcoming(ctx context.Context, days int) ([]Cheque, error) {
 	for rows.Next() {
 		var c Cheque
 		var chequeNo, bankName, notes sql.NullString
-		if err := rows.Scan(&c.ID, &c.Direction, &c.ContactID, &c.ContactName, &c.Amount,
+		if err := rows.Scan(&c.ID, &c.Direction, &c.ContactID, &c.ContactName, &c.Amount, &c.AllocatedAmount, &c.UnallocatedAmount, &c.AllocationState,
 			&c.DueDate, &chequeNo, &bankName, &c.Status, &c.FinancialDate, &notes, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("cannot scan cheque: %w", err)
 		}
