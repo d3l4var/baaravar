@@ -1,0 +1,151 @@
+package cheques_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/d3l4var/baaravar/internal/cheques"
+	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/sales"
+	"github.com/d3l4var/baaravar/internal/testsupport"
+)
+
+func TestReceivedChequeAllocatesReceivableAndBounceRestoresIt(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR", "کالای چک دریافتی", costing.MethodMovingAverage)
+	contactID := testsupport.CreateSupplier(t, db, "مشتری چک")
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
+		Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 5000}},
+		PaidTotal: 0,
+	})
+	if err != nil {
+		t.Fatalf("post credit sale: %v", err)
+	}
+
+	cheque, err := cheques.New(db).Create(ctx, cheques.CreateRequest{
+		Direction: "received", ContactID: contactID, Amount: 6000,
+		DueDate: testsupport.FinancialDate, FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("create received cheque: %v", err)
+	}
+	if cheque.AllocatedAmount != 6000 || cheque.UnallocatedAmount != 0 {
+		t.Fatalf("cheque allocation totals: allocated=%d unallocated=%d", cheque.AllocatedAmount, cheque.UnallocatedAmount)
+	}
+	assertReceivableBalance(t, db, sale.SaleID, 4000, 6000, "partial")
+
+	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err != nil {
+		t.Fatalf("bounce received cheque: %v", err)
+	}
+	assertReceivableBalance(t, db, sale.SaleID, 10000, 0, "open")
+}
+
+func TestReceivedChequeExcessIsCustomerPrepaymentAndReversesOnBounce(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR-EXCESS", "کالای مازاد چک", costing.MethodMovingAverage)
+	contactID := testsupport.CreateSupplier(t, db, "مشتری چک مازاد")
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
+		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 10000}},
+		PaidTotal: 0,
+	})
+	if err != nil {
+		t.Fatalf("post credit sale: %v", err)
+	}
+	cheque, err := cheques.New(db).Create(ctx, cheques.CreateRequest{
+		Direction: "received", ContactID: contactID, Amount: 12000,
+		DueDate: testsupport.FinancialDate, FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("create excess received cheque: %v", err)
+	}
+	if cheque.AllocatedAmount != 10000 || cheque.UnallocatedAmount != 2000 {
+		t.Fatalf("excess cheque allocation totals: allocated=%d unallocated=%d", cheque.AllocatedAmount, cheque.UnallocatedAmount)
+	}
+	assertReceivableBalance(t, db, sale.SaleID, 0, 10000, "settled")
+	if got := contactLedgerBalance(t, db, "2300", contactID, false); got != 2000 {
+		t.Fatalf("customer prepayment GL balance = %d, want 2000", got)
+	}
+
+	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err != nil {
+		t.Fatalf("bounce excess received cheque: %v", err)
+	}
+	assertReceivableBalance(t, db, sale.SaleID, 10000, 0, "open")
+	if got := contactLedgerBalance(t, db, "2300", contactID, false); got != 0 {
+		t.Fatalf("customer prepayment after bounce = %d, want 0", got)
+	}
+}
+
+func TestPaidChequeAllocatesPayableAndExcessAsSupplierPrepayment(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AP", "کالای چک پرداختی", costing.MethodMovingAverage)
+	contactID := testsupport.CreateSupplier(t, db, "تأمین‌کننده چک")
+	purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID: contactID, FinancialDate: testsupport.FinancialDate,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 10000}},
+	})
+	if err != nil {
+		t.Fatalf("post credit purchase: %v", err)
+	}
+	cheque, err := cheques.New(db).Create(ctx, cheques.CreateRequest{
+		Direction: "paid", ContactID: contactID, Amount: 12000,
+		DueDate: testsupport.FinancialDate, FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("create paid cheque: %v", err)
+	}
+	if cheque.AllocatedAmount != 10000 || cheque.UnallocatedAmount != 2000 {
+		t.Fatalf("paid cheque allocation totals: allocated=%d unallocated=%d", cheque.AllocatedAmount, cheque.UnallocatedAmount)
+	}
+	var balance, allocated int64
+	var status string
+	if err := db.QueryRowContext(ctx,
+		"SELECT balance, allocated_amount, status FROM payables WHERE source_document_id = ?", purchase.PurchaseID,
+	).Scan(&balance, &allocated, &status); err != nil {
+		t.Fatalf("read payable: %v", err)
+	}
+	if balance != 0 || allocated != 10000 || status != "settled" {
+		t.Fatalf("supplier payable not settled: balance=%d allocated=%d status=%s", balance, allocated, status)
+	}
+	if got := contactLedgerBalance(t, db, "1401", contactID, true); got != 2000 {
+		t.Fatalf("supplier prepayment GL balance = %d, want 2000", got)
+	}
+}
+
+func assertReceivableBalance(t *testing.T, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, saleID string, wantBalance, wantAllocated int64, wantStatus string) {
+	t.Helper()
+	var balance, allocated int64
+	var status string
+	if err := db.QueryRowContext(context.Background(),
+		"SELECT balance, allocated_amount, status FROM receivables WHERE source_document_id = ?", saleID,
+	).Scan(&balance, &allocated, &status); err != nil {
+		t.Fatalf("read receivable: %v", err)
+	}
+	if balance != wantBalance || allocated != wantAllocated || status != wantStatus {
+		t.Fatalf("receivable state: balance=%d allocated=%d status=%s; want %d/%d/%s",
+			balance, allocated, status, wantBalance, wantAllocated, wantStatus)
+	}
+}
+
+func contactLedgerBalance(t *testing.T, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, accountCode, contactID string, debitNormal bool) int64 {
+	t.Helper()
+	sign := "jl.credit - jl.debit"
+	if debitNormal {
+		sign = "jl.debit - jl.credit"
+	}
+	var balance int64
+	query := "SELECT COALESCE(SUM(" + sign + "), 0) FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id WHERE a.code = ? AND jl.dimension_type = 'contact' AND jl.dimension_id = ?"
+	if err := db.QueryRowContext(context.Background(), query, accountCode, contactID).Scan(&balance); err != nil {
+		t.Fatalf("read contact ledger balance: %v", err)
+	}
+	return balance
+}
