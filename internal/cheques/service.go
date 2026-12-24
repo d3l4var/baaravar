@@ -154,7 +154,7 @@ func allocateChequeOpenItemsTx(ctx context.Context, tx *sql.Tx, chequeID, direct
 	return allocated, remaining, nil
 }
 
-func (s *Service) postChequePrepaymentTx(ctx context.Context, tx *sql.Tx, chequeID, direction, contactID string, amount int64, date, periodID string) error {
+func (s *Service) postChequePrepaymentTx(ctx context.Context, tx *sql.Tx, chequeID, direction, contactID string, amount int64, date, periodID string, reversal bool) error {
 	if amount <= 0 {
 		return nil
 	}
@@ -162,10 +162,20 @@ func (s *Service) postChequePrepaymentTx(ctx context.Context, tx *sql.Tx, cheque
 	if direction == "paid" {
 		eventType = events.EventType("supplier.cheque.prepayment")
 	}
+	if reversal {
+		if direction != "received" {
+			return fmt.Errorf("only received cheque prepayments can be reversed by bounce")
+		}
+		eventType = events.EventType("customer.cheque.prepayment.reversal")
+	}
+	key := "cheque-prepayment:" + chequeID
+	if reversal {
+		key += ":reversal"
+	}
 	ev, err := events.Record(ctx, tx, events.BusinessEvent{
 		EventType: eventType, SourceDocumentID: chequeID, SourceDocType: "cheque",
 		OccurredAt: time.Now().UTC(), FinancialDate: date, FiscalPeriodID: periodID,
-		IdempotencyKey: "cheque-prepayment:" + chequeID,
+		IdempotencyKey: key,
 		ContentHash: events.HashContent(chequeID, string(eventType), fmt.Sprint(amount)),
 	})
 	if err != nil {
@@ -179,6 +189,61 @@ func (s *Service) postChequePrepaymentTx(ctx context.Context, tx *sql.Tx, cheque
 		SourceDocumentID: chequeID, SourceDocumentType: "cheque",
 	})
 	return err
+}
+
+func reverseChequeAllocationsTx(ctx context.Context, tx *sql.Tx, chequeID string) error {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, allocation_type, receivable_id, payable_id, amount
+		   FROM cheque_allocations WHERE cheque_id = ? AND status = 'active'`, chequeID)
+	if err != nil {
+		return fmt.Errorf("cannot load cheque allocations for reversal: %w", err)
+	}
+	type allocation struct {
+		id, allocationType string
+		receivableID, payableID sql.NullString
+		amount int64
+	}
+	allocations := make([]allocation, 0)
+	for rows.Next() {
+		var item allocation
+		if err := rows.Scan(&item.id, &item.allocationType, &item.receivableID, &item.payableID, &item.amount); err != nil {
+			rows.Close()
+			return err
+		}
+		allocations = append(allocations, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range allocations {
+		switch item.allocationType {
+		case "receivable":
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE receivables
+				    SET allocated_amount = allocated_amount - ?, balance = balance + ?,
+				        status = CASE WHEN allocated_amount - ? = 0 THEN 'open' ELSE 'partial' END
+				  WHERE id = ? AND allocated_amount >= ?`,
+				item.amount, item.amount, item.amount, item.receivableID.String, item.amount); err != nil {
+				return fmt.Errorf("cannot reverse cheque receivable allocation: %w", err)
+			}
+		case "payable":
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE payables
+				    SET allocated_amount = allocated_amount - ?, balance = balance + ?,
+				        status = CASE WHEN allocated_amount - ? = 0 THEN 'open' ELSE 'partial' END
+				  WHERE id = ? AND allocated_amount >= ?`,
+				item.amount, item.amount, item.amount, item.payableID.String, item.amount); err != nil {
+				return fmt.Errorf("cannot reverse cheque payable allocation: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE cheque_allocations SET status = 'reversed' WHERE id = ? AND status = 'active'", item.id); err != nil {
+			return fmt.Errorf("cannot mark cheque allocation reversed: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error) {
@@ -253,6 +318,17 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 		return Cheque{}, fmt.Errorf("cannot insert cheque: %w", err)
 	}
 
+	_, unallocated, err := allocateChequeOpenItemsTx(ctx, tx, id, req.Direction, req.ContactID, req.Amount, now)
+	if err != nil {
+		return Cheque{}, err
+	}
+	if unallocated > 0 {
+		if err := s.postChequePrepaymentTx(ctx, tx, id, req.Direction, req.ContactID,
+			unallocated, req.FinancialDate, period.ID, false); err != nil {
+			return Cheque{}, err
+		}
+	}
+
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Action: "create", EntityType: "cheque", EntityID: id,
 		Reason: "چک " + req.Direction,
@@ -274,12 +350,12 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 	defer tx.Rollback()
 
 	var direction, status, dueDate string
-	var amount int64
+	var amount, unallocatedAmount int64
 	var contactID string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT direction, status, due_date, amount, contact_id
+		`SELECT direction, status, due_date, amount, contact_id, unallocated_amount
 		   FROM cheques WHERE id = ?`, id).
-		Scan(&direction, &status, &dueDate, &amount, &contactID); err != nil {
+		Scan(&direction, &status, &dueDate, &amount, &contactID, &unallocatedAmount); err != nil {
 		if err == sql.ErrNoRows {
 			return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "چک یافت نشد", id)
 		}
@@ -347,14 +423,13 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 		override["1101"] = movement.AccountCode
 		override["1104"] = movement.AccountCode
 	}
-	if action == "collect" || action == "settle" {
-		_, unallocated, err := allocateChequeOpenItemsTx(ctx, tx, id, direction, contactID, amount, now)
-		if err != nil {
+	if action == "bounce" {
+		if err := reverseChequeAllocationsTx(ctx, tx, id); err != nil {
 			return Cheque{}, err
 		}
-		if unallocated > 0 {
+		if unallocatedAmount > 0 {
 			if err := s.postChequePrepaymentTx(ctx, tx, id, direction, contactID,
-				unallocated, date, period.ID); err != nil {
+				unallocatedAmount, date, period.ID, true); err != nil {
 				return Cheque{}, err
 			}
 		}
