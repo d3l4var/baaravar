@@ -115,7 +115,7 @@ This branch is based on current main and now contains source changes and regress
 - Desktop startup ensures a Jalali fiscal period; leap-year Esfand 30 is supported.
 - Foreign-key-off table rebuild migrations execute atomically on a pinned SQLite connection; migration 0040 itself is not rewritten.
 - P&L includes cash overages; cash flow includes history for deactivated accounts.
-- Health Check reconciles cash accounts to signed cash transactions and mapped GL accounts.
+- Health Check reconciles cash accounts to signed cash transactions and mapped GL accounts; dedicated regressions verify both cash and POS sales update only the selected subledger and remain reconciled to the GL.
 - Partner snapshots are reused when the catalog fingerprint is unchanged and are purged after a 30-day post-expiry retention window; migrations 0065/0066 added.
 - Release workflow gates publishing on tests and frontend validation, uses Go 1.27.5, full-SHA action pins and job-scoped publish permissions.
 
