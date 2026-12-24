@@ -220,28 +220,59 @@ func reverseChequeAllocationsTx(ctx context.Context, tx *sql.Tx, chequeID string
 	rows.Close()
 	for _, item := range allocations {
 		switch item.allocationType {
+		switch item.allocationType {
 		case "receivable":
-			if _, err := tx.ExecContext(ctx,
+			res, err := tx.ExecContext(ctx,
 				`UPDATE receivables
 				    SET allocated_amount = allocated_amount - ?, balance = balance + ?,
 				        status = CASE WHEN allocated_amount - ? = 0 THEN 'open' ELSE 'partial' END
 				  WHERE id = ? AND allocated_amount >= ?`,
-				item.amount, item.amount, item.amount, item.receivableID.String, item.amount); err != nil {
+				item.amount, item.amount, item.amount, item.receivableID.String, item.amount)
+			if err != nil {
 				return fmt.Errorf("cannot reverse cheque receivable allocation: %w", err)
 			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("cannot verify cheque receivable allocation reversal: %w", err)
+			}
+			if n != 1 {
+				return domainerrors.NewWithDetail(domainerrors.CodeConflict,
+					"مانده تخصیص دریافتنی با سابقه چک تطبیق ندارد", item.receivableID.String)
+			}
 		case "payable":
-			if _, err := tx.ExecContext(ctx,
+			res, err := tx.ExecContext(ctx,
 				`UPDATE payables
 				    SET allocated_amount = allocated_amount - ?, balance = balance + ?,
 				        status = CASE WHEN allocated_amount - ? = 0 THEN 'open' ELSE 'partial' END
 				  WHERE id = ? AND allocated_amount >= ?`,
-				item.amount, item.amount, item.amount, item.payableID.String, item.amount); err != nil {
+				item.amount, item.amount, item.amount, item.payableID.String, item.amount)
+			if err != nil {
 				return fmt.Errorf("cannot reverse cheque payable allocation: %w", err)
 			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("cannot verify cheque payable allocation reversal: %w", err)
+			}
+			if n != 1 {
+				return domainerrors.NewWithDetail(domainerrors.CodeConflict,
+					"مانده تخصیص پرداختنی با سابقه چک تطبیق ندارد", item.payableID.String)
+			}
+		default:
+			return domainerrors.NewWithDetail(domainerrors.CodeConflict,
+				"نوع تخصیص چک برای برگشت ناشناخته است", item.allocationType)
 		}
-		if _, err := tx.ExecContext(ctx,
-			"UPDATE cheque_allocations SET status = 'reversed' WHERE id = ? AND status = 'active'", item.id); err != nil {
+		res, err := tx.ExecContext(ctx,
+			"UPDATE cheque_allocations SET status = 'reversed' WHERE id = ? AND status = 'active'", item.id)
+		if err != nil {
 			return fmt.Errorf("cannot mark cheque allocation reversed: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("cannot verify cheque allocation reversal: %w", err)
+		}
+		if n != 1 {
+			return domainerrors.NewWithDetail(domainerrors.CodeConflict,
+				"وضعیت تخصیص چک پیش از برگشت تغییر کرده است", item.id)
 		}
 	}
 	return nil
