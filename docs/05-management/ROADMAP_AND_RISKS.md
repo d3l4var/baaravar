@@ -152,7 +152,7 @@ I-1.5 در Keyavar (2026-12-24). دامنهٔ مجاز: بسته‌های WA-01 
 | بسته | شرح | مرجع Keyavar | وضعیت |
 |---|---|---|---|
 | WA-01 | شناسهٔ نصب: Migration 0045، Bootstrap، گارد تنظیمات، تریگرها، تست‌های T1/T2/T5/T7/T8/T9 | KEY-SPEC-BAARAVAR-ID-001 (PR-1) | در PR #7 (باز، در انتظار تأیید مالک) |
-| WA-02 | سطح شریک: API خروجی snapshot، اعتبارنامه/scope، audit | KEY-INT-001، قرارداد v0.2، KEY-REQ-001 FR-A | برنامه‌ریزی‌شده — پس از ادغام WA-01 |
+| WA-02 | سطح شریک: API خروجی snapshot، اعتبارنامه/scope، audit | KEY-INT-001، قرارداد v0.2، KEY-REQ-001 FR-A | در PR (باز) — Migration 0046، internal/partner، CLI اعتبارنامه، Runbook DOC-D-003، تست‌ها |
 | B2 | ADR-009 شناسهٔ نصب در مخزن بارآور | KEY-GOV-007 §3.1 | در PR الحاق |
 | B4 | سند هم‌راستایی `docs/ecosystem/KEYAVAR_ALIGNMENT.md` | KEY-GOV-007 | در PR الحاق |
 | B6 | رویه‌های Runbook یکپارچگی (چرخش/ابطال credential، عملیات snapshot) | KEY-RUN-001 | همراه WA-02 |

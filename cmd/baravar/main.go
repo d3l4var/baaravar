@@ -23,6 +23,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/identity"
+	"github.com/d3l4var/baaravar/internal/partner"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
@@ -81,6 +82,8 @@ func main() {
 		handleBackup()
 	case "restore":
 		handleRestore()
+	case "partner-credential":
+		handlePartnerCredential()
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -122,6 +125,15 @@ func handleMigrate() {
 		if err := migrator.Up(); err != nil {
 			fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
 			os.Exit(1)
+		}
+		// پس از Migration موفق، شناسهٔ نصب Bootstrap می‌شود (KEY-SPEC-BAARAVAR-ID-001 §5)
+		// تا صدور اعتبارنامهٔ شریک و عملیات بعدی روی نصب تازه ممکن باشد.
+		if res, err := identity.New(db).Bootstrap(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار: شناسهٔ نصب نامشخص است (%v)\n", err)
+		} else if res.Created {
+			fmt.Println("وضعیت شناسهٔ نصب: ایجاد شد")
+		} else {
+			fmt.Println("وضعیت شناسهٔ نصب: تأیید شد")
 		}
 
 	case "status":
@@ -783,6 +795,62 @@ func humanSize(bytes int64) string {
 	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
+// handlePartnerCredential مدیریت اعتبارنامه‌های شریک (قرارداد Snapshot v0.2 §7).
+//
+//	baravar partner-credential issue  --integration <id> [--scopes catalog:read,price:read]
+//	baravar partner-credential rotate --id <credential-id>
+//	baravar partner-credential revoke --id <credential-id>
+//
+// توکن فقط در لحظهٔ صدور/چرخش یک‌بار روی خروجی چاپ می‌شود و در پایگاه‌داده فقط
+// هش آن می‌ماند؛ هرگز در لاگ نوشته نمی‌شود.
+func handlePartnerCredential() {
+	if len(os.Args) < 3 {
+		fmt.Println("استفاده: baravar partner-credential <issue|rotate|revoke> [flags]")
+		return
+	}
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	svc := partner.New(db)
+	ctx := context.Background()
+
+	switch os.Args[2] {
+	case "issue":
+		integration := flagValue("--integration", "")
+		scopes := strings.Split(flagValue("--scopes", partner.ScopeCatalogRead+","+partner.ScopePriceRead), ",")
+		cred, token, err := svc.IssueCredential(ctx, integration, scopes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("اعتبارنامهٔ شریک ساخته شد\n  شناسه: %s\n  یکپارچگی: %s\n  scopeها: %s\n  توکن (فقط همین یک‌بار نمایش داده می‌شود): %s\n",
+			cred.ID, cred.IntegrationID, cred.Scopes, token)
+	case "rotate":
+		id := flagValue("--id", "")
+		token, err := svc.RotateCredential(ctx, id)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("اعتبارنامه %s چرخش یافت\n  توکن جدید (فقط همین یک‌بار نمایش داده می‌شود): %s\n", id, token)
+	case "revoke":
+		id := flagValue("--id", "")
+		if err := svc.RevokeCredential(ctx, id); err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("اعتبارنامه %s ابطال شد\n", id)
+	default:
+		fmt.Fprintln(os.Stderr, "زیردستور ناشناخته؛ استفاده: issue | rotate | revoke")
+		os.Exit(1)
+	}
+}
+
 // flagValue مقدار یک فلگ ساده (--name value) را برمی‌گرداند.
 func flagValue(name, def string) string {
 	for i, a := range os.Args {
@@ -826,6 +894,7 @@ func printUsage() {
 دستورات:
   migrate       اجرای Migration پایگاه داده (up, status, down)
   serve         اجرای سرور API
+  partner-credential  مدیریت اعتبارنامهٔ شریک سطح /partner/v1 (issue, rotate, revoke)
   backup        پشتیبان‌گیری از دیتابیس
   restore       بازیابی از پشتیبان
   health-check  بررسی سلامت سیستم

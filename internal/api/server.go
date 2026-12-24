@@ -30,6 +30,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/expenses"
+	"github.com/d3l4var/baaravar/internal/partner"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -59,6 +60,7 @@ type Server struct {
 	chq       *cheques.Service
 	alerts    *alerts.Service
 	cat       *categories.Service
+	partner   *partner.Service
 	backupDir string
 	token     string
 }
@@ -82,6 +84,7 @@ func New(db *sql.DB) *Server {
 		chq:       cheques.New(db),
 		alerts:    alerts.New(db),
 		cat:       categories.New(db),
+		partner:   partner.New(db),
 		backupDir: backup.DefaultDir(),
 	}
 }
@@ -246,6 +249,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
+
+	// سطح شریک (مسیر A): احراز هویت مستقل با اعتبارنامهٔ شریک؛
+	// میان‌افزار توکن محلی فقط مسیرهای /api/ را می‌گیرد (قرارداد §7).
+	// الگوها متد-محورند تا با «GET /» رابط کاربری تعارض نداشته باشند.
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		mux.Handle(method+" /partner/v1/", s.partner)
+	}
 
 	// مسیر ناشناخته زیر /api باید 404 جیسون بدهد، نه صفحه HTML رابط کاربری.
 	// ثبت باید متد‌محور باشد؛ الگوی بدون متد با «GET /» تعارض دارد و ServeMux
