@@ -24,6 +24,23 @@ type Setting struct {
 	IsSystem    bool   `json:"isSystem"`
 }
 
+// editableSystemKeys استثناهای مصوب قاعدهٔ عام §6 سند مشخصات شناسهٔ نصب
+// (KEY-SPEC-BAARAVAR-ID-001) هستند: تنظیمات سیستمی‌ای که کاربر/اپراتور باید
+// بتواند تغییرشان دهد (UI، پشتیبان‌گیری و مشخصات فروشگاه). هر کلید is_system=1
+// دیگری — از جمله general/currency و general/installation_id و هر کلید سیستمی
+// آینده — تا وقتی صریحاً به این فهرست اضافه نشود از مسیر سرویس قابل ویرایش نیست.
+var editableSystemKeys = map[string]bool{
+	"ui/calendar":           true,
+	"ui/language":           true,
+	"backup/auto_enabled":   true,
+	"backup/interval_hours": true,
+	"backup/max_versions":   true,
+	// مشخصات فروشگاه برای سربرگ فاکتور (migration 0026) — داده‌ای که کاربر باید ویرایش کند.
+	"general/shop_name":    true,
+	"general/shop_phone":   true,
+	"general/shop_address": true,
+}
+
 // Service سرویس تنظیمات
 type Service struct {
 	db *sql.DB
@@ -86,14 +103,21 @@ func (s *Service) Set(ctx context.Context, category, key, value string) error {
 			"شناسهٔ نصب قابل ویرایش نیست؛ تنها با رویهٔ بازکلیدزنی تغییر می‌کند")
 	}
 	var valueType string
+	var isSystem int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT value_type FROM settings WHERE category = ? AND key = ?`, category, key).Scan(&valueType)
+		`SELECT value_type, is_system FROM settings WHERE category = ? AND key = ?`, category, key).Scan(&valueType, &isSystem)
 	if err == sql.ErrNoRows {
 		return domainerrors.NewWithDetail(domainerrors.CodeNotFound,
 			"تنظیم یافت نشد", category+"/"+key)
 	}
 	if err != nil {
 		return fmt.Errorf("cannot read setting: %w", err)
+	}
+	// قاعدهٔ عام §6: هیچ ردیف is_system=1 قابل ویرایش نیست مگر در فهرست صریح
+	// استثناهای مصوب (UI/backup)؛ کلید سیستمی ناشناختهٔ آینده پیش‌فرض محافظت‌شده است.
+	if isSystem == 1 && !editableSystemKeys[category+"/"+key] {
+		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"تنظیم سیستمی قابل ویرایش نیست", category+"/"+key)
 	}
 	if err := validate(valueType, value); err != nil {
 		return err
