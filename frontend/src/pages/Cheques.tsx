@@ -1,6 +1,6 @@
 import PageHelp from '../components/PageHelp'
 import { useEffect, useState } from 'react'
-import { api, rial, type Cheque, type Contact } from '../api'
+import { api, rial, type Cheque, type Contact, type CashAccount } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
 
@@ -14,6 +14,8 @@ const STATUS_LABEL: Record<string, string> = {
 export default function Cheques() {
   const [rows, setRows] = useState<Cheque[]>([])
   const [contacts, setContacts] = useState<Contact[]>([])
+  const [bankAccounts, setBankAccounts] = useState<CashAccount[]>([])
+  const [bankAccountId, setBankAccountId] = useState('')
   const [direction, setDirection] = useState<'received' | 'paid'>('received')
   const [contactId, setContactId] = useState('')
   const [amount, setAmount] = useState(0)
@@ -37,6 +39,21 @@ export default function Cheques() {
       .contacts()
       .then((list) => setContacts(Array.isArray(list) ? list : []))
       .catch(() => setContacts([]))
+  }, [])
+
+  useEffect(() => {
+    api
+      .cashAccounts()
+      .then((rows) => {
+        const activeBanks = (Array.isArray(rows) ? rows : []).filter(
+          (account) => account.isActive && account.type === 'bank',
+        )
+        setBankAccounts(activeBanks)
+        setBankAccountId((current) =>
+          activeBanks.some((account) => account.id === current) ? current : activeBanks[0]?.id ?? '',
+        )
+      })
+      .catch(() => setBankAccounts([]))
   }, [])
 
   useEffect(reload, [filter])
@@ -77,12 +94,16 @@ export default function Cheques() {
   }
 
   async function act(id: string, kind: 'collect' | 'bounce' | 'settle') {
+    if ((kind === 'collect' || kind === 'settle') && !bankAccountId) {
+      setError('برای وصول یا تسویه چک، ابتدا یک حساب بانکی فعال تعریف و انتخاب کنید')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      if (kind === 'collect') await api.collectCheque(id)
+      if (kind === 'collect') await api.collectCheque(id, bankAccountId)
       else if (kind === 'bounce') await api.bounceCheque(id)
-      else await api.settleCheque(id)
+      else await api.settleCheque(id, bankAccountId)
       setMessage('وضعیت چک به‌روز شد')
       reload()
     } catch (err) {
@@ -104,6 +125,19 @@ export default function Cheques() {
         ]}
       />
       <section className="panel">
+        <label>
+          حساب بانکی برای وصول/تسویه:{' '}
+          <select
+            value={bankAccountId}
+            onChange={(e) => setBankAccountId(e.target.value)}
+            disabled={busy || bankAccounts.length === 0}
+          >
+            {bankAccounts.length === 0 && <option value="">— حساب بانکی فعال موجود نیست —</option>}
+            {bankAccounts.map((account) => (
+              <option key={account.id} value={account.id}>{account.name}</option>
+            ))}
+          </select>
+        </label>
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>ثبت چک</h2>
           <button className="primary" type="submit" form="cheque-create-form" disabled={busy}>
