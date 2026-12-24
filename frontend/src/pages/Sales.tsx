@@ -383,6 +383,11 @@ export default function Sales() {
     let submission = pendingSale
     try {
       if (!submission) {
+        if (!customerId && effectivePaid < total) {
+          setError('برای فروش نسیه، انتخاب یا ثبت مشتری الزامی است')
+          setQuickOpen(true)
+          return
+        }
         if (effectivePaid > 0 && !cashAccountId) {
           setError('برای ثبت دریافت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
           return
