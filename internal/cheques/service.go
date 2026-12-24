@@ -159,15 +159,15 @@ func (s *Service) postChequePrepaymentTx(ctx context.Context, tx *sql.Tx, cheque
 	if amount <= 0 {
 		return nil
 	}
-	eventType := events.EventType("customer.cheque.prepayment")
+	eventType := events.EventTypeCustomerChequePrepayment
 	if direction == "paid" {
-		eventType = events.EventType("supplier.cheque.prepayment")
+		eventType = events.EventTypeSupplierChequePrepayment
 	}
 	if reversal {
 		if direction != "received" {
 			return fmt.Errorf("only received cheque prepayments can be reversed by bounce")
 		}
-		eventType = events.EventType("customer.cheque.prepayment.reversal")
+		eventType = events.EventTypeCustomerChequePrepaymentReversal
 	}
 	key := "cheque-prepayment:" + chequeID
 	if reversal {
