@@ -138,6 +138,12 @@ func seedCatalog(t *testing.T, db *sql.DB) {
 
 func int64Ptr(v int64) *int64 { return &v }
 
+// fixtureToken توکن آزمون را در زمان اجرا می‌سازد (بدون مقدار ثابت شبیه راز در سورس).
+func fixtureToken(label string) string {
+	sum := sha256.Sum256([]byte("baaravar-partner-test-" + label))
+	return "pcred_" + hex.EncodeToString(sum[:16])
+}
+
 // ---------- HTTP helpers ----------
 
 func (h *harness) request(method, path, token string, body string, headers map[string]string) (*http.Response, []byte) {
@@ -238,7 +244,7 @@ func TestUnauthenticatedAndScope(t *testing.T) {
 		t.Fatal("401 must carry WWW-Authenticate")
 	}
 
-	resp, data = h.request(http.MethodPost, "/partner/v1/catalog/snapshots", "pcred_wrong", `{"include_inactive":true}`,
+	resp, data = h.request(http.MethodPost, "/partner/v1/catalog/snapshots", fixtureToken("wrong"), `{"include_inactive":true}`,
 		map[string]string{"Idempotency-Key": "k1"})
 	assertProblemCode(t, resp, data, 401, partner.CodeUnauthenticated)
 
@@ -516,7 +522,7 @@ func TestCursorBindingAndTampering(t *testing.T) {
 	assertProblemCode(t, resp, data, 400, partner.CodeInvalidRequest)
 
 	// اعتبارنامهٔ نصب دیگر: احراز هویت fail-closed می‌شود (401) و هیچ اطلاعاتی از snapshot افشا نمی‌شود
-	otherToken := "pcred_other_installation_token"
+	otherToken := fixtureToken("other-installation")
 	otherInstallation := "99999999-9999-4999-8999-999999999999"
 	sum := sha256.Sum256([]byte(otherToken))
 	if _, err := h.db.Exec(
@@ -529,7 +535,7 @@ func TestCursorBindingAndTampering(t *testing.T) {
 	assertProblemCode(t, resp, data, 401, partner.CodeUnauthenticated)
 
 	// اعتبارنامهٔ همان نصب ولی یکپارچگی دیگر: snapshot نامرئی است → 404 (بدون افشای وجود)
-	crossToken := "pcred_cross_integration_token"
+	crossToken := fixtureToken("cross-integration")
 	sum2 := sha256.Sum256([]byte(crossToken))
 	if _, err := h.db.Exec(
 		`INSERT INTO partner_credentials (id, installation_id, integration_id, scopes, token_hash, created_at)
@@ -727,7 +733,7 @@ func TestRateLimit(t *testing.T) {
 
 func TestIdentityFailClosed(t *testing.T) {
 	ctx := context.Background()
-	token := "pcred_missing_identity"
+	token := fixtureToken("missing-identity")
 	sum := sha256.Sum256([]byte(token))
 	tokenHash := hex.EncodeToString(sum[:])
 

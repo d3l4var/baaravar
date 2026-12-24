@@ -27,7 +27,7 @@ func TestPartnerSurfaceMountedBehindApiServer(t *testing.T) {
 		t.Fatalf("issue credential: %v", err)
 	}
 
-	localToken := "0123456789abcdef0123456789abcdef"
+	localToken := strings.Repeat("local-token-", 2)
 	srv := httptest.NewServer(api.New(f.db).WithToken(localToken).Handler())
 	defer srv.Close()
 
