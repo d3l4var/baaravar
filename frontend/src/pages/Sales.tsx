@@ -22,6 +22,20 @@ interface CartLine extends SaleItemInput {
   units: ProductUnit[]
 }
 
+type PendingSaleSubmission = {
+  idempotencyKey: string
+  draftId?: string
+  payload: {
+    customerId?: string
+    financialDate: string
+    items: SaleItemInput[]
+    paidTotal: number
+    cashAccountId?: string
+  }
+}
+
+const PENDING_SALE_STORAGE_KEY = 'baaravar.pending-sale'
+
 export default function Sales() {
   const [barcode, setBarcode] = useState('')
   const [sugg, setSugg] = useState<ProductMatch[]>([])
@@ -37,6 +51,10 @@ export default function Sales() {
   const [busy, setBusy] = useState(false)
   const [cashAccounts, setCashAccounts] = useState<CashAccount[]>([])
   const [cashAccountId, setCashAccountId] = useState('cash-main')
+  const [pendingSale, setPendingSale] = useState<PendingSaleSubmission | null>(null)
+  const [pendingLoaded, setPendingLoaded] = useState(false)
+  const submitLock = useRef(false)
+  const finishRef = useRef<() => void>(() => undefined)
   const inputRef = useRef<HTMLInputElement>(null)
 
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
@@ -69,6 +87,20 @@ export default function Sales() {
         )
       })
       .catch(() => setCashAccounts([]))
+  }, [])
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(PENDING_SALE_STORAGE_KEY)
+      if (raw) {
+        const saved = JSON.parse(raw) as PendingSaleSubmission
+        if (saved?.idempotencyKey && saved?.payload) setPendingSale(saved)
+      }
+    } catch {
+      // Storage can be unavailable in restricted embedded contexts.
+    } finally {
+      setPendingLoaded(true)
+    }
   }, [])
 
   // مانده قبلی مشتری: با انتخاب مشتری خوانده می‌شود تا امکان تسویه همراه فاکتور باشد
@@ -292,7 +324,7 @@ export default function Sales() {
       }
       if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) {
         e.preventDefault()
-        void finish()
+        finishRef.current()
         return
       }
       if (e.key === 'Escape') {
@@ -336,62 +368,88 @@ export default function Sales() {
   const priorSettle = Math.max(effectivePaid - total, 0)
 
   async function finish() {
-    if (cart.length === 0) return
-    if (effectivePaid > 0 && !cashAccountId) {
-      setError('برای ثبت دریافت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
+    if (submitLock.current) return
+    if (!pendingLoaded) {
+      setError('در حال بازیابی وضعیت ثبت قبلی هستیم؛ یک لحظه صبر کنید')
       return
     }
-    // فروش نسیه (مانده > ۰) بدون مشتری ثبت نمی‌شود؛ به‌جای خطای سرور،
-    // فرم سریع مشتری باز می‌شود.
-    if ((effectivePaid < total || effectivePaid > total) && !customerId) {
-      setError(
-        effectivePaid > total
-          ? 'دریافت بیش از مبلغ فاکتور برای تسویه بدهی قبلی است؛ ابتدا مشتری را انتخاب کنید'
-          : 'برای فروش نسیه یا پرداخت جزئی، مشتری را انتخاب یا ثبت کنید',
-      )
-      setQuickOpen(true)
-      return
-    }
+    if (cart.length === 0 && !pendingSale) return
+    submitLock.current = true
     setBusy(true)
     setError(null)
     setMessage(null)
-    let draftId: string | null = null
+    let submission = pendingSale
     try {
-      const draft = await api.createSaleDraft({
-        customerId: customerId || undefined,
-        financialDate: date,
-        items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
-          productId,
-          unitRowId,
-          quantity,
-          unitPrice,
-          lineDiscount,
-        })),
-        paidTotal: effectivePaid,
-        cashAccountId: effectivePaid > 0 ? cashAccountId : undefined,
-      })
-      draftId = draft.saleId
-      const result = await api.postSale(draft.saleId)
+      if (!submission) {
+        if (effectivePaid > 0 && !cashAccountId) {
+          setError('برای ثبت دریافت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
+          return
+        }
+        const payload = {
+          customerId: customerId || undefined,
+          financialDate: date,
+          items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
+            productId,
+            unitRowId,
+            quantity,
+            unitPrice,
+            lineDiscount,
+          })),
+          paidTotal: effectivePaid,
+          cashAccountId: effectivePaid > 0 ? cashAccountId : undefined,
+        }
+        submission = {
+          idempotencyKey: window.crypto.randomUUID(),
+          payload,
+        }
+        setPendingSale(submission)
+        window.localStorage.setItem(PENDING_SALE_STORAGE_KEY, JSON.stringify(submission))
+      }
+
+      let draftId = submission.draftId
+      if (!draftId) {
+        const draft = await api.createSaleDraft({
+          ...submission.payload,
+          idempotencyKey: submission.idempotencyKey,
+        })
+        draftId = draft.saleId
+        submission = { ...submission, draftId }
+        setPendingSale(submission)
+        window.localStorage.setItem(PENDING_SALE_STORAGE_KEY, JSON.stringify(submission))
+      }
+
+      const result = await api.postSale(draftId)
       setLastSale(result)
       setCart([])
       setPaid(null)
-      if (customerId) {
-        api.contactBalance(customerId).then(setCustBalance).catch(() => undefined)
+      setPendingSale(null)
+      window.localStorage.removeItem(PENDING_SALE_STORAGE_KEY)
+      const completedCustomerId = submission.payload.customerId
+      if (completedCustomerId) {
+        api.contactBalance(completedCustomerId).then(setCustBalance).catch(() => undefined)
       }
       setMessage(`فاکتور ${result.documentNo} ثبت شد — ${rial(result.total)}`)
     } catch (err) {
-      setError((err as Error).message)
-      // پیش‌نویس نیمه‌کاره نباید در دیتابیس بماند
-      if (draftId) {
+      setPendingSale(submission)
+      if (submission) {
         try {
-          await api.deleteSaleDraft(draftId)
+          window.localStorage.setItem(PENDING_SALE_STORAGE_KEY, JSON.stringify(submission))
         } catch {
-          /* پاک‌سازی بهترین‌تلاش است */
+          // Server-side idempotency still protects retries within this session.
         }
       }
+      setError(
+        submission?.draftId
+          ? 'پاسخ ثبت فروش نامشخص است؛ پیش‌نویس قبلی حفظ شد. برای تکمیل همان فروش دوباره F9 را بزنید.'
+          : 'پاسخ ایجاد پیش‌نویس نامشخص است؛ سبد را تغییر ندهید و با F9 همان درخواست را بازیابی کنید.',
+      )
     } finally {
+      submitLock.current = false
       setBusy(false)
     }
+  }
+  finishRef.current = () => {
+    void finish()
   }
 
   return (
@@ -406,6 +464,15 @@ export default function Sales() {
         ]}
         note="جمع سبد شامل مالیات است؛ مبلغ نمایش‌داده‌شده همان مبلغ سند است."
       />
+      {pendingSale && (
+        <section className="panel">
+          <strong>یک فروش در وضعیت نامشخص باقی مانده است.</strong>
+          <p className="muted">برای جلوگیری از فاکتور و کاهش موجودی تکراری، همان درخواست ذخیره‌شده را تکمیل کنید؛ درخواست جدید نسازید.</p>
+          <button className="primary" disabled={busy || !pendingLoaded} onClick={finish}>
+            {busy ? 'در حال بازیابی…' : 'بازیابی و تکمیل فروش قبلی'}
+          </button>
+        </section>
+      )}
       <section className="panel">
         <h2>فروش سریع (بارکدخوان)</h2>
         <form onSubmit={scan} className="row">
@@ -548,7 +615,7 @@ export default function Sales() {
                   <select
                     value={cashAccountId}
                     onChange={(e) => setCashAccountId(e.target.value)}
-                    disabled={busy}
+                    disabled={busy || (pendingSale !== null && !pendingLoaded)}
                   >
                     {cashAccounts.map((account) => (
                       <option key={account.id} value={account.id}>
@@ -615,8 +682,8 @@ export default function Sales() {
                 مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
                 {paid === null && ' — پیش‌فرض: نقدی کامل'}
               </div>
-              <button title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)" className="primary" disabled={busy} onClick={finish}>
-                {busy ? 'در حال ثبت…' : 'ثبت فاکتور'}
+              <button title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)" className="primary" disabled={busy || !pendingLoaded} onClick={finish}>
+                {busy ? 'در حال ثبت…' : pendingSale ? 'تکمیل همان فاکتور (F9)' : 'ثبت فاکتور'}
               </button>
             </div>
           </>
