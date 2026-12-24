@@ -18,8 +18,8 @@ func TestCustomerlessCreditSaleCanBeDraftedButNotPosted(t *testing.T) {
 	service := sales.New(db)
 	saleID, _, err := service.CreateDraft(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 1000}},
-		PaidTotal: 0,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 1000}},
+		PaidTotal:     0,
 	})
 	if err != nil {
 		t.Fatalf("customerless credit sale should be draftable: %v", err)
