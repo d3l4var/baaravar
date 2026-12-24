@@ -253,12 +253,13 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		stockLines := make([]inventory.Line, 0, len(req.Items))
 		for _, ri := range req.Items {
 			var productID string
-			var quantity, returned, lineTotal, lineTax int64
+			var quantity, quantityBase, returned, returnedBase, lineTotal, lineTax int64
 			if err := tx.QueryRowContext(ctx,
-				`SELECT product_id, quantity, returned_quantity, line_total, COALESCE(line_tax, 0)
+				`SELECT product_id, quantity, quantity_base, returned_quantity, returned_quantity_base,
+				        line_total, COALESCE(line_tax, 0)
 				   FROM purchase_items WHERE id = ? AND purchase_id = ?`,
 				ri.PurchaseItemID, req.PurchaseID).
-				Scan(&productID, &quantity, &returned, &lineTotal, &lineTax); err != nil {
+				Scan(&productID, &quantity, &quantityBase, &returned, &returnedBase, &lineTotal, &lineTax); err != nil {
 				if err == sql.ErrNoRows {
 					return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 						"قلم فاکتور خرید یافت نشد", ri.PurchaseItemID)
@@ -273,11 +274,25 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantity, returned+ri.Quantity)
 			}
 
+			baseNumerator, err := money.MulInt64(quantityBase, ri.Quantity)
+			if err != nil {
+				return err
+			}
+			if quantity <= 0 || baseNumerator%quantity != 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار برگشت به واحد پایه قابل تبدیل دقیق نیست")
+			}
+			returnBaseQuantity := baseNumerator / quantity
+			totalReturnedBase, err := money.AddInt64(returnedBase, returnBaseQuantity)
+			if err != nil || totalReturnedBase > quantityBase {
+				return domainerrors.ErrReturnExceedsOriginal(ri.PurchaseItemID, quantityBase, totalReturnedBase)
+			}
+
 			issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 				EventID:            ev.EventID,
 				ProductID:          productID,
 				FinancialDate:      req.FinancialDate,
-				Quantity:           ri.Quantity,
+				Quantity:           returnBaseQuantity,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",
 			})
@@ -292,22 +307,25 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
-				  return_quantity, return_amount, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity, return_quantity_base, return_amount, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
-				ri.Quantity, returnAmount, now); err != nil {
+				ri.Quantity, returnBaseQuantity, returnAmount, now); err != nil {
 				return fmt.Errorf("cannot insert purchase return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
-				`UPDATE purchase_items SET returned_quantity = returned_quantity + ? WHERE id = ?`,
-				ri.Quantity, ri.PurchaseItemID); err != nil {
+				`UPDATE purchase_items
+				    SET returned_quantity = returned_quantity + ?,
+				        returned_quantity_base = returned_quantity_base + ?
+				  WHERE id = ?`,
+				ri.Quantity, returnBaseQuantity, ri.PurchaseItemID); err != nil {
 				return fmt.Errorf("cannot update returned quantity: %w", err)
 			}
 
 			stockLines = append(stockLines, inventory.Line{
 				ProductID:     productID,
 				LocationID:    "loc-main",
-				QuantityDelta: -ri.Quantity,
+				QuantityDelta: -returnBaseQuantity,
 			})
 			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی
 			taxShare, err := money.MulDiv(lineTax, ri.Quantity, quantity)
