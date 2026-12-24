@@ -217,3 +217,44 @@ func seedChequeSaleInventory(t *testing.T, db *sql.DB, productID string, quantit
 		t.Fatalf("seed sale inventory: %v", err)
 	}
 }
+
+func TestBounceRejectsMismatchedReceivableAllocationWithoutPartialReversal(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR-CORRUPT", "کالای تخصیص ناسازگار", costing.MethodMovingAverage)
+	seedChequeSaleInventory(t, db, productID, 1)
+	contactID := testsupport.CreateCustomer(t, db, "مشتری تخصیص ناسازگار")
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
+		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 10000}},
+	})
+	if err != nil {
+		t.Fatalf("post credit sale: %v", err)
+	}
+	cheque, err := cheques.New(db).Create(ctx, cheques.CreateRequest{
+		Direction: "received", ContactID: contactID, Amount: 5000,
+		DueDate: testsupport.FinancialDate, FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("create received cheque: %v", err)
+	}
+	// شبیه‌سازی خرابی projection: سابقه تخصیص ۵۰۰۰ است، اما allocated_amount
+	// دریافتنی صفر شده است. Bounce نباید این ناسازگاری را بی‌صدا نادیده بگیرد.
+	if _, err := db.ExecContext(ctx,
+		"UPDATE receivables SET allocated_amount = 0 WHERE source_document_id = ?", sale.SaleID); err != nil {
+		t.Fatalf("corrupt receivable projection for test: %v", err)
+	}
+	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err == nil {
+		t.Fatal("bounce must reject mismatched receivable allocation")
+	}
+	var status, allocationStatus string
+	if err := db.QueryRowContext(ctx, "SELECT status FROM cheques WHERE id = ?", cheque.ID).Scan(&status); err != nil {
+		t.Fatalf("read cheque status: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT status FROM cheque_allocations WHERE cheque_id = ?", cheque.ID).Scan(&allocationStatus); err != nil {
+		t.Fatalf("read allocation status: %v", err)
+	}
+	if status != "in_hand" || allocationStatus != "active" {
+		t.Fatalf("failed bounce must roll back atomically; cheque=%s allocation=%s", status, allocationStatus)
+	}
+}
