@@ -449,7 +449,12 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 		return Cheque{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE cheques SET status = ?, updated_at = ? WHERE id = ?`, newStatus, now, id); err != nil {
+		`UPDATE cheques
+		    SET status = ?,
+		        allocated_amount = CASE WHEN ? = 'bounced' THEN 0 ELSE allocated_amount END,
+		        unallocated_amount = CASE WHEN ? = 'bounced' THEN 0 ELSE unallocated_amount END,
+		        updated_at = ?
+		  WHERE id = ?`, newStatus, newStatus, newStatus, now, id); err != nil {
 		return Cheque{}, fmt.Errorf("cannot update cheque: %w", err)
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
