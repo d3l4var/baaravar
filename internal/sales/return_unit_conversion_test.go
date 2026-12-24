@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/sales"
@@ -73,5 +74,18 @@ func TestSalesReturnUsesOriginalBaseUnitFactorAfterProductUnitChanges(t *testing
 	}
 	if onHand != 24 || returnedBase != 12 {
 		t.Fatalf("one historical carton must restore 12 pieces: on_hand=%d returned_base=%d", onHand, returnedBase)
+	}
+	var cashBalance int64
+	if err := db.QueryRowContext(ctx, "SELECT current_balance FROM cash_accounts WHERE id = 'cash-main'").Scan(&cashBalance); err != nil {
+		t.Fatalf("read refunded cash balance: %v", err)
+	}
+	if cashBalance != 0 {
+		t.Fatalf("full cash refund must restore cash balance to zero, got %d", cashBalance)
+	}
+	if mismatches, err := cash.CheckBalanceConsistency(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash subledger consistency after return: mismatches=%d err=%v", mismatches, err)
+	}
+	if mismatches, err := cash.CheckLedgerReconciliation(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash-to-GL reconciliation after return: mismatches=%d err=%v", mismatches, err)
 	}
 }
