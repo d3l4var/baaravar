@@ -140,6 +140,12 @@ func MonthLabel(iso string) (string, error) {
 	return fmt.Sprintf("%s %d", names[m-1], y), nil
 }
 
+// IsLeapYear reports whether the Jalali year contains 30 Esfand.
+func IsLeapYear(jy int) bool {
+	result, err := jalCal(jy)
+	return err == nil && result.leap == 1
+}
+
 // ToGregorian اجزای جلالی را به تاریخ میلادی YYYY-MM-DD تبدیل می‌کند.
 func ToGregorian(jy, jm, jd int) (string, error) {
 	if jm < 1 || jm > 12 || jd < 1 || jd > 31 {
