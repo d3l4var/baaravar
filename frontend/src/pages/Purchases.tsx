@@ -4,6 +4,7 @@ import {
   api,
   rial,
   type Contact,
+  type CashAccount,
   type ProductMatch,
   type ProductUnit,
   type PurchaseResult,
@@ -34,6 +35,8 @@ export default function Purchases() {
   const [dragOver, setDragOver] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
   const [paid, setPaid] = useState(0)
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>([])
+  const [cashAccountId, setCashAccountId] = useState('cash-main')
   const [landedCost, setLandedCost] = useState(0)
   const [date, setDate] = useState(todayISO())
   const [busy, setBusy] = useState(false)
@@ -50,6 +53,21 @@ export default function Purchases() {
         if (list.length > 0) setSupplierId(list[0].id)
       })
       .catch((e: Error) => setError(e.message))
+  }, [])
+
+  useEffect(() => {
+    api
+      .cashAccounts()
+      .then((rows) => {
+        const active = (Array.isArray(rows) ? rows : []).filter((account) => account.isActive)
+        setCashAccounts(active)
+        setCashAccountId((current) =>
+          active.some((account) => account.id === current)
+            ? current
+            : active.find((account) => account.id === 'cash-main')?.id ?? active[0]?.id ?? '',
+        )
+      })
+      .catch(() => setCashAccounts([]))
   }, [])
 
   const goodsTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
@@ -219,6 +237,10 @@ export default function Purchases() {
 
   async function finish() {
     if (cart.length === 0 || !supplierId) return
+    if (paid > 0 && !cashAccountId) {
+      setError('برای ثبت پرداخت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
+      return
+    }
     if (cart.some((l) => l.unitPrice <= 0)) {
       setError('قیمت خرید همه اقلام باید بزرگ‌تر از صفر باشد')
       return
@@ -240,6 +262,7 @@ export default function Purchases() {
         })),
         landedCost: landedCost > 0 ? landedCost : 0,
         paidTotal: paid > 0 ? Math.min(paid, total) : 0,
+        cashAccountId: paid > 0 ? cashAccountId : undefined,
       })
       draftId = draft.purchaseId
       const result = await api.postPurchase(draft.purchaseId)
@@ -482,6 +505,22 @@ export default function Purchases() {
                 max={999999999}
                 placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
               />
+              {paid > 0 && (
+                <label>
+                  حساب پرداخت:{' '}
+                  <select
+                    value={cashAccountId}
+                    onChange={(e) => setCashAccountId(e.target.value)}
+                    disabled={busy}
+                  >
+                    {cashAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <NumberPadInput
                 label="هزینه جانبی (حمل/بیمه)"
                 value={landedCost}
