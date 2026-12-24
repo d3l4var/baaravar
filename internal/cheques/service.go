@@ -518,7 +518,7 @@ func (s *Service) Get(ctx context.Context, id string) (Cheque, error) {
 // List فهرست چک‌ها با فیلتر وضعیت/جهت
 func (s *Service) List(ctx context.Context, direction, status string) ([]Cheque, error) {
 	q := `SELECT c.id, c.direction, c.contact_id, COALESCE(ct.name, ''), c.amount,
-	             c.allocated_amount, c.unallocated_amount, c.due_date,
+	             c.allocated_amount, c.unallocated_amount, c.allocation_state, c.due_date,
 	             c.cheque_no, c.bank_name, c.status, c.financial_date, c.notes, c.created_at
 	        FROM cheques c LEFT JOIN contacts ct ON ct.id = c.contact_id
 	       WHERE 1=1`
