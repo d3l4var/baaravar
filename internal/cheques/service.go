@@ -9,6 +9,7 @@ import (
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
+	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
 	"github.com/d3l4var/baaravar/internal/core/ids"
@@ -140,7 +141,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 }
 
 // transition وضعیت چک را با سند حسابداری متناظر تغییر می‌دهد.
-func (s *Service) transition(ctx context.Context, id, action string) (Cheque, error) {
+func (s *Service) transition(ctx context.Context, id, action, cashAccountID string) (Cheque, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Cheque{}, fmt.Errorf("cannot begin transaction: %w", err)
@@ -196,6 +197,30 @@ func (s *Service) transition(ctx context.Context, id, action string) (Cheque, er
 	if err != nil {
 		return Cheque{}, err
 	}
+	override := map[string]string{}
+	if action == "collect" || action == "settle" {
+		if cashAccountID == "" {
+			if err := tx.QueryRowContext(ctx,
+				`SELECT id FROM cash_accounts WHERE account_type = 'bank' AND is_active = 1 ORDER BY id LIMIT 1`,
+			).Scan(&cashAccountID); err != nil {
+				if err == sql.ErrNoRows {
+					return Cheque{}, domainerrors.New(domainerrors.CodeValidationFailed,
+						"برای وصول یا تسویه چک، ابتدا یک حساب بانکی فعال تعریف کنید")
+				}
+				return Cheque{}, fmt.Errorf("cannot select default bank account: %w", err)
+			}
+		}
+		movement, err := cash.New(s.db).RecordDocumentMovementTx(ctx, tx, cash.DocumentMovementRequest{
+			CashAccountID: cashAccountID, EventID: ev.EventID, ContactID: contactID,
+			Amount: amount, FinancialDate: date, PeriodID: period.ID,
+			Description: "تعیین تکلیف چک " + id, IsReceipt: action == "collect",
+		})
+		if err != nil {
+			return Cheque{}, err
+		}
+		override["1101"] = movement.AccountCode
+		override["1104"] = movement.AccountCode
+	}
 	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 		EventID:            ev.EventID,
 		EventType:          string(eventType),
@@ -203,6 +228,7 @@ func (s *Service) transition(ctx context.Context, id, action string) (Cheque, er
 		PeriodID:           period.ID,
 		Description:        "تعیین تکلیف چک",
 		Amounts:            accounting.Amounts{Amount: amount, Total: amount},
+		Override:           override,
 		Dimensions:         map[string]string{"contact": contactID},
 		SourceDocumentID:   id,
 		SourceDocumentType: "cheque",
@@ -225,18 +251,26 @@ func (s *Service) transition(ctx context.Context, id, action string) (Cheque, er
 }
 
 // Collect وصول چک دریافتی
-func (s *Service) Collect(ctx context.Context, id string) (Cheque, error) {
-	return s.transition(ctx, id, "collect")
+func (s *Service) Collect(ctx context.Context, id string, accountID ...string) (Cheque, error) {
+	selected := ""
+	if len(accountID) > 0 {
+		selected = accountID[0]
+	}
+	return s.transition(ctx, id, "collect", selected)
 }
 
 // Bounce برگشت چک دریافتی
 func (s *Service) Bounce(ctx context.Context, id string) (Cheque, error) {
-	return s.transition(ctx, id, "bounce")
+	return s.transition(ctx, id, "bounce", "")
 }
 
 // Settle تسویه چک پرداختی
-func (s *Service) Settle(ctx context.Context, id string) (Cheque, error) {
-	return s.transition(ctx, id, "settle")
+func (s *Service) Settle(ctx context.Context, id string, accountID ...string) (Cheque, error) {
+	selected := ""
+	if len(accountID) > 0 {
+		selected = accountID[0]
+	}
+	return s.transition(ctx, id, "settle", selected)
 }
 
 // Get یک چک
