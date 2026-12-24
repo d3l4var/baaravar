@@ -13,7 +13,7 @@ import (
 func TestChequeCollectionUpdatesSelectedBankSubledger(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
-	contactID := testsupport.CreateSupplier(t, db, "طرف حساب چک")
+	contactID := testsupport.CreateCustomer(t, db, "طرف حساب چک")
 	bank, err := cash.New(db).CreateAccount(ctx, cash.AccountRequest{
 		Name: "بانک وصول آزمون", AccountType: "bank",
 	})
