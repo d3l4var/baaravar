@@ -32,6 +32,7 @@ type PnL struct {
 	NetRevenue      int64  `json:"netRevenue"`      // درآمد خالص
 	COGS            int64  `json:"cogs"`            // بهای کالای فروش‌رفته خالص (۵۰۰۱)
 	GrossProfit     int64  `json:"grossProfit"`     // سود ناخالص
+	CashOverages    int64  `json:"cashOverages"`    // اضافه‌صندوق ثبت‌شده در حساب ۴۹۰۱
 	ProvisionalCost int64  `json:"provisionalCost"` // بهای موقت حل‌نشده
 	HasProvisional  bool   `json:"hasProvisional"`
 	// هزینه‌های عملیاتی (حساب‌های 51xx و 52xx به‌جز بهای کالای فروش‌رفته)
@@ -56,7 +57,7 @@ func normalizeRange(from, to string) (string, string) {
 // ProfitAndLoss صورت سود و زیان بازه را از دفتر کل می‌سازد.
 func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, error) {
 	from, to = normalizeRange(from, to)
-	balances, err := s.accountNet(ctx, from, to, []string{"4001", "4101", "4102", "5001"})
+	balances, err := s.accountNet(ctx, from, to, []string{"4001", "4101", "4102", "4901", "5001"})
 	if err != nil {
 		return PnL{}, err
 	}
@@ -67,6 +68,7 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	p.COGS = balances["5001"]
 	p.NetRevenue = p.Revenue - p.SalesReturns - p.SalesDiscounts
 	p.GrossProfit = p.NetRevenue - p.COGS
+	p.CashOverages = -balances["4901"] // حساب اضافه‌صندوق ماهیت بستانکار دارد
 
 	var provisional int64
 	var count int
@@ -95,7 +97,7 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 		return PnL{}, fmt.Errorf("cannot compute operating expenses: %w", err)
 	}
 	p.OperatingExpenses = operating
-	p.NetProfit = p.GrossProfit - operating
+	p.NetProfit = p.GrossProfit + p.CashOverages - operating
 	return p, nil
 }
 
