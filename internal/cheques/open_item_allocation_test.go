@@ -19,7 +19,7 @@ func TestReceivedChequeAllocatesReceivableAndBounceRestoresIt(t *testing.T) {
 	contactID := testsupport.CreateCustomer(t, db, "مشتری چک")
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 5000}},
+		Items:     []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 5000}},
 		PaidTotal: 0,
 	})
 	if err != nil {
@@ -130,7 +130,6 @@ func TestPaidChequeAllocatesPayableAndExcessAsSupplierPrepayment(t *testing.T) {
 		t.Fatalf("cheque allocation integrity after settlement: mismatches=%d err=%v", mismatches, err)
 	}
 }
-
 
 func TestAllocationHealthCheckFlagsLegacyChequeForReconciliation(t *testing.T) {
 	db := testsupport.OpenDB(t)
