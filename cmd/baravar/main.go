@@ -21,6 +21,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/closing"
+	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/identity"
@@ -273,19 +274,19 @@ func handleHealthCheck() {
 	}
 
 	// Projection مانده صندوق‌ها باید با تراکنش‌های ثبت‌شده بخواند
-	var cashMismatch int
-	if err := db.QueryRow(`
-		SELECT COUNT(*) FROM cash_accounts ca
-		 WHERE ca.current_balance <> COALESCE((
-		       SELECT SUM(CASE WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement')
-		                       THEN t.amount ELSE -t.amount END)
-		         FROM cash_transactions t
-		        WHERE t.cash_account_id = ca.id AND t.status = 'posted'), 0)`).Scan(&cashMismatch); err == nil {
-		if cashMismatch == 0 {
-			fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
-		} else {
-			fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
-		}
+	if cashMismatch, err := cash.CheckBalanceConsistency(context.Background(), db); err != nil {
+		fmt.Printf("  ⚠ بررسی مانده زیرسیستم صندوق ناموفق بود: %v\\n", err)
+	} else if cashMismatch == 0 {
+		fmt.Println("  ✓ مانده صندوق‌ها با گردش تراکنش‌ها هم‌خوان است")
+	} else {
+		fmt.Printf("  ⚠ مغایرت مانده صندوق با تراکنش‌ها: %d حساب\\n", cashMismatch)
+	}
+	if ledgerMismatch, err := cash.CheckLedgerReconciliation(context.Background(), db); err != nil {
+		fmt.Printf("  ⚠ بررسی تطبیق صندوق با دفتر کل ناموفق بود: %v\\n", err)
+	} else if ledgerMismatch == 0 {
+		fmt.Println("  ✓ مانده صندوق/بانک با حساب‌های متناظر دفتر کل تطبیق دارد")
+	} else {
+		fmt.Printf("  ✗ مغایرت صندوق/بانک با دفتر کل: %d کد حساب\\n", ledgerMismatch)
 	}
 
 	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)
