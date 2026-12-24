@@ -334,7 +334,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. مالیات ورودی (۲۲۰۰)
 		// نیز به همان نسبت معکوس می‌شود تا دارایی موهومی روی دفتر نماند.
 		returnTax := returnTaxTotal
-		returnGross := removedTotal + returnTax
+		returnGross := returnTotal + returnTax
 
 		applied := int64(0)
 		if dueTotal > 0 {
@@ -354,9 +354,15 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 		}
-		appliedGoods := applied - appliedTax
+		appliedCost := int64(0)
+		if returnGross > 0 {
+			appliedCost, err = money.MulDiv(removedTotal, applied, returnGross)
+			if err != nil {
+				return err
+			}
+		}
 		excessTax := returnTax - appliedTax
-		excessGoods := excess - excessTax
+		excessCost := removedTotal - appliedCost
 
 		if applied > 0 {
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
@@ -366,7 +372,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				PeriodID:      period.ID,
 				Description:   "برگشت به تأمین‌کننده " + docNo,
 				Amounts: accounting.Amounts{
-					Amount: applied, Cost: appliedGoods, Tax: appliedTax,
+					Amount: applied, Cost: appliedCost, Tax: appliedTax,
 				},
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",
@@ -382,7 +388,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				PeriodID:      period.ID,
 				Description:   "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
 				Amounts: accounting.Amounts{
-					Amount: excess, Cost: excessGoods, Tax: excessTax,
+					Amount: excess, Cost: excessCost, Tax: excessTax,
 				},
 				Override:           map[string]string{"2101": "1401"},
 				SourceDocumentID:   returnID,
