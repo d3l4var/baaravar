@@ -131,7 +131,7 @@ This branch is based on current main and now contains source changes and regress
 
 ### Validation state
 
-- CI runs 51651589860 and 51651567857 failed on an intermediate head because `allocationType` was declared but unused in `internal/cheques/service.go`; other jobs also stopped at the same Go compile failure. That compile defect has been removed. Review of the existing `cheque.received`, `cheque.paid`, `cheque.collected`, and `cheque.settled` posting rules showed that the instrument itself transfers the open item to a cheque-control account; allocation therefore belongs at receipt/issuance, with reversal on bounce—not at bank clearance. Tests now cover that lifecycle. A new full CI run for the latest HEAD is required; no green result is claimed.
+- CI run 51657251783 tested merge HEAD ded333b (PR head 3c049bfb), not the current branch HEAD. Desktop/Xvfb, Gitleaks and Linux package jobs passed. Go failed the gofmt gate on three files; those formatting differences have been corrected. UI E2E passed 47/48: the cheque-create flow exposed that the new customer/supplier cheque-prepayment event codes were absent from the closed events.EventType.IsValid registry. The three prepayment event constants, validation and allowed-effects declarations have now been added. The failed run evidence is at https://github.com/d3l4var/baaravar/actions/runs/51657251783. These corrections have not yet been validated by a CI run on the current HEAD; no green result is claimed.
 - No production data has been migrated; no existing migration file has been rewritten.
 - No merge or release has been performed.
 
