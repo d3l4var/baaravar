@@ -38,6 +38,9 @@ const (
 	EventTypeChequeCollected EventType = "cheque.collected"
 	EventTypeChequeBounced   EventType = "cheque.bounced"
 	EventTypeChequeSettled   EventType = "cheque.settled"
+	EventTypeCustomerChequePrepayment EventType = "customer.cheque.prepayment"
+	EventTypeSupplierChequePrepayment EventType = "supplier.cheque.prepayment"
+	EventTypeCustomerChequePrepaymentReversal EventType = "customer.cheque.prepayment.reversal"
 	// تعدیل دستی مانده صندوق/بانک
 	EventTypeCashAdjustIncrease EventType = "cash.adjustment_increase"
 	EventTypeCashAdjustDecrease EventType = "cash.adjustment_decrease"
@@ -107,6 +110,8 @@ func (et EventType) IsValid() bool {
 		EventTypeCashTransfer, EventTypePOSSettlement,
 		EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
 		EventTypeChequeBounced, EventTypeChequeSettled,
+		EventTypeCustomerChequePrepayment, EventTypeSupplierChequePrepayment,
+		EventTypeCustomerChequePrepaymentReversal,
 		EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease,
 		EventTypeExpenseRecorded,
 		EventTypeInventoryRevalued, EventTypeCostMethodChanged,
@@ -139,6 +144,9 @@ func (et EventType) AllowedEffects() []string {
 	case EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
 		EventTypeChequeBounced, EventTypeChequeSettled:
 		return []string{"cheque", "journal_entry"}
+	case EventTypeCustomerChequePrepayment, EventTypeSupplierChequePrepayment,
+		EventTypeCustomerChequePrepaymentReversal:
+		return []string{"prepayment_reclassification", "journal_entry"}
 	case EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease:
 		return []string{"cash_transaction", "journal_entry"}
 	case EventTypeCashPaid:
