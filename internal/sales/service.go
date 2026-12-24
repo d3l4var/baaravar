@@ -789,7 +789,6 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		}
 		cashMovement, err = cash.New(s.db).RecordDocumentMovementTx(ctx, tx, cash.DocumentMovementRequest{
 			CashAccountID: cashAccountIDValue, EventID: ev.EventID,
-			SourceDocumentID: saleID, SourceDocumentType: "sale",
 			ContactID: customerID.String, Amount: applied, FinancialDate: date,
 			PeriodID: period.ID, Description: "دریافت فاکتور فروش " + docNo, IsReceipt: true,
 		})
