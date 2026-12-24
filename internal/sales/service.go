@@ -577,13 +577,6 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 	if err != nil {
 		return "", "", err
 	}
-	docNo, err := audit.NextDocumentNo(ctx, tx, "sale", period.ID, "S-"+yearOf(req.FinancialDate), 6)
-	if err != nil {
-		return "", "", err
-	}
-
-	saleID := ids.New("sale")
-	now := time.Now().UTC().UnixMilli()
 	cashAccountID := ""
 	if req.PaidTotal > 0 {
 		cashAccountID = req.CashAccountID
@@ -594,6 +587,29 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 			return "", "", err
 		}
 	}
+	requestHash := saleDraftRequestHash(req, cashAccountID)
+	if req.IdempotencyKey != "" {
+		var existingID, existingDocNo, existingHash string
+		err := tx.QueryRowContext(ctx,
+			`SELECT id, document_no, COALESCE(create_request_hash, '') FROM sales WHERE create_idempotency_key = ?`,
+			req.IdempotencyKey).Scan(&existingID, &existingDocNo, &existingHash)
+		if err == nil {
+			if existingHash != requestHash {
+				return "", "", domainerrors.New(domainerrors.CodeConflict,
+					"کلید تکرار درخواست فروش با محتوای متفاوت استفاده شده است")
+			}
+			return existingID, existingDocNo, nil
+		}
+		if err != sql.ErrNoRows {
+			return "", "", fmt.Errorf("cannot resolve sale draft idempotency key: %w", err)
+		}
+	}
+	docNo, err := audit.NextDocumentNo(ctx, tx, "sale", period.ID, "S-"+yearOf(req.FinancialDate), 6)
+	if err != nil {
+		return "", "", err
+	}
+	saleID := ids.New("sale")
+	now := time.Now().UTC().UnixMilli()
 	paymentStatus := "unpaid"
 	switch {
 	case totals.due == 0:
@@ -605,11 +621,13 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		`INSERT INTO sales
 		 (id, document_no, business_event_id, customer_id, financial_date, fiscal_period_id,
 		  subtotal, discount_total, tax_total, total, paid_total, due_total, cash_account_id,
-		  document_status, payment_status, revenue_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
+		  create_idempotency_key, create_request_hash, document_status, payment_status,
+		  revenue_status, notes, created_at, updated_at)
+		 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 'draft', ?, 'pending', ?, ?, ?)`,
 		saleID, docNo, nullString(req.CustomerID), req.FinancialDate, period.ID,
 		totals.subtotal, totals.discount, totals.total, req.PaidTotal, totals.due,
-		nullString(cashAccountID), paymentStatus, nullString(req.Notes), now, now,
+		nullString(cashAccountID), nullString(req.IdempotencyKey), requestHash,
+		paymentStatus, nullString(req.Notes), now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert sale draft: %w", err)
 	}
@@ -654,6 +672,17 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 		return "", "", err
 	}
 	return saleID, docNo, nil
+}
+
+
+func saleDraftRequestHash(req SaleRequest, cashAccountID string) string {
+	parts := []string{req.CustomerID, req.FinancialDate, fmt.Sprint(req.PaidTotal), cashAccountID, req.Notes}
+	for _, item := range req.Items {
+		parts = append(parts, item.ProductID, item.ProductUnitID,
+			fmt.Sprint(item.Quantity), fmt.Sprint(item.UnitPrice),
+			fmt.Sprint(item.LineDiscount), fmt.Sprint(item.Tax))
+	}
+	return events.HashContent(parts...)
 }
 
 func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempotencyKey string) (Result, error) {
