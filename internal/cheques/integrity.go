@@ -12,7 +12,8 @@ func CheckAllocationConsistency(ctx context.Context, db *sql.DB) (int, error) {
 	const query = `
 SELECT COUNT(*)
   FROM cheques c
- WHERE c.allocated_amount <> COALESCE((
+ WHERE c.allocation_state = 'legacy_unreconciled'
+    OR c.allocated_amount <> COALESCE((
        SELECT SUM(CASE WHEN ca.allocation_type IN ('receivable', 'payable') THEN ca.amount ELSE 0 END)
          FROM cheque_allocations ca WHERE ca.cheque_id = c.id AND ca.status = 'active'
  ), 0)
