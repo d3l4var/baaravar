@@ -55,4 +55,11 @@ func TestPurchasePaymentUpdatesSelectedBankSubledgerAndPayableAllocation(t *test
 	if allocations != 1 {
 		t.Fatalf("expected one allocation for the same-purchase payment, got %d", allocations)
 	}
+
+	if mismatches, err := cash.CheckBalanceConsistency(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash subledger consistency: mismatches=%d err=%v", mismatches, err)
+	}
+	if mismatches, err := cash.CheckLedgerReconciliation(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash-to-GL reconciliation: mismatches=%d err=%v", mismatches, err)
+	}
 }
