@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ type Request struct {
 	Amount        int64
 	FinancialDate string
 	Description   string
+	AllocationMode string // auto (default) | manual | none
 	Allocations   []Allocation
 }
 
@@ -199,11 +201,29 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		return Result{}, err
 	}
 
+	// The UI may omit invoice allocations. In that case, settle the oldest
+	// open items for the selected contact instead of silently creating a
+	// prepayment while the customer/supplier still has outstanding documents.
+	if len(req.Allocations) == 0 && req.AllocationMode != "none" && req.ContactID != "" {
+		allocations, err := autoAllocationsTx(ctx, tx, req.ContactID, req.Amount, isReceipt)
+		if err != nil {
+			return Result{}, err
+		}
+		req.Allocations = allocations
+	}
+	if req.AllocationMode == "manual" && len(req.Allocations) == 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"برای تخصیص دستی باید حداقل یک فاکتور انتخاب شود")
+	}
+
 	var allocatedTotal int64
 	for _, a := range req.Allocations {
 		if a.Amount <= 0 {
 			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 				"مبلغ تخصیص باید مثبت باشد")
+		}
+		if a.Amount > math.MaxInt64-allocatedTotal {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مجموع تخصیص‌ها از محدوده عددی مجاز بیشتر است")
 		}
 		allocatedTotal += a.Amount
 	}
@@ -310,6 +330,54 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 		return Result{}, fmt.Errorf("cannot update cash account balance: %w", err)
 	}
 	return result, nil
+}
+
+
+func autoAllocationsTx(ctx context.Context, tx *sql.Tx, contactID string, amount int64, isReceipt bool) ([]Allocation, error) {
+	query := `SELECT id, balance FROM receivables
+		WHERE contact_id = ? AND balance > 0 AND status IN ('open', 'partial')
+		ORDER BY created_at, id`
+	if !isReceipt {
+		query = `SELECT id, balance FROM payables
+			WHERE contact_id = ? AND balance > 0 AND status IN ('open', 'partial')
+			ORDER BY created_at, id`
+	}
+	rows, err := tx.QueryContext(ctx, query, contactID)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list open items for automatic allocation: %w", err)
+	}
+	defer rows.Close()
+	allocations := make([]Allocation, 0)
+	remaining := amount
+	for rows.Next() {
+		if remaining <= 0 {
+			break
+		}
+		var id string
+		var balance int64
+		if err := rows.Scan(&id, &balance); err != nil {
+			return nil, fmt.Errorf("cannot scan open item for automatic allocation: %w", err)
+		}
+		if balance <= 0 {
+			continue
+		}
+		take := balance
+		if take > remaining {
+			take = remaining
+		}
+		allocation := Allocation{Amount: take}
+		if isReceipt {
+			allocation.ReceivableID = id
+		} else {
+			allocation.PayableID = id
+		}
+		allocations = append(allocations, allocation)
+		remaining -= take
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return allocations, nil
 }
 
 func (s *Service) allocateReceivable(ctx context.Context, tx *sql.Tx, txID, eventID string, req Request,
