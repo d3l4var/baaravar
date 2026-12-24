@@ -32,13 +32,13 @@ type Allocation struct {
 
 // Request درخواست دریافت یا پرداخت
 type Request struct {
-	CashAccountID string // cash-main | pos-main | ...
-	ContactID     string
-	Amount        int64
-	FinancialDate string
-	Description   string
+	CashAccountID  string // cash-main | pos-main | ...
+	ContactID      string
+	Amount         int64
+	FinancialDate  string
+	Description    string
 	AllocationMode string // auto (default) | manual | none
-	Allocations   []Allocation
+	Allocations    []Allocation
 }
 
 // Result نتیجه تراکنش نقدی
@@ -105,14 +105,14 @@ func (s *Service) ReceiveTx(ctx context.Context, tx *sql.Tx, req Request) (Resul
 // document whose accounting journal is already posted by its owning domain
 // service. It deliberately does not create a second journal entry.
 type DocumentMovementRequest struct {
-	CashAccountID     string
-	EventID           string
-	ContactID         string
-	Amount             int64
-	FinancialDate      string
-	PeriodID           string
-	Description        string
-	IsReceipt          bool
+	CashAccountID string
+	EventID       string
+	ContactID     string
+	Amount        int64
+	FinancialDate string
+	PeriodID      string
+	Description   string
+	IsReceipt     bool
 }
 
 type DocumentMovementResult struct {
@@ -331,7 +331,6 @@ func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt
 	}
 	return result, nil
 }
-
 
 func autoAllocationsTx(ctx context.Context, tx *sql.Tx, contactID string, amount int64, isReceipt bool) ([]Allocation, error) {
 	query := `SELECT id, balance FROM receivables
