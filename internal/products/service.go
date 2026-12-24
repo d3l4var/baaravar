@@ -396,23 +396,23 @@ func (s *Service) Search(ctx context.Context, q string, limit int) ([]Match, err
 
 // Detail اطلاعات کامل یک کالا برای پنل جزئیات
 type Detail struct {
-	ID           string `json:"id"`
-	SKU          string `json:"sku"`
-	Name         string `json:"name"`
-	Barcode      string `json:"barcode,omitempty"`
-	CategoryID   string `json:"categoryId,omitempty"`
-	CategoryName string `json:"categoryName,omitempty"`
-	UnitName     string `json:"unitName"`
-	CostMethod   string `json:"costMethod"`
-	MinStock     int64  `json:"minStock"`
-	SalePrice    int64  `json:"salePrice"`
-	Quantity            int64 `json:"quantity"` // موجودی قابل فروش در loc-main
-	QuarantineQuantity int64 `json:"quarantineQuantity"`
-	ScrapQuantity      int64 `json:"scrapQuantity"`
-	PhysicalQuantity   int64 `json:"physicalQuantity"`
-	StockValue          int64 `json:"stockValue"`
-	ExpiryDate   string `json:"expiryDate,omitempty"`
-	IsActive     bool   `json:"isActive"`
+	ID                 string `json:"id"`
+	SKU                string `json:"sku"`
+	Name               string `json:"name"`
+	Barcode            string `json:"barcode,omitempty"`
+	CategoryID         string `json:"categoryId,omitempty"`
+	CategoryName       string `json:"categoryName,omitempty"`
+	UnitName           string `json:"unitName"`
+	CostMethod         string `json:"costMethod"`
+	MinStock           int64  `json:"minStock"`
+	SalePrice          int64  `json:"salePrice"`
+	Quantity           int64  `json:"quantity"` // موجودی قابل فروش در loc-main
+	QuarantineQuantity int64  `json:"quarantineQuantity"`
+	ScrapQuantity      int64  `json:"scrapQuantity"`
+	PhysicalQuantity   int64  `json:"physicalQuantity"`
+	StockValue         int64  `json:"stockValue"`
+	ExpiryDate         string `json:"expiryDate,omitempty"`
+	IsActive           bool   `json:"isActive"`
 	// BaseUnitRowID ردیف واحد پایه برای به‌روزرسانی قیمت
 	BaseUnitRowID string `json:"baseUnitRowId"`
 }
