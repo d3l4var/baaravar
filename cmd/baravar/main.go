@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -463,26 +464,54 @@ func handleServe() {
 
 	webDir := flagValue("--web", "frontend/dist")
 
-	// امنیت (P0-1): bind غیرمحلی بدون توکن ممنوع است. دادهٔ مالی فروشگاه نباید
-	// روی شبکهٔ محلی بدون احراز هویت در دسترس باشد.
+	// Network binding is disabled unless bearer authentication and TLS are
+	// configured. publicHost is the exact Host header accepted by the guard.
 	token := flagValue("--token", os.Getenv("BARAVAR_TOKEN"))
-	loopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+	tlsCert := flagValue("--tls-cert", "")
+	tlsKey := flagValue("--tls-key", "")
+	publicHost := flagValue("--public-host", "")
+	ip := net.ParseIP(host)
+	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	if (tlsCert == "") != (tlsKey == "") {
+		fmt.Fprintln(os.Stderr, "خطا: --tls-cert و --tls-key باید با هم تنظیم شوند.")
+		os.Exit(1)
+	}
 	if !loopback {
-		if len(token) < 16 {
+		if len(token) < 32 || tlsCert == "" || tlsKey == "" || publicHost == "" {
 			fmt.Fprintln(os.Stderr,
-				"خطا: اجرای سرور روی آدرس غیرمحلی بدون کد دسترسی مجاز نیست.\n"+
-					"  یا --host را همان 127.0.0.1 بگذارید، یا توکن دست‌کم ۱۶ نویسه‌ای بدهید:\n"+
-					"  baravar serve --host 0.0.0.0 --token <کد-دسترسی>")
+				"خطا: دسترسی شبکه فقط با توکن حداقل ۳۲ نویسه‌ای، TLS و --public-host مجاز است.\n"+
+					"نمونه: baravar serve --host 0.0.0.0 --public-host accounting.example --token <secret> --tls-cert server.crt --tls-key server.key")
 			os.Exit(1)
 		}
-		fmt.Printf("هشدار: سرور روی %s باز است؛ همهٔ درخواست‌های API توکن می‌خواهند.\n", host)
 	}
-
+	allowedHost := ""
+	if !loopback {
+		allowedHost = publicHost
+	}
+	server := api.New(db).WithWebDir(webDir).WithBackupDir(backupDir).
+		WithToken(token).WithLocalBrowserBoundary(allowedHost, !loopback)
+	addr := net.JoinHostPort(host, port)
+	if tlsCert != "" {
+		fmt.Printf("بارآور — سرور API امن روی https://%s:%s (رابط کاربری: %s)\n", publicHostOrLoopback(publicHost, host), port, webDir)
+		if err := server.ListenAndServeTLS(ctx, addr, tlsCert, tlsKey); err != nil {
+			fmt.Fprintf(os.Stderr, "خطای سرور TLS: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	fmt.Printf("بارآور — سرور API محلی روی http://%s:%s (رابط کاربری: %s)\n", host, port, webDir)
-	if err := api.New(db).WithWebDir(webDir).WithBackupDir(backupDir).WithToken(token).ListenAndServe(ctx, host+":"+port); err != nil {
+	if err := server.ListenAndServe(ctx, addr); err != nil {
 		fmt.Fprintf(os.Stderr, "خطای سرور: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+
+func publicHostOrLoopback(publicHost, bindHost string) string {
+	if publicHost != "" {
+		return publicHost
+	}
+	return bindHost
 }
 
 // handleReport گزارش‌های مالی و انبار را روی خروجی استاندارد چاپ می‌کند.
