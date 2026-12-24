@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/cash"
+	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/sales"
@@ -38,7 +38,7 @@ func TestSalesReturnUsesOriginalBaseUnitFactorAfterProductUnitChanges(t *testing
 
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, ProductUnitID: unitRowID, Quantity: 1, UnitPrice: 12000}},
+		Items:     []sales.Item{{ProductID: productID, ProductUnitID: unitRowID, Quantity: 1, UnitPrice: 12000}},
 		PaidTotal: 12000,
 	})
 	if err != nil {
