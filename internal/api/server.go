@@ -13,12 +13,16 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/alerts"
@@ -63,6 +67,10 @@ type Server struct {
 	partner   *partner.Service
 	backupDir string
 	token     string
+
+	localBoundary bool
+	allowedHost   string
+	requireTLS    bool
 }
 
 // New ایجاد سرور
@@ -111,6 +119,16 @@ func (s *Server) WithToken(token string) *Server {
 	return s
 }
 
+// WithLocalBrowserBoundary protects the HTTP server boundary against browser
+// cross-origin requests and DNS rebinding. It is enabled only by the CLI HTTP
+// server; the embedded desktop handler intentionally does not use this guard.
+func (s *Server) WithLocalBrowserBoundary(allowedHost string, requireTLS bool) *Server {
+	s.localBoundary = true
+	s.allowedHost = normalizeRequestHost(allowedHost)
+	s.requireTLS = requireTLS
+	return s
+}
+
 // WithWebDir پوشه فایل‌های ساخته‌شده رابط کاربری را تنظیم می‌کند.
 // اگر پوشه وجود نداشته باشد، فقط API سرو می‌شود.
 func (s *Server) WithWebDir(dir string) *Server {
@@ -122,7 +140,10 @@ func (s *Server) WithWebDir(dir string) *Server {
 func (s *Server) Handler() http.Handler {
 	handler := s.routes()
 	if s.token != "" {
-		return s.requireToken(handler)
+		handler = s.requireToken(handler)
+	}
+	if s.localBoundary {
+		handler = s.localBrowserBoundary(handler)
 	}
 	return handler
 }
@@ -1796,6 +1817,116 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 		return fmt.Errorf("server error: %w", err)
 	}
 	return nil
+}
+
+// ListenAndServeTLS serves the same protected handler over HTTPS.
+func (s *Server) ListenAndServeTLS(ctx context.Context, addr, certFile, keyFile string) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+	if err := srv.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("TLS server error: %w", err)
+	}
+	return nil
+}
+
+type localRateWindow struct {
+	start time.Time
+	count int
+}
+
+func (s *Server) localBrowserBoundary(next http.Handler) http.Handler {
+	var mu sync.Mutex
+	windows := make(map[string]localRateWindow)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := normalizeRequestHost(r.Host)
+		allowed := isLoopbackRequestHost(host)
+		if s.allowedHost != "" && host == s.allowedHost {
+			allowed = true
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "invalid_host", "درخواست از میزبان مجاز ارسال نشده است")
+			return
+		}
+		if s.requireTLS && r.TLS == nil {
+			writeError(w, http.StatusUpgradeRequired, "https_required", "دسترسی شبکه فقط از طریق HTTPS مجاز است")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) ||
+				(r.TLS == nil && u.Scheme != "http") || (r.TLS != nil && u.Scheme != "https") {
+				writeError(w, http.StatusForbidden, "invalid_origin", "مبدأ درخواست مجاز نیست")
+				return
+			}
+		}
+		if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+			writeError(w, http.StatusForbidden, "cross_site_request", "درخواست بین‌مبدأیی مجاز نیست")
+			return
+		}
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mediaType != "application/json" {
+				writeError(w, http.StatusUnsupportedMediaType, "json_required", "نوع محتوای درخواست باید application/json باشد")
+				return
+			}
+		}
+		// Network mode is rate-limited per remote IP. Loopback desktop/local
+		// usage is not throttled by this network-only limiter.
+		if s.requireTLS {
+			ip, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil || ip == "" {
+				ip = r.RemoteAddr
+			}
+			now := time.Now()
+			mu.Lock()
+			window := windows[ip]
+			if window.start.IsZero() || now.Sub(window.start) >= time.Minute {
+				window = localRateWindow{start: now, count: 0}
+			}
+			window.count++
+			windows[ip] = window
+			if len(windows) > 2048 {
+				for key, value := range windows {
+					if now.Sub(value.start) >= 2*time.Minute {
+						delete(windows, key)
+					}
+				}
+			}
+			limited := window.count > 600
+			mu.Unlock()
+			if limited {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate_limited", "تعداد درخواست‌ها بیش از حد مجاز است")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func normalizeRequestHost(raw string) string {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(raw, "[]")
+}
+
+func isLoopbackRequestHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // parseInt برای پارامترهای عددی اختیاری
