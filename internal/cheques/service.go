@@ -350,13 +350,13 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 	}
 	defer tx.Rollback()
 
-	var direction, status, dueDate string
+	var direction, status, dueDate, allocationState string
 	var amount, unallocatedAmount int64
 	var contactID string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT direction, status, due_date, amount, contact_id, unallocated_amount
+		`SELECT direction, status, due_date, amount, contact_id, unallocated_amount, allocation_state
 		   FROM cheques WHERE id = ?`, id).
-		Scan(&direction, &status, &dueDate, &amount, &contactID, &unallocatedAmount); err != nil {
+		Scan(&direction, &status, &dueDate, &amount, &contactID, &unallocatedAmount, &allocationState); err != nil {
 		if err == sql.ErrNoRows {
 			return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "چک یافت نشد", id)
 		}
@@ -365,6 +365,10 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 	if status != "in_hand" {
 		return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
 			"این چک قبلاً تعیین تکلیف شده است", status)
+	}
+	if allocationState == "legacy_unreconciled" {
+		return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
+			"تخصیص این چک قدیمی باید پیش از تعیین تکلیف تطبیق داده شود", id)
 	}
 
 	var eventType events.EventType
