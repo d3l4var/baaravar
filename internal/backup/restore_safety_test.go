@@ -1,7 +1,6 @@
 package backup_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,5 +36,4 @@ func TestCorruptRestoreImageNeverReplacesCurrentDatabase(t *testing.T) {
 	if value != "keep-me" {
 		t.Fatalf("current database was changed: %q", value)
 	}
-	_ = context.Background()
 }
