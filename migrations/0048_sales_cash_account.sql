@@ -1,3 +1,4 @@
--- Preserve the selected cash/bank channel on a sales draft so posting can
--- update the correct cash subledger and GL control account atomically.
+-- Persist the cash/bank channel selected for sales and purchases. Existing
+-- posted documents remain NULL because their historical channel is unknown.
 ALTER TABLE sales ADD COLUMN cash_account_id TEXT REFERENCES cash_accounts(id);
+ALTER TABLE purchases ADD COLUMN cash_account_id TEXT REFERENCES cash_accounts(id);
