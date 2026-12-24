@@ -425,7 +425,11 @@ func (m *Migrator) executeForeignKeyRebuild(file migrationFile) error {
 	filtered := make([]string, 0, len(body))
 	for _, line := range body {
 		trimmed := strings.ToLower(strings.TrimSpace(line))
-		if trimmed == "pragma foreign_keys = off;" || trimmed == "pragma foreign_keys = on;" {
+		switch trimmed {
+		case "pragma foreign_keys = off;", "pragma foreign_keys = on;",
+			"begin;", "begin transaction;", "begin immediate;", "commit;", "end;":
+			// The runner owns the transaction boundary. Strip legacy inline
+			// transaction statements while preserving the migration body.
 			continue
 		}
 		filtered = append(filtered, line)
