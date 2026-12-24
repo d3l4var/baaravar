@@ -38,8 +38,12 @@ func TestReceivedChequeAllocatesReceivableAndBounceRestoresIt(t *testing.T) {
 	}
 	assertReceivableBalance(t, db, sale.SaleID, 4000, 6000, "partial")
 
-	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err != nil {
+	bounced, err := cheques.New(db).Bounce(ctx, cheque.ID)
+	if err != nil {
 		t.Fatalf("bounce received cheque: %v", err)
+	}
+	if bounced.AllocatedAmount != 0 || bounced.UnallocatedAmount != 0 {
+		t.Fatalf("bounced cheque retained active allocation totals: %d/%d", bounced.AllocatedAmount, bounced.UnallocatedAmount)
 	}
 	assertReceivableBalance(t, db, sale.SaleID, 10000, 0, "open")
 	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 0 {
