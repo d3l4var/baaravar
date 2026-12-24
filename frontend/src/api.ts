@@ -871,6 +871,7 @@ export const api = {
     items: SaleItemInput[]
     landedCost?: number
     paidTotal: number
+    cashAccountId?: string
     notes?: string
   }) =>
     request<{ purchaseId: string; documentNo: string }>('/api/purchases/drafts', {
