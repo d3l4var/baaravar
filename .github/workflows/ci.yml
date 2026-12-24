@@ -21,7 +21,12 @@ jobs:
       - name: gofmt
         run: |
           out="$(gofmt -l .)"
-          if [ -n "$out" ]; then echo "فایل‌های بدون gofmt:"; echo "$out"; exit 1; fi
+          if [ -n "$out" ]; then
+            echo "فایل‌های بدون gofmt:"
+            echo "$out"
+            printf '%s\n' "$out" | xargs gofmt -d
+            exit 1
+          fi
       - name: تست با race detector
         run: go test -race -count=1 -timeout 30m ./...
 
