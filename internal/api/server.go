@@ -1461,6 +1461,7 @@ type returnItemPayload struct {
 
 type saleReturnPayload struct {
 	FinancialDate string              `json:"financialDate"`
+	CashAccountID string              `json:"cashAccountId"`
 	Items         []returnItemPayload `json:"items"`
 	Notes         string              `json:"notes"`
 }
@@ -1479,6 +1480,7 @@ func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
 	res, err := s.sales.Return(r.Context(), sales.ReturnRequest{
 		SaleID:        r.PathValue("id"),
 		FinancialDate: payload.FinancialDate,
+		CashAccountID: payload.CashAccountID,
 		Items:         items,
 		Notes:         payload.Notes,
 	})
