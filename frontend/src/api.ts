@@ -996,6 +996,8 @@ export interface Cheque {
   contactId: string
   contactName: string
   amount: number
+  allocatedAmount: number
+  unallocatedAmount: number
   dueDate: string
   chequeNo?: string
   bankName?: string
