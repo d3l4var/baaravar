@@ -319,7 +319,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 		return Cheque{}, fmt.Errorf("cannot insert cheque: %w", err)
 	}
 
-	allocated, unallocated, err := allocateChequeOpenItemsTx(ctx, tx, id, req.Direction, req.ContactID, req.Amount, now)
+	_, unallocated, err := allocateChequeOpenItemsTx(ctx, tx, id, req.Direction, req.ContactID, req.Amount, now)
 	if err != nil {
 		return Cheque{}, err
 	}
@@ -329,8 +329,6 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 			return Cheque{}, err
 		}
 	}
-	_ = allocated
-
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Action: "create", EntityType: "cheque", EntityID: id,
 		Reason: "چک " + req.Direction,
@@ -352,12 +350,12 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 	defer tx.Rollback()
 
 	var direction, status, dueDate string
-	var amount, allocatedAmount, unallocatedAmount int64
+	var amount, unallocatedAmount int64
 	var contactID string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT direction, status, due_date, amount, contact_id, allocated_amount, unallocated_amount
+		`SELECT direction, status, due_date, amount, contact_id, unallocated_amount
 		   FROM cheques WHERE id = ?`, id).
-		Scan(&direction, &status, &dueDate, &amount, &contactID, &allocatedAmount, &unallocatedAmount); err != nil {
+		Scan(&direction, &status, &dueDate, &amount, &contactID, &unallocatedAmount); err != nil {
 		if err == sql.ErrNoRows {
 			return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "چک یافت نشد", id)
 		}
@@ -450,7 +448,6 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 			}
 		}
 	}
-	_ = allocatedAmount
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE cheques SET status = ?, updated_at = ? WHERE id = ?`, newStatus, now, id); err != nil {
 		return Cheque{}, fmt.Errorf("cannot update cheque: %w", err)
