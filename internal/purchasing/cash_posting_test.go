@@ -25,7 +25,7 @@ func TestPurchasePaymentUpdatesSelectedBankSubledgerAndPayableAllocation(t *test
 
 	result, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 5, UnitPrice: 1000}},
+		Items:     []purchasing.Item{{ProductID: productID, Quantity: 5, UnitPrice: 1000}},
 		PaidTotal: 2000, CashAccountID: bank.ID,
 	})
 	if err != nil {
