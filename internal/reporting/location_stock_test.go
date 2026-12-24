@@ -25,7 +25,7 @@ func TestStockReportsSeparateSellableQuarantineAndScrapQuantities(t *testing.T) 
 	}
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1000}},
+		Items:     []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1000}},
 		PaidTotal: 3000,
 	})
 	if err != nil {
