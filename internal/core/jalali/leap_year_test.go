@@ -16,4 +16,7 @@ func TestIsLeapYearAndEsfand30Conversion(t *testing.T) {
 	if got != "2030-03-20" {
 		t.Fatalf("30 Esfand 1408 = %s, want 2030-03-20", got)
 	}
+	if _, err := ToGregorian(1407, 12, 30); err == nil {
+		t.Fatal("30 Esfand must be rejected in non-leap year 1407")
+	}
 }
