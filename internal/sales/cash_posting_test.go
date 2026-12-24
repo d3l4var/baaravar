@@ -33,8 +33,8 @@ func TestSaleReceiptUpdatesSelectedPOSSubledgerOnly(t *testing.T) {
 
 	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items:     []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
-		PaidTotal: 3000, CashAccountID: pos.ID,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
+		PaidTotal:     3000, CashAccountID: pos.ID,
 	}); err != nil {
 		t.Fatalf("post POS sale: %v", err)
 	}
