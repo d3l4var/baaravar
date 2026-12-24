@@ -131,6 +131,27 @@ func TestPaidChequeAllocatesPayableAndExcessAsSupplierPrepayment(t *testing.T) {
 	}
 }
 
+
+func TestAllocationHealthCheckFlagsLegacyChequeForReconciliation(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	contactID := testsupport.CreateCustomer(t, db, "مشتری قدیمی")
+	cheque, err := cheques.New(db).Create(ctx, cheques.CreateRequest{
+		Direction: "received", ContactID: contactID, Amount: 1000,
+		DueDate: testsupport.FinancialDate, FinancialDate: testsupport.FinancialDate,
+	})
+	if err != nil {
+		t.Fatalf("create cheque: %v", err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"UPDATE cheques SET allocation_state = 'legacy_unreconciled' WHERE id = ?", cheque.ID); err != nil {
+		t.Fatalf("mark legacy cheque: %v", err)
+	}
+	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 1 {
+		t.Fatalf("legacy cheque must be flagged for reconciliation: mismatches=%d err=%v", mismatches, err)
+	}
+}
+
 func assertReceivableBalance(t *testing.T, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, saleID string, wantBalance, wantAllocated int64, wantStatus string) {
