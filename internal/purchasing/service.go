@@ -140,11 +140,17 @@ func (r PurchaseRequest) validate() (purchaseTotals, error) {
 		}
 	}
 	t.total = t.subtotal - t.discount
-	if r.PaidTotal < 0 || r.PaidTotal > t.total {
+	if r.PaidTotal < 0 {
 		return purchaseTotals{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
-			"مبلغ پرداختی نامعتبر است", fmt.Sprintf("پرداخت: %d، مبلغ فاکتور: %d", r.PaidTotal, t.total))
+			"مبلغ پرداختی نمی‌تواند منفی باشد", fmt.Sprintf("پرداخت: %d", r.PaidTotal))
 	}
+	// This first pass does not yet include tax and landed-cost settings. The
+	// transaction's recomputeDraft performs the authoritative tax-inclusive
+	// total and rejects any payment that exceeds that final amount.
 	t.due = t.total - r.PaidTotal
+	if t.due < 0 {
+		t.due = 0
+	}
 	return t, nil
 }
 
