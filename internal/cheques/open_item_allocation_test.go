@@ -58,7 +58,7 @@ func TestReceivedChequeExcessIsPrepaymentAndBounceReversesIt(t *testing.T) {
 	contactID := testsupport.CreateCustomer(t, db, "مشتری چک مازاد")
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 10000}},
+		Items:     []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 10000}},
 		PaidTotal: 0,
 	})
 	if err != nil {
