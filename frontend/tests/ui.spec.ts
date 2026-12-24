@@ -911,6 +911,9 @@ test('تسویه بدهی قبلی مشتری همراه فاکتور جدید',
   await quick.getByPlaceholder('نام مشتری').fill(customerName)
   await quick.getByPlaceholder('شماره همراه').fill('09123334444')
   await quick.getByRole('button', { name: 'ثبت و انتخاب' }).click()
+  await expect(quick).toBeHidden()
+  const selectedCustomer = page.locator('label', { hasText: 'مشتری:' }).locator('select')
+  await expect(selectedCustomer.locator('option:checked')).toContainText(customerName)
   await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
   await expect(page.locator('.alert.ok')).toContainText('S-', { timeout: 15000 })
 
