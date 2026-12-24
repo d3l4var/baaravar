@@ -350,8 +350,11 @@ type StockRow struct {
 	ProductID string `json:"productId"`
 	SKU       string `json:"sku"`
 	Name      string `json:"name"`
-	Quantity  int64  `json:"quantity"`
-	Value     int64  `json:"value"`
+	Quantity            int64 `json:"quantity"` // موجودی قابل فروش در loc-main
+	QuarantineQuantity int64 `json:"quarantineQuantity"`
+	ScrapQuantity      int64 `json:"scrapQuantity"`
+	PhysicalQuantity   int64 `json:"physicalQuantity"`
+	Value               int64 `json:"value"`
 	MinStock  int64  `json:"minStock"`
 	BelowMin  bool   `json:"belowMin"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
@@ -364,6 +367,9 @@ type StockRow struct {
 func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-main'), 0),
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-quarantine'), 0),
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-waste'), 0),
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
 		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
 		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), ''),
@@ -399,6 +405,7 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		var method string
 		var avgValue, fifoValue int64
 		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
+			&r.QuarantineQuantity, &r.ScrapQuantity, &r.PhysicalQuantity,
 			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
