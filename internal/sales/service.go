@@ -109,6 +109,7 @@ type saleItemRow struct {
 	productUnit  string
 	quantity     int64
 	quantityBase int64
+	returnedBase int64
 	unitPrice    int64
 	lineDiscount int64
 	lineTax      int64
@@ -1121,6 +1122,19 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if addErr != nil || totalReturned > orig.quantity {
 				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, totalReturned)
 			}
+			baseNumerator, mulErr := money.MulInt64(orig.quantityBase, requested)
+			if mulErr != nil {
+				return mulErr
+			}
+			if orig.quantity <= 0 || baseNumerator%orig.quantity != 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار برگشت به واحد پایه قابل تبدیل دقیق نیست")
+			}
+			requestedBase := baseNumerator / orig.quantity
+			totalReturnedBase, addErr := money.AddInt64(orig.returnedBase, requestedBase)
+			if addErr != nil || totalReturnedBase > orig.quantityBase {
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantityBase, totalReturnedBase)
+			}
 		}
 
 		var returnTotal, recoveredTotal, returnTaxTotal int64
@@ -1132,6 +1146,15 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
+			baseNumerator, err := money.MulInt64(orig.quantityBase, ri.Quantity)
+			if err != nil {
+				return err
+			}
+			if orig.quantity <= 0 || baseNumerator%orig.quantity != 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار برگشت به واحد پایه قابل تبدیل دقیق نیست")
+			}
+			returnBaseQuantity := baseNumerator / orig.quantity
 			returnAmount, err := money.MulDiv(orig.lineTotal, ri.Quantity, orig.quantity)
 			if err != nil {
 				return err
@@ -1144,16 +1167,20 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sales_return_items
 				 (id, sales_return_id, original_sale_item_id, product_id, return_quantity,
-				  return_amount, quality_status, destination_location_id, recovered_cost, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity_base, return_amount, quality_status, destination_location_id,
+				  recovered_cost, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("sri"), returnID, orig.id, orig.productID, ri.Quantity,
-				returnAmount, ri.QualityStatus, dest, recoveredCost, now,
+				returnBaseQuantity, returnAmount, ri.QualityStatus, dest, recoveredCost, now,
 			); err != nil {
 				return fmt.Errorf("cannot insert sales return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
-				`UPDATE sale_items SET returned_quantity = returned_quantity + ? WHERE id = ?`,
-				ri.Quantity, orig.id); err != nil {
+				`UPDATE sale_items
+			    SET returned_quantity = returned_quantity + ?,
+			        returned_quantity_base = returned_quantity_base + ?
+			  WHERE id = ?`,
+				ri.Quantity, returnBaseQuantity, orig.id); err != nil {
 				return fmt.Errorf("cannot update returned quantity: %w", err)
 			}
 
@@ -1161,7 +1188,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				EventID:            ev.EventID,
 				ProductID:          orig.productID,
 				FinancialDate:      req.FinancialDate,
-				Quantity:           ri.Quantity,
+				Quantity:           returnBaseQuantity,
 				Value:              recoveredCost,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "sale",
@@ -1172,7 +1199,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			stockLines = append(stockLines, inventory.Line{
 				ProductID:     orig.productID,
 				LocationID:    dest,
-				QuantityDelta: ri.Quantity,
+				QuantityDelta: returnBaseQuantity,
 			})
 			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی
 			taxShare, err := money.MulDiv(orig.lineTax, ri.Quantity, orig.quantity)
@@ -1379,7 +1406,7 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, saleID string) ([]s
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, product_id, product_unit_id, quantity, quantity_base, unit_price,
 		        line_discount, COALESCE(line_tax, 0), line_total,
-		        COALESCE(cost_amount, 0), returned_quantity
+		        COALESCE(cost_amount, 0), returned_quantity, returned_quantity_base
 		   FROM sale_items WHERE sale_id = ? ORDER BY line_order`, saleID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load sale items: %w", err)
@@ -1390,7 +1417,7 @@ func (s *Service) loadItems(ctx context.Context, tx *sql.Tx, saleID string) ([]s
 		var it saleItemRow
 		if err := rows.Scan(&it.id, &it.productID, &it.productUnit, &it.quantity, &it.quantityBase,
 			&it.unitPrice, &it.lineDiscount, &it.lineTax, &it.lineTotal,
-			&it.costAmount, &it.returned); err != nil {
+			&it.costAmount, &it.returned, &it.returnedBase); err != nil {
 			return nil, fmt.Errorf("cannot scan sale item: %w", err)
 		}
 		out = append(out, it)
