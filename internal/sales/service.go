@@ -852,15 +852,35 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 
 	// فروش نسیه: ایجاد مطالبه برای مشتری
 	if due > 0 {
+		receivableID := ids.New("recv")
+		now := time.Now().UTC().UnixMilli()
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO receivables
 			 (id, contact_id, source_document_id, source_document_type, business_event_id,
 			  original_amount, allocated_amount, balance, status, created_at)
 			 VALUES (?, ?, ?, 'sale', ?, ?, ?, ?, ?, ?)`,
-			ids.New("recv"), customerID.String, saleID, ev.EventID,
-			total, applied, due, receivableStatus(due, applied), time.Now().UTC().UnixMilli(),
+			receivableID, customerID.String, saleID, ev.EventID,
+			total, applied, due, receivableStatus(due, applied), now,
 		); err != nil {
 			return Result{}, fmt.Errorf("cannot insert receivable: %w", err)
+		}
+		if applied > 0 {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO receivable_allocations
+				 (id, cash_transaction_id, receivable_id, allocated_amount, allocation_date, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				ids.New("ra"), cashMovement.TransactionID, receivableID, applied, date, now,
+			); err != nil {
+				return Result{}, fmt.Errorf("cannot allocate same-sale receipt: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO cash_transaction_allocations
+				 (id, cash_transaction_id, target_document_id, target_document_type, allocated_amount, created_at)
+				 VALUES (?, ?, ?, 'receivable', ?, ?)`,
+				ids.New("cta"), cashMovement.TransactionID, saleID, applied, now,
+			); err != nil {
+				return Result{}, fmt.Errorf("cannot link same-sale receipt allocation: %w", err)
+			}
 		}
 	}
 
