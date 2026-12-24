@@ -5,6 +5,7 @@
 package sqlite
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -366,6 +367,12 @@ func (m *Migrator) executeMigration(file migrationFile) error {
 // فقط برای Migrationهایی که به PRAGMA در سطح اتصال نیاز دارند استفاده می‌شود
 // (مثلاً PRAGMA foreign_keys=OFF برای بازسازی جدول در SQLite).
 func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
+	// SQLite requires foreign_keys=OFF to be set outside a transaction for
+	// table rebuilds. Keep that pragma outside, but execute the rebuild and
+	// migration ledger insert atomically on the same pinned connection.
+	if strings.Contains(strings.ToLower(file.Content), "pragma foreign_keys = off") {
+		return m.executeForeignKeyRebuild(file)
+	}
 	if _, err := m.db.Exec(file.Content); err != nil {
 		return fmt.Errorf("SQL execution failed (no-transaction migration): %w", err)
 	}
@@ -375,6 +382,72 @@ func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
 		file.Version, file.Name, currentTimestamp(), checksum,
 	); err != nil {
 		return fmt.Errorf("cannot record migration: %w", err)
+	}
+	return nil
+}
+
+func (m *Migrator) executeForeignKeyRebuild(file migrationFile) error {
+	ctx := context.Background()
+	conn, err := m.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot pin SQLite connection for table rebuild: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("cannot disable foreign keys for table rebuild: %w", err)
+	}
+	reenable := func() error {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+			return fmt.Errorf("cannot re-enable foreign keys after table rebuild: %w", err)
+		}
+		var enabled int
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enabled); err != nil {
+			return fmt.Errorf("cannot verify foreign-key enforcement: %w", err)
+		}
+		if enabled != 1 {
+			return fmt.Errorf("foreign-key enforcement remained disabled after table rebuild")
+		}
+		return nil
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = reenable()
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin atomic table rebuild: %w", err)
+	}
+	body := strings.Split(file.Content, "\n")
+	filtered := make([]string, 0, len(body))
+	for _, line := range body {
+		trimmed := strings.ToLower(strings.TrimSpace(line))
+		if trimmed == "pragma foreign_keys = off;" || trimmed == "pragma foreign_keys = on;" {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if _, err := tx.ExecContext(ctx, strings.Join(filtered, "\n")); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("atomic table rebuild failed: %w", err)
+	}
+	checksum := checksumOf(file.Content)
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
+		file.Version, file.Name, currentTimestamp(), checksum,
+	); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("cannot record atomic table rebuild: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit atomic table rebuild: %w", err)
+	}
+	committed = true
+	if err := reenable(); err != nil {
+		return err
 	}
 	return nil
 }
