@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/costing"
+	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
 	"github.com/d3l4var/baaravar/internal/reporting"
@@ -70,5 +71,22 @@ func TestStockReportsSeparateSellableQuarantineAndScrapQuantities(t *testing.T) 
 	if detail.Quantity != 7 || detail.QuarantineQuantity != 1 || detail.ScrapQuantity != 1 || detail.PhysicalQuantity != 9 {
 		t.Fatalf("product detail locations not separated: sellable=%d quarantine=%d scrap=%d physical=%d",
 			detail.Quantity, detail.QuarantineQuantity, detail.ScrapQuantity, detail.PhysicalQuantity)
+	}
+
+	// Quarantined goods remain an inventory asset, but unsellable returns
+	// must be written off to 5401 instead of remaining in account 1301.
+	inventoryValue, err := accounting.New(db).Balance(ctx, "1301", testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("read inventory asset: %v", err)
+	}
+	if inventoryValue != 8000 {
+		t.Fatalf("inventory asset must exclude the 1000-riyal scrap return while retaining quarantine value; got %d, want 8000", inventoryValue)
+	}
+	wasteExpense, err := accounting.New(db).Balance(ctx, "5401", testsupport.CloseDate)
+	if err != nil {
+		t.Fatalf("read waste/write-off expense: %v", err)
+	}
+	if wasteExpense != 1000 {
+		t.Fatalf("scrap return write-off must debit 5401 by 1000, got %d", wasteExpense)
 	}
 }
