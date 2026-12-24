@@ -22,6 +22,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/backup"
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/closing"
+	"github.com/d3l4var/baaravar/internal/cheques"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/identity"
@@ -287,6 +288,13 @@ func handleHealthCheck() {
 		fmt.Println("  ✓ مانده صندوق/بانک با حساب‌های متناظر دفتر کل تطبیق دارد")
 	} else {
 		fmt.Printf("  ✗ مغایرت صندوق/بانک با دفتر کل: %d کد حساب\n", ledgerMismatch)
+	}
+	if chequeMismatch, err := cheques.CheckAllocationConsistency(context.Background(), db); err != nil {
+		fmt.Printf("  ⚠ بررسی تخصیص چک‌ها ناموفق بود: %v\n", err)
+	} else if chequeMismatch == 0 {
+		fmt.Println("  ✓ تخصیص چک‌ها با مطالبات و پیش‌پرداخت‌ها هم‌خوان است")
+	} else {
+		fmt.Printf("  ✗ مغایرت تخصیص چک‌ها: %d سند\n", chequeMismatch)
 	}
 
 	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)
