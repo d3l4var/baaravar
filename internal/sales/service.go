@@ -72,6 +72,7 @@ type ReturnItem struct {
 type ReturnRequest struct {
 	SaleID        string
 	FinancialDate string
+	CashAccountID string // حساب بازپرداخت فروش نقدی؛ برای اسناد قدیمی بدون کانال ذخیره‌شده
 	Items         []ReturnItem
 	Notes         string
 }
@@ -994,11 +995,11 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 
 		var saleStatus string
-		var saleDue int64
 		var saleCustomer sql.NullString
+		var saleCashAccount sql.NullString
 		if err := tx.QueryRowContext(ctx,
-			`SELECT document_status, due_total, customer_id FROM sales WHERE id = ?`, req.SaleID).
-			Scan(&saleStatus, &saleDue, &saleCustomer); err != nil {
+			`SELECT document_status, customer_id, cash_account_id FROM sales WHERE id = ?`, req.SaleID).
+			Scan(&saleStatus, &saleCustomer, &saleCashAccount); err != nil {
 			if err == sql.ErrNoRows {
 				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور فروش یافت نشد", req.SaleID)
 			}
@@ -1152,9 +1153,16 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot update return total: %w", err)
 		}
 
-		// برگشت فروش نقدی صندوق را کاهش می‌دهد؛ برگشت فروش نسیه باید دریافتنی
-		// مشتری را کاهش دهد و مازاد آن به بستانکاری مشتری منتقل شود.
-		if saleDue > 0 {
+		// Use the current open-item balance, not the original invoice due_total:
+		// the receivable may have been settled after the sale was posted.
+		var currentReceivableBalance int64
+		err = tx.QueryRowContext(ctx,
+			`SELECT COALESCE(balance, 0) FROM receivables WHERE source_document_id = ?`,
+			req.SaleID).Scan(&currentReceivableBalance)
+		if err != nil && err != sql.ErrNoRows {
+			return fmt.Errorf("cannot load current sale receivable: %w", err)
+		}
+		if currentReceivableBalance > 0 {
 			applied, err := s.applyReturnToReceivable(ctx, tx, req.SaleID, returnTotal)
 			if err != nil {
 				return err
@@ -1203,6 +1211,22 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				}
 			}
 		} else {
+			cashAccountID := req.CashAccountID
+			if saleCashAccount.Valid && saleCashAccount.String != "" {
+				cashAccountID = saleCashAccount.String
+			}
+			if cashAccountID == "" {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"برای بازپرداخت فروش قدیمی، حساب صندوق یا بانک را مشخص کنید")
+			}
+			movement, err := cash.New(s.db).RecordDocumentMovementTx(ctx, tx, cash.DocumentMovementRequest{
+				CashAccountID: cashAccountID, EventID: ev.EventID, ContactID: saleCustomer.String,
+				Amount: returnTotal, FinancialDate: req.FinancialDate, PeriodID: period.ID,
+				Description: "بازپرداخت برگشت فروش " + docNo, IsReceipt: false,
+			})
+			if err != nil {
+				return err
+			}
 			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 				EventID:       ev.EventID,
 				EventType:     "sale.returned",
@@ -1212,6 +1236,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				Amounts: accounting.Amounts{
 					Amount: returnTotal - returnTaxTotal, Tax: returnTaxTotal, Total: returnTotal,
 				},
+				Override:           map[string]string{"1101": movement.AccountCode},
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "sale",
 			}); err != nil {
