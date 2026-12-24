@@ -25,7 +25,7 @@ func TestReceiptWithoutExplicitAllocationsSettlesOldestOpenReceivable(t *testing
 	}
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
+		Items:     []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
 		PaidTotal: 0,
 	})
 	if err != nil {
