@@ -514,6 +514,7 @@ export const api = {
     financialDate: string
     items: SaleItemInput[]
     paidTotal: number
+    cashAccountId?: string
     notes?: string
   }) =>
     request<{ saleId: string; documentNo: string }>('/api/sales/drafts', {
