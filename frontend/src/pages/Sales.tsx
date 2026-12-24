@@ -298,10 +298,12 @@ export default function Sales() {
   }
 
   function remove(productId: string) {
+    if (pendingSale) return
     setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
 
   function adjustQty(index: number, delta: number) {
+    if (pendingSale) return
     setCart((prev) =>
       prev.map((l, i) =>
         i === index ? { ...l, quantity: Math.max(1, l.quantity + delta) } : l,
@@ -478,6 +480,7 @@ export default function Sales() {
         <form onSubmit={scan} className="row">
           <input
             ref={inputRef}
+            disabled={busy || pendingSale !== null || !pendingLoaded}
             autoFocus
             className="grow"
             placeholder="بارکد را اسکن کنید یا نام/کد کالا را بنویسید"
@@ -491,7 +494,7 @@ export default function Sales() {
               }
             }}
           />
-          <button type="submit">افزودن</button>
+          <button type="submit" disabled={busy || pendingSale !== null || !pendingLoaded}>افزودن</button>
         </form>
         {suggOpen && sugg.length > 0 && (
           <div className="suggest-inline" role="listbox" aria-label="پیشنهاد کالا">
