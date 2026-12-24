@@ -97,7 +97,8 @@ This branch is based on current main and now contains source changes and regress
 
 - Sales receipts persist a selected cash/POS/bank channel and update cash subledger plus the mapped GL control account atomically.
 - Purchase payments persist a selected cash/bank channel and create same-invoice payable allocations.
-- Cheque collection and settlement update the selected/default active bank account and mapped GL account.
+- Cheque collection and settlement update the selected/default active cash/bank account and mapped GL account.
+- Cheque collection/settlement allocates the cleared amount oldest-first to open receivables/payables in the same transaction; excess becomes a customer/supplier prepayment only after clearance. Cheques still in hand do not reduce debt. Migration 0067 and allocation consistency health-check added.
 - Cash receipts/payments without explicit allocations auto-allocate oldest-first to open receivables/payables; residual amounts remain prepayments.
 - Cash sale refunds use current receivable balance and the original or explicitly selected refund account.
 - SQLite no-op cash operations avoid acquiring a second connection while a transaction is open.
@@ -119,7 +120,7 @@ This branch is based on current main and now contains source changes and regress
 
 ### Not yet implemented or not yet fully proven
 
-- Cheque issuance/receipt is not yet allocated to specific open receivables/payables; cheque bounce reversal and open-item allocation remain.
+- Cheque-to-open-item allocation is now applied atomically only when a received cheque is collected or a paid cheque is settled. An uncleared or bounced cheque leaves receivables/payables unchanged. Regression tests cover partial allocation, excess prepayment, bounce-before-collection and paid-cheque settlement; the latest CI result is still pending.
 - Explicit invoice allocation selection in the cash UI is not implemented; backend oldest-first auto-allocation is the current default.
 - Quarantine/scrap valuation and sellable-stock presentation still need a location-aware costing design. Sales stock movements target loc-main, but costing aggregates are not fully location-scoped; this is not claimed fixed.
 - Windows ACL behavior requires platform-specific verification; POSIX mode-bit tests do not prove Windows file confidentiality.
@@ -129,7 +130,7 @@ This branch is based on current main and now contains source changes and regress
 
 ### Validation state
 
-- CI run 51650517543 validated the immediately preceding code head: UI build/E2E, Desktop/Xvfb, Gitleaks and Linux package jobs passed; Go vet and gofmt passed, while race tests were still running. Subsequent cheque-allocation and health-check commits require a fresh full CI run.
+- CI runs 51651589860 and 51651567857 failed on an intermediate head because `allocationType` was declared but unused in `internal/cheques/service.go`; other jobs also stopped at the same Go compile failure. That compile defect has been removed. Cheque lifecycle semantics were then corrected and regression tests expanded. A new full CI run for the latest HEAD is required; no green result is claimed.
 - No production data has been migrated; no existing migration file has been rewritten.
 - No merge or release has been performed.
 
