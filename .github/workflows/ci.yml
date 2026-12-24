@@ -101,8 +101,8 @@ jobs:
       - name: نصب وابستگی‌های رابط کاربری
         working-directory: frontend
         run: npm ci
-      - name: Tidy module metadata for desktop dependency set
-        run: go mod tidy
+      - name: Tidy desktop module metadata
+        run: cd desktop && go mod tidy
       - name: آزمون دود دسکتاپ در Xvfb
         run: ./scripts/test-desktop-headless.sh
       - name: Upload tidied Go module metadata
@@ -111,8 +111,8 @@ jobs:
         with:
           name: go-module-metadata
           path: |
-            go.mod
-            go.sum
+            desktop/go.mod
+            desktop/go.sum
           if-no-files-found: ignore
       - name: بارگذاری تصویر پنجره
         if: always()
