@@ -34,8 +34,8 @@ func TestStocktakePostingDoesNotDoubleCountMovementsAroundPhysicalCount(t *testi
 	// Two units leave after the snapshot but before the physical count.
 	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items:     []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
-		PaidTotal: 3000,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 1500}},
+		PaidTotal:     3000,
 	}); err != nil {
 		t.Fatalf("post sale before count: %v", err)
 	}
@@ -50,8 +50,8 @@ func TestStocktakePostingDoesNotDoubleCountMovementsAroundPhysicalCount(t *testi
 	// stocktake adjustment is posted.
 	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		FinancialDate: testsupport.FinancialDate,
-		Items:     []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 1500}},
-		PaidTotal: 1500,
+		Items:         []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 1500}},
+		PaidTotal:     1500,
 	}); err != nil {
 		t.Fatalf("post sale after count: %v", err)
 	}
