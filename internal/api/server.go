@@ -1273,10 +1273,10 @@ type itemPayload struct {
 }
 
 type saleDraftPayload struct {
-	CustomerID    string        `json:"customerId"`
-	FinancialDate string        `json:"financialDate"`
-	Items         []itemPayload `json:"items"`
-	PaidTotal     int64         `json:"paidTotal"`
+	CustomerID     string        `json:"customerId"`
+	FinancialDate  string        `json:"financialDate"`
+	Items          []itemPayload `json:"items"`
+	PaidTotal      int64         `json:"paidTotal"`
 	CashAccountID  string        `json:"cashAccountId"`
 	IdempotencyKey string        `json:"idempotencyKey"`
 	Notes          string        `json:"notes"`
