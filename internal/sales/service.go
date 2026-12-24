@@ -687,15 +687,15 @@ func saleDraftRequestHash(req SaleRequest, cashAccountID string) string {
 
 func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempotencyKey string) (Result, error) {
 	var (
-		docNo      string
-		customerID sql.NullString
-		date       string
-		periodID   string
-		subtotal   int64
-		discount   int64
-		taxTotal   int64
-		total      int64
-		paid       int64
+		docNo         string
+		customerID    sql.NullString
+		date          string
+		periodID      string
+		subtotal      int64
+		discount      int64
+		taxTotal      int64
+		total         int64
+		paid          int64
 		due           int64
 		cashAccountID sql.NullString
 		status        string
