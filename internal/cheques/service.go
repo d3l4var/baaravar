@@ -177,16 +177,16 @@ func (s *Service) postChequePrepaymentTx(ctx context.Context, tx *sql.Tx, cheque
 		EventType: eventType, SourceDocumentID: chequeID, SourceDocType: "cheque",
 		OccurredAt: time.Now().UTC(), FinancialDate: date, FiscalPeriodID: periodID,
 		IdempotencyKey: key,
-		ContentHash: events.HashContent(chequeID, string(eventType), fmt.Sprint(amount)),
+		ContentHash:    events.HashContent(chequeID, string(eventType), fmt.Sprint(amount)),
 	})
 	if err != nil {
 		return err
 	}
 	_, err = s.acc.Post(ctx, tx, accounting.PostRequest{
 		EventID: ev.EventID, EventType: string(eventType), FinancialDate: date, PeriodID: periodID,
-		Description: "تخصیص مازاد چک " + chequeID,
-		Amounts: accounting.Amounts{Amount: amount, Total: amount},
-		Dimensions: map[string]string{"contact": contactID},
+		Description:      "تخصیص مازاد چک " + chequeID,
+		Amounts:          accounting.Amounts{Amount: amount, Total: amount},
+		Dimensions:       map[string]string{"contact": contactID},
 		SourceDocumentID: chequeID, SourceDocumentType: "cheque",
 	})
 	return err
@@ -200,9 +200,9 @@ func reverseChequeAllocationsTx(ctx context.Context, tx *sql.Tx, chequeID string
 		return fmt.Errorf("cannot load cheque allocations for reversal: %w", err)
 	}
 	type allocation struct {
-		id, allocationType string
+		id, allocationType      string
 		receivableID, payableID sql.NullString
-		amount int64
+		amount                  int64
 	}
 	allocations := make([]allocation, 0)
 	for rows.Next() {
