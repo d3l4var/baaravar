@@ -43,7 +43,8 @@
 |-------|---------|------|-------|------|
 | DOC-C-001 | ساختار مخزن و استاندارد کد | 1.0 | پیش‌نویس تأییدشده | docs/03-engineering/REPOSITORY_STRUCTURE.md |
 | DOC-C-002 | امنیت، ممیزی و کیفیت | 1.0 | پیش‌نویس | docs/03-engineering/SECURITY_AUDIT.md |
-| DOC-C-003 | کنترل مسیرهای نوشتن شناسهٔ نصب | 1.0 | همراه PR بستهٔ WA-01 | docs/03-engineering/INSTALLATION_IDENTITY_WRITE_PATHS.md |
+| DOC-C-003 | کنترل مسیرهای نوشتن شناسهٔ نصب | 1.0 | پذیرفته‌شده برای اجرا (PR #7) | docs/03-engineering/INSTALLATION_IDENTITY_WRITE_PATHS.md |
+| DOC-C-004 | هم‌راستایی با استانداردهای اکوسیستم Keyavar | 0.1 | پیش‌نویس همراه PR الحاق | docs/ecosystem/KEYAVAR_ALIGNMENT.md |
 
 ### گروه D — Runbook و عملیات
 
@@ -71,6 +72,7 @@
 | ADR-005 | تقویم شمسی در نمایش | 1.0 | تأییدشده | docs/05-management/adr/ADR-005-jalali-calendar-display.md |
 | ADR-006 | مبلغ INTEGER ریال | 1.0 | تأییدشده | docs/05-management/adr/ADR-006-integer-money-rial.md |
 | ADR-007 | رویداد محور و Idempotency | 1.0 | تأییدشده | docs/05-management/adr/ADR-007-event-driven-idempotency.md |
+| ADR-009 | شناسهٔ نصب (Installation Identity) | 0.1 | پذیرفته‌شده برای اجرا (PR #7) | docs/05-management/adr/ADR-009-installation-identity.md |
 
 ---
 
