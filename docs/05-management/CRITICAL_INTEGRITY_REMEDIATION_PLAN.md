@@ -109,6 +109,7 @@ This branch is based on current main and now contains source changes and regress
 - Stocktake uses movement-sequence boundaries to avoid counting live sales twice; migration 0047 added.
 - Backup scheduling recovers the last successful backup time; explicit output no longer deletes unrelated DB files; staged restore images are validated before replacement.
 - SQLite DB/WAL/SHM, backup and metadata files receive private POSIX permissions; restore-corruption and permission tests added.
+- CLI manual backups, desktop automatic scheduling and desktop/API manual backups resolve to the same `<database-directory>/backups` location; CLI `--dir` remains an explicit override.
 - Debian service runs unprivileged from the correct working directory.
 - Local API checks Host/Origin and body Content-Type; non-loopback binding requires token and TLS and uses rate limiting. Bodyless POST actions remain supported.
 - Desktop startup ensures a Jalali fiscal period; leap-year Esfand 30 is supported.
@@ -122,7 +123,7 @@ This branch is based on current main and now contains source changes and regress
 
 - Cheque-to-open-item allocation is applied atomically when the cheque instrument is accepted/issued, matching the existing posting rules that transfer receivable/payable balances to cheque-control accounts. A bounced received cheque reverses both open-item allocations and any excess customer prepayment in the same transaction. Bank collection/settlement moves the cheque-control balance to the selected cash/bank account without allocating the invoice a second time. Regression tests cover partial allocation, excess prepayment, bounce reversal and paid-cheque settlement.
 - Explicit invoice allocation selection in the cash UI is not implemented; backend oldest-first auto-allocation is the current default.
-- Quarantine/scrap valuation and sellable-stock presentation still need a location-aware costing design. Sales stock movements target loc-main, but costing aggregates are not fully location-scoped; this is not claimed fixed.
+- Product detail and stock reports now separate sellable `loc-main`, quarantine `loc-quarantine`, scrap `loc-waste`, and physical totals; sales issue movements are explicitly written only against `loc-main`. The remaining defect is valuation: costing layers are product-scoped, not location-scoped, so quarantine/scrap value cannot yet be reconciled safely to sellable versus held versus written-off stock. Do not claim the full finding fixed until location-aware valuation and scrap write-off rules are implemented.
 - Windows ACL behavior requires platform-specific verification; POSIX mode-bit tests do not prove Windows file confidentiality.
 - Full restore/recovery acceptance on interrupted/corrupt DB images, physical barcode scanners and low-memory devices remains pending.
 - Full P0 branch port, migration renumbering, branch conflict resolution and historical upgrade tests remain pending.
