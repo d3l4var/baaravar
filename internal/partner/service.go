@@ -38,10 +38,10 @@ const (
 	ScopeCatalogRead = "catalog:read"
 	ScopePriceRead   = "price:read"
 
-	DefaultPageSize = 200
-	MaxPageSize     = 500
-	MaxItems        = 100000
-	SnapshotTTL     = 24 * time.Hour
+	DefaultPageSize   = 200
+	MaxPageSize       = 500
+	MaxItems          = 100000
+	SnapshotTTL       = 24 * time.Hour
 	SnapshotRetention = 30 * 24 * time.Hour
 
 	defaultRateLimit = 120 // درخواست در دقیقه برای هر اعتبارنامه
@@ -505,14 +505,14 @@ func catalogContentHashTx(ctx context.Context, tx *sql.Tx, nowMs int64) (string,
 	}
 	defer rows.Close()
 	type rowHash struct {
-		ProductID, ProductUnitID, UnitID string
-		SKU sql.NullString
-		ProductName, UnitName, ItemState string
-		FactorNumerator, FactorDenominator int64
-		PriceStatus string
+		ProductID, ProductUnitID, UnitID             string
+		SKU                                          sql.NullString
+		ProductName, UnitName, ItemState             string
+		FactorNumerator, FactorDenominator           int64
+		PriceStatus                                  string
 		PriceAmount, PriceValidFrom, PriceValidUntil sql.NullInt64
-		SourceUpdatedAt int64
-		DeactivatedAt sql.NullInt64
+		SourceUpdatedAt                              int64
+		DeactivatedAt                                sql.NullInt64
 	}
 	var canonical strings.Builder
 	for rows.Next() {
