@@ -105,8 +105,6 @@ func (s *Service) ReceiveTx(ctx context.Context, tx *sql.Tx, req Request) (Resul
 type DocumentMovementRequest struct {
 	CashAccountID     string
 	EventID           string
-	SourceDocumentID  string
-	SourceDocumentType string
 	ContactID         string
 	Amount             int64
 	FinancialDate      string
@@ -141,8 +139,7 @@ func (s *Service) AccountCodeTx(ctx context.Context, tx *sql.Tx, accountID strin
 // other source document whose journal entry is posted by that source service.
 // Both the cash transaction and current_balance update share the source tx.
 func (s *Service) RecordDocumentMovementTx(ctx context.Context, tx *sql.Tx, req DocumentMovementRequest) (DocumentMovementResult, error) {
-	if req.Amount <= 0 || req.EventID == "" || req.SourceDocumentID == "" ||
-		req.SourceDocumentType == "" || req.FinancialDate == "" || req.PeriodID == "" {
+	if req.Amount <= 0 || req.EventID == "" || req.FinancialDate == "" || req.PeriodID == "" {
 		return DocumentMovementResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"اطلاعات حرکت صندوق برای سند مبنا کامل نیست")
 	}
@@ -167,14 +164,6 @@ func (s *Service) RecordDocumentMovementTx(ctx context.Context, tx *sql.Tx, req 
 		req.PeriodID, nullString(req.ContactID), nullString(req.Description), now,
 	); err != nil {
 		return DocumentMovementResult{}, fmt.Errorf("cannot insert source cash movement: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO cash_transaction_allocations
-		 (id, cash_transaction_id, target_document_id, target_document_type, allocated_amount, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		ids.New("cta"), txID, req.SourceDocumentID, req.SourceDocumentType, req.Amount, now,
-	); err != nil {
-		return DocumentMovementResult{}, fmt.Errorf("cannot link source cash movement: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE cash_accounts SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?`,
