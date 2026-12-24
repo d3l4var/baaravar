@@ -41,7 +41,7 @@ type SaleRequest struct {
 	CustomerID     string // برای فروش نسیه الزامی است
 	FinancialDate  string // ISO-8601 میلادی
 	Items          []Item
-	PaidTotal      int64 // مبلغ دریافتی هم‌زمان با فروش
+	PaidTotal      int64  // مبلغ دریافتی هم‌زمان با فروش
 	CashAccountID  string // حساب نقد/کارت‌خوان/بانک دریافت وجه
 	Notes          string
 	IdempotencyKey string // اختیاری؛ پیش‌فرض از شناسه سند ساخته می‌شود
@@ -674,7 +674,6 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req SaleRequest
 	}
 	return saleID, docNo, nil
 }
-
 
 func saleDraftRequestHash(req SaleRequest, cashAccountID string) string {
 	parts := []string{req.CustomerID, req.FinancialDate, fmt.Sprint(req.PaidTotal), cashAccountID, req.Notes}
