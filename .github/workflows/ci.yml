@@ -143,3 +143,15 @@ jobs:
             dist/*.deb
             dist/*.sha256
           retention-days: 14
+
+  secrets:
+    name: اسکن رازها — gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
