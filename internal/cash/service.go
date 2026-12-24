@@ -99,6 +99,92 @@ func (s *Service) ReceiveTx(ctx context.Context, tx *sql.Tx, req Request) (Resul
 	return s.postTx(ctx, tx, req, true)
 }
 
+// DocumentMovementRequest records a cash-subledger movement for a source
+// document whose accounting journal is already posted by its owning domain
+// service. It deliberately does not create a second journal entry.
+type DocumentMovementRequest struct {
+	CashAccountID     string
+	EventID           string
+	SourceDocumentID  string
+	SourceDocumentType string
+	ContactID         string
+	Amount             int64
+	FinancialDate      string
+	PeriodID           string
+	Description        string
+	IsReceipt          bool
+}
+
+type DocumentMovementResult struct {
+	TransactionID string
+	AccountCode   string
+}
+
+// AccountCodeTx validates an active cash/bank account inside the caller's
+// transaction and returns its mapped general-ledger account code.
+func (s *Service) AccountCodeTx(ctx context.Context, tx *sql.Tx, accountID string) (string, error) {
+	if accountID == "" {
+		return "", domainerrors.New(domainerrors.CodeValidationFailed, "حساب دریافت/پرداخت الزامی است")
+	}
+	acct, err := loadCashAccount(ctx, tx, accountID)
+	if err != nil {
+		return "", err
+	}
+	if acct.IsActive == 0 {
+		return "", domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"حساب صندوق یا بانک غیرفعال است", accountID)
+	}
+	return acct.AccountCode, nil
+}
+
+// RecordDocumentMovementTx updates the cash subledger for a sale, purchase or
+// other source document whose journal entry is posted by that source service.
+// Both the cash transaction and current_balance update share the source tx.
+func (s *Service) RecordDocumentMovementTx(ctx context.Context, tx *sql.Tx, req DocumentMovementRequest) (DocumentMovementResult, error) {
+	if req.Amount <= 0 || req.EventID == "" || req.SourceDocumentID == "" ||
+		req.SourceDocumentType == "" || req.FinancialDate == "" || req.PeriodID == "" {
+		return DocumentMovementResult{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"اطلاعات حرکت صندوق برای سند مبنا کامل نیست")
+	}
+	accountCode, err := s.AccountCodeTx(ctx, tx, req.CashAccountID)
+	if err != nil {
+		return DocumentMovementResult{}, err
+	}
+	transactionType := "receipt"
+	delta := req.Amount
+	if !req.IsReceipt {
+		transactionType = "payment"
+		delta = -req.Amount
+	}
+	txID := ids.New("ct")
+	now := time.Now().UTC().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO cash_transactions
+		 (id, business_event_id, cash_account_id, transaction_type, amount, transaction_date,
+		  fiscal_period_id, counterparty_contact_id, description, status, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?)`,
+		txID, req.EventID, req.CashAccountID, transactionType, req.Amount, req.FinancialDate,
+		req.PeriodID, nullString(req.ContactID), nullString(req.Description), now,
+	); err != nil {
+		return DocumentMovementResult{}, fmt.Errorf("cannot insert source cash movement: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO cash_transaction_allocations
+		 (id, cash_transaction_id, target_document_id, target_document_type, allocated_amount, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		ids.New("cta"), txID, req.SourceDocumentID, req.SourceDocumentType, req.Amount, now,
+	); err != nil {
+		return DocumentMovementResult{}, fmt.Errorf("cannot link source cash movement: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE cash_accounts SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?`,
+		delta, now, req.CashAccountID,
+	); err != nil {
+		return DocumentMovementResult{}, fmt.Errorf("cannot update source cash balance: %w", err)
+	}
+	return DocumentMovementResult{TransactionID: txID, AccountCode: accountCode}, nil
+}
+
 func (s *Service) postTx(ctx context.Context, tx *sql.Tx, req Request, isReceipt bool) (Result, error) {
 	if req.Amount <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "مبلغ تراکنش باید مثبت باشد")
