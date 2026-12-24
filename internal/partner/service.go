@@ -42,6 +42,7 @@ const (
 	MaxPageSize     = 500
 	MaxItems        = 100000
 	SnapshotTTL     = 24 * time.Hour
+	SnapshotRetention = 30 * 24 * time.Hour
 
 	defaultRateLimit = 120 // درخواست در دقیقه برای هر اعتبارنامه
 	tokenPrefix      = "pcred_"
@@ -472,6 +473,117 @@ func (s *Service) auditTx(ctx context.Context, tx *sql.Tx, e auditEvent) error {
 // CreateSnapshot یک snapshot ماده‌ای‌شدهٔ تغییرناپذیر می‌سازد و صفحهٔ اول را
 // برمی‌گرداند؛ با همان کلید idempotency و همان بدنه، snapshot اصلی را دوباره
 // برمی‌گرداند (200 با Idempotency-Replayed: true).
+
+func catalogContentHashTx(ctx context.Context, tx *sql.Tx, nowMs int64) (string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT p.id, pu.id, pu.unit_id,
+		        CASE WHEN p.sku = '' THEN NULL ELSE p.sku END,
+		        p.name, u.name,
+		        CASE WHEN p.is_active = 1 AND pu.is_active = 1 THEN 'active' ELSE 'inactive' END,
+		        CASE WHEN pu.is_base = 1 THEN 1 ELSE pu.factor_numerator END,
+		        CASE WHEN pu.is_base = 1 THEN 1 ELSE pu.factor_denominator END,
+		        CASE WHEN pr.amount IS NOT NULL OR pu.sell_price IS NOT NULL THEN 'priced' ELSE 'unpriced' END,
+		        COALESCE(pr.amount, pu.sell_price),
+		        CASE WHEN pr.amount IS NOT NULL THEN pr.valid_from ELSE NULL END,
+		        CASE WHEN pr.amount IS NOT NULL THEN pr.valid_until ELSE NULL END,
+		        MAX(p.updated_at, pu.created_at),
+		        CASE WHEN p.is_active = 1 AND pu.is_active = 1 THEN NULL
+		             ELSE MAX(p.updated_at, pu.created_at) END
+		   FROM products p
+		   JOIN product_units pu ON pu.product_id = p.id
+		   JOIN units u ON u.id = pu.unit_id
+		   LEFT JOIN product_prices pr ON pr.id = (
+		        SELECT pr2.id FROM product_prices pr2
+		         WHERE pr2.product_id = p.id AND pr2.product_unit_id = pu.id
+		           AND pr2.price_type = 'sale'
+		           AND pr2.valid_from <= ?
+		           AND (pr2.valid_until IS NULL OR pr2.valid_until > ?)
+		         ORDER BY pr2.valid_from DESC LIMIT 1)
+		  ORDER BY p.id, pu.id`, nowMs, nowMs)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	type rowHash struct {
+		ProductID, ProductUnitID, UnitID string
+		SKU sql.NullString
+		ProductName, UnitName, ItemState string
+		FactorNumerator, FactorDenominator int64
+		PriceStatus string
+		PriceAmount, PriceValidFrom, PriceValidUntil sql.NullInt64
+		SourceUpdatedAt int64
+		DeactivatedAt sql.NullInt64
+	}
+	var canonical strings.Builder
+	for rows.Next() {
+		var item rowHash
+		if err := rows.Scan(&item.ProductID, &item.ProductUnitID, &item.UnitID,
+			&item.SKU, &item.ProductName, &item.UnitName, &item.ItemState,
+			&item.FactorNumerator, &item.FactorDenominator, &item.PriceStatus,
+			&item.PriceAmount, &item.PriceValidFrom, &item.PriceValidUntil,
+			&item.SourceUpdatedAt, &item.DeactivatedAt); err != nil {
+			return "", err
+		}
+		payload, err := json.Marshal(item)
+		if err != nil {
+			return "", err
+		}
+		canonical.Write(payload)
+		canonical.WriteByte('\n')
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return sha256Hex(canonical.String()), nil
+}
+
+func purgeExpiredSnapshotsTx(ctx context.Context, tx *sql.Tx, nowMs int64, limit int) (int, error) {
+	if limit < 1 {
+		limit = 100
+	}
+	cutoff := nowMs - SnapshotRetention.Milliseconds()
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id FROM partner_snapshots WHERE expires_at <= ? ORDER BY expires_at LIMIT ?`,
+		cutoff, limit)
+	if err != nil {
+		return 0, err
+	}
+	idsToPurge := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		idsToPurge = append(idsToPurge, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, id := range idsToPurge {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR REPLACE INTO partner_snapshot_purge_authorizations(snapshot_id, authorized_at, reason)
+			 VALUES (?, ?, 'expired_retention')`, id, nowMs); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM partner_idempotency WHERE snapshot_id = ?", id); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM partner_snapshot_items WHERE snapshot_id = ?", id); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM partner_snapshots WHERE id = ?", id); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM partner_snapshot_purge_authorizations WHERE snapshot_id = ?", id); err != nil {
+			return 0, err
+		}
+	}
+	return len(idsToPurge), nil
+}
+
 func (s *Service) CreateSnapshot(ctx context.Context, cred *Credential, req CreateRequest, traceID string) (status int, replay bool, page *Page, apiErr *APIError) {
 	if apiErr := checkScopes(cred); apiErr != nil {
 		return 0, false, nil, apiErr
@@ -500,6 +612,12 @@ func (s *Service) CreateSnapshot(ctx context.Context, cred *Credential, req Crea
 		return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Internal error"}
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Remove only snapshots that have been expired for the full retention
+	// window. The authorization row is required by the immutable-row triggers.
+	if _, err := purgeExpiredSnapshotsTx(ctx, tx, nowMs, 100); err != nil {
+		return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Snapshot retention cleanup failed"}
+	}
 
 	// 1) idempotency: همان کلید/همان بدنه → همان snapshot
 	var storedHash, existingSnapID string
@@ -563,6 +681,50 @@ func (s *Service) CreateSnapshot(ctx context.Context, cred *Credential, req Crea
 			Title: "Snapshot limit exceeded", Detail: "materialized item count exceeds the documented v1 limit"}
 	}
 
+	contentHash, err := catalogContentHashTx(ctx, tx, nowMs)
+	if err != nil {
+		return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot fingerprint catalog"}
+	}
+	var reusableID string
+	err = tx.QueryRowContext(ctx,
+		`SELECT id FROM partner_snapshots
+		  WHERE installation_id = ? AND integration_id = ? AND credential_id = ?
+		    AND page_size = ? AND content_hash = ? AND expires_at > ?
+		  ORDER BY generated_at DESC LIMIT 1`,
+		cred.InstallationID, cred.IntegrationID, cred.ID, req.PageSize, contentHash, nowMs,
+	).Scan(&reusableID)
+	if err == nil {
+		snap, loadErr := loadSnapshot(ctx, tx, reusableID)
+		if loadErr != nil {
+			return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot load reusable snapshot"}
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO partner_idempotency
+			   (installation_id, integration_id, idem_key, request_hash, snapshot_id, created_at, expires_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			cred.InstallationID, cred.IntegrationID, req.IdempotencyKey, reqHash,
+			reusableID, nowMs, snap.ExpiresAt); err != nil {
+			return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot map idempotency key to reusable snapshot"}
+		}
+		page, pageErr := s.readPage(ctx, tx, snap, cred, "", "")
+		if pageErr != nil {
+			return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot read reusable snapshot"}
+		}
+		if err := s.auditTx(ctx, tx, auditEvent{Event: eventPage, ActorID: cred.ID,
+			IntegrationID: cred.IntegrationID, InstallationID: cred.InstallationID,
+			SnapshotID: reusableID, Outcome: outcomeSuccess,
+			ItemCount: intPtr(int64(len(page.Items))), TraceID: traceID}); err != nil {
+			return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot audit reused snapshot"}
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot commit reused snapshot"}
+		}
+		return 200, false, page, nil
+	}
+	if err != sql.ErrNoRows {
+		return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Cannot find reusable snapshot"}
+	}
+
 	snapID := ids.New("snap")
 	cursorKey, err := newCursorKey()
 	if err != nil {
@@ -574,10 +736,10 @@ func (s *Service) CreateSnapshot(ctx context.Context, cred *Credential, req Crea
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO partner_snapshots
 		   (id, installation_id, integration_id, credential_id, contract_version,
-		    include_inactive, page_size, generated_at, expires_at, item_count, cursor_key)
-		 VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+		    include_inactive, page_size, generated_at, expires_at, item_count, cursor_key, content_hash)
+		 VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
 		snapID, cred.InstallationID, cred.IntegrationID, cred.ID, ContractVersion,
-		req.PageSize, generated, expires, count, cursorKey); err != nil {
+		req.PageSize, generated, expires, count, cursorKey, contentHash); err != nil {
 		return 0, false, nil, &APIError{Status: 500, Code: CodeInternalError, Title: "Internal error"}
 	}
 
