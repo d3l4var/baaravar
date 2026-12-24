@@ -910,3 +910,56 @@ func TestAuditEventsCompleteAndClean(t *testing.T) {
 		t.Fatal("audit records must never contain token or cursor values")
 	}
 }
+
+func TestUnchangedCatalogReusesSnapshotAndExpiredSnapshotsArePurged(t *testing.T) {
+	h := newHarness(t)
+	seedCatalog(t, h.db)
+
+	create := func(key string) (*partner.Page, int, *partner.APIError) {
+		status, _, page, apiErr := h.svc.CreateSnapshot(context.Background(), &h.cred, partner.CreateRequest{
+			IdempotencyKey: key, IncludeInactive: true, PageSize: 100,
+		}, "trace-"+key)
+		return page, status, apiErr
+	}
+
+	first, status, apiErr := create("snapshot-key-one")
+	if apiErr != nil || status != 201 || first == nil {
+		t.Fatalf("first snapshot: status=%d err=%v", status, apiErr)
+	}
+	second, status, apiErr := create("snapshot-key-two")
+	if apiErr != nil || status != 200 || second == nil {
+		t.Fatalf("reused snapshot: status=%d err=%v", status, apiErr)
+	}
+	if first.SnapshotID != second.SnapshotID {
+		t.Fatalf("unchanged catalog must reuse snapshot: first=%s second=%s", first.SnapshotID, second.SnapshotID)
+	}
+	var snapshotCount int
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM partner_snapshots").Scan(&snapshotCount); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if snapshotCount != 1 {
+		t.Fatalf("expected one materialized snapshot after repeated fetches, got %d", snapshotCount)
+	}
+
+	h.clk.Advance(partner.SnapshotTTL + partner.SnapshotRetention + time.Hour)
+	third, status, apiErr := create("snapshot-key-three")
+	if apiErr != nil || status != 201 || third == nil {
+		t.Fatalf("snapshot after retention: status=%d err=%v", status, apiErr)
+	}
+	if third.SnapshotID == first.SnapshotID {
+		t.Fatalf("expired snapshot must not be reused after retention")
+	}
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM partner_snapshots").Scan(&snapshotCount); err != nil {
+		t.Fatalf("count snapshots after retention cleanup: %v", err)
+	}
+	if snapshotCount != 1 {
+		t.Fatalf("expired snapshot should be purged before creating the new one, got %d rows", snapshotCount)
+	}
+	var oldSnapshotCount int
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM partner_snapshots WHERE id = ?", first.SnapshotID).Scan(&oldSnapshotCount); err != nil {
+		t.Fatalf("check old snapshot: %v", err)
+	}
+	if oldSnapshotCount != 0 {
+		t.Fatalf("old expired snapshot %s was not purged", first.SnapshotID)
+	}
+}
