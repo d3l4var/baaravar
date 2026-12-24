@@ -59,4 +59,11 @@ func TestSaleReceiptUpdatesSelectedPOSSubledgerOnly(t *testing.T) {
 	if movements != 1 {
 		t.Fatalf("expected one POS receipt movement, got %d", movements)
 	}
+
+	if mismatches, err := cash.CheckBalanceConsistency(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash subledger consistency: mismatches=%d err=%v", mismatches, err)
+	}
+	if mismatches, err := cash.CheckLedgerReconciliation(ctx, db); err != nil || mismatches != 0 {
+		t.Fatalf("cash-to-GL reconciliation: mismatches=%d err=%v", mismatches, err)
+	}
 }
