@@ -61,7 +61,9 @@ Current main already owns:
 P0 currently owns:
 - `0045_cheque_subledger.sql` through `0060_sales_return_base_quantity.sql`
 
-Do not rename or edit migrations already applied in users' databases. The safe integration plan is to assign new sequential IDs to P0 migrations after the current main head (provisionally 0047–0062), update only not-yet-released migration references/tests/docs, and verify upgrades from every supported historical migration state. Before choosing final IDs, inspect schema_migrations/checksum semantics and all hard-coded migration-version references. The partner snapshot migration's retention fix must be a new forward migration, never an edit to 0046.
+This remediation branch now reserves `0047_stocktake_count_timestamp.sql`. During the eventual port, keep main's 0045/0046 and this 0047 unchanged; renumber the 16 P0 migrations, preserving their internal order, to 0048–0063. New partner-retention work must then use a subsequent forward migration.
+
+Do not rename or edit migrations already applied in users' databases. The safe integration plan is to preserve main's 0045/0046 and this branch's 0047, assign sequential IDs 0048–0063 to the 16 P0 migrations, update only not-yet-released migration references/tests/docs, and verify upgrades from every supported historical migration state. Before choosing final IDs, inspect schema_migrations/checksum semantics and all hard-coded migration-version references. The partner snapshot migration's retention fix must be a new forward migration, never an edit to 0046.
 
 ### Merge strategy
 
@@ -91,6 +93,29 @@ A remediation is not complete because code compiles or a PR description says it 
 
 ## Current execution state
 
-- This branch is based on current main.
-- This document records the initial source-level audit and integration plan.
-- No migration renumbering, production code change, merge, or release has been performed yet.
+This branch is based on current main and now contains an initial set of executable remediations:
+- Cash no-op update/unchanged-balance paths explicitly roll back before querying outside the transaction; single-connection regression tests added.
+- Sales return validation aggregates duplicate sale-line IDs before any return effects; regression test covers 6 + 5 returned against 10 sold.
+- Stocktake records the stock-movement rowid boundary at snapshot and physical-count entry; posting adjusts only the discrepancy at count time, preserving movements after the count. Migration 0047 and a live-sale regression test added. Legacy drafts with untracked count changes are blocked for recount rather than guessed.
+- Backup scheduler recovers its last successful timestamp from validated backup files instead of resetting the interval on launch; regression tests added.
+- CLI/API/desktop manual and automatic backup paths are aligned beside the database; explicit `--output` no longer prunes unrelated database files.
+- Debian service now runs as an unprivileged `baaravar` user from `/usr/share/baaravar`, with a private state directory and restart backoff.
+- Local HTTP API now rejects hostile Host/Origin and non-JSON mutation requests. Non-loopback binding requires a 32-character token, TLS certificate/key and explicit public Host; network requests are rate-limited. Desktop embedded handler remains outside this guard.
+- Release workflow now gates packaging on Go vet/race tests and frontend validation, uses Go 1.27.5, pins the actions used by the workflow to full SHAs, and publishes through the GitHub CLI with write permission scoped only to the publish job.
+
+Validation state:
+- CI run 51644803159 was queued for the PR head at the time of this update. No passing result is claimed until all jobs complete.
+- No production data has been migrated; no existing migration has been edited.
+- No merge or release has been performed.
+
+Still requiring implementation or port/verification:
+- Sales/purchase/return/cheque cash-subledger movements and payment-channel selection; the main cash/GL mismatch is not yet resolved by the changes above.
+- End-to-end open-item settlement through cheque collection/bounce and UI allocations.
+- Sellable warehouse eligibility, supplier return invoice-price correctness, tax-inclusive purchase payment validation, P&L account 4901 and inactive-account history.
+- Partner snapshot retention/cleanup and quota controls.
+- Network/file permission audit across SQLite DB, WAL/SHM, backups and restore staging.
+- Migration 0040 crash-safe rebuild semantics and recovery tests.
+- Full restore corruption/atomicity acceptance and physical .deb/device/barcode acceptance.
+- Full P0 branch port, migration renumbering and all historical upgrade tests.
+
+The PR remains Draft. This is a staged remediation branch, not a release candidate.
