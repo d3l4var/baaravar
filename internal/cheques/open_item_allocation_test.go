@@ -33,6 +33,7 @@ func TestReceivedChequeAllocatesReceivableAndBounceRestoresIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create received cheque: %v", err)
 	}
+	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 0 { t.Fatalf("cheque allocation integrity: mismatches=%d err=%v", mismatches, err) }
 	if cheque.AllocatedAmount != 6000 || cheque.UnallocatedAmount != 0 {
 		t.Fatalf("cheque allocation totals: allocated=%d unallocated=%d", cheque.AllocatedAmount, cheque.UnallocatedAmount)
 	}
@@ -42,6 +43,7 @@ func TestReceivedChequeAllocatesReceivableAndBounceRestoresIt(t *testing.T) {
 		t.Fatalf("bounce received cheque: %v", err)
 	}
 	assertReceivableBalance(t, db, sale.SaleID, 10000, 0, "open")
+	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 0 { t.Fatalf("cheque allocation integrity after bounce: mismatches=%d err=%v", mismatches, err) }
 }
 
 func TestReceivedChequeExcessIsCustomerPrepaymentAndReversesOnBounce(t *testing.T) {
@@ -64,6 +66,7 @@ func TestReceivedChequeExcessIsCustomerPrepaymentAndReversesOnBounce(t *testing.
 	if err != nil {
 		t.Fatalf("create excess received cheque: %v", err)
 	}
+	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 0 { t.Fatalf("cheque allocation integrity: mismatches=%d err=%v", mismatches, err) }
 	if cheque.AllocatedAmount != 10000 || cheque.UnallocatedAmount != 2000 {
 		t.Fatalf("excess cheque allocation totals: allocated=%d unallocated=%d", cheque.AllocatedAmount, cheque.UnallocatedAmount)
 	}
