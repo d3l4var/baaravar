@@ -150,6 +150,9 @@ func TestAllocationHealthCheckFlagsLegacyChequeForReconciliation(t *testing.T) {
 	if mismatches, err := cheques.CheckAllocationConsistency(ctx, db); err != nil || mismatches != 1 {
 		t.Fatalf("legacy cheque must be flagged for reconciliation: mismatches=%d err=%v", mismatches, err)
 	}
+	if _, err := cheques.New(db).Bounce(ctx, cheque.ID); err == nil {
+		t.Fatal("legacy cheque transition must be blocked until allocation reconciliation")
+	}
 }
 
 func assertReceivableBalance(t *testing.T, db interface {
