@@ -658,8 +658,9 @@ test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({
   await page.getByRole('button', { name: 'چک‌ها', exact: true }).click()
 
   // ثبت چک دریافتی
-  await page.locator('select').first().selectOption('received')
-  const contactSelect = page.locator('select').nth(1)
+  const chequeForm = page.locator('#cheque-create-form')
+  await chequeForm.locator('select').first().selectOption('received')
+  const contactSelect = chequeForm.locator('select').nth(1)
   const contactValue = await contactSelect.locator('option').nth(1).getAttribute('value')
   await contactSelect.selectOption(contactValue!)
   await page.getByPlaceholder('مبلغ (ریال)').fill('75000')
