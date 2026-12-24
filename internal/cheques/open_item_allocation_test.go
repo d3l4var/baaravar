@@ -16,6 +16,7 @@ func TestReceivedChequeAllocatesReceivableAndBounceRestoresIt(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
 	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR", "کالای چک دریافتی", costing.MethodMovingAverage)
+	seedChequeSaleInventory(t, db, productID, 2)
 	contactID := testsupport.CreateCustomer(t, db, "مشتری چک")
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
@@ -55,6 +56,7 @@ func TestReceivedChequeExcessIsPrepaymentAndBounceReversesIt(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
 	productID := testsupport.CreateProduct(t, db, "SKU-CHEQUE-AR-EXCESS", "کالای مازاد چک", costing.MethodMovingAverage)
+	seedChequeSaleInventory(t, db, productID, 1)
 	contactID := testsupport.CreateCustomer(t, db, "مشتری چک مازاد")
 	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: contactID, FinancialDate: testsupport.FinancialDate,
@@ -197,9 +199,21 @@ func contactLedgerBalance(t *testing.T, db interface {
 		sign = "jl.debit - jl.credit"
 	}
 	var balance int64
-	query := "SELECT COALESCE(SUM(" + sign + "), 0) FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id WHERE a.code = ? AND jl.dimension_type = 'contact' AND jl.dimension_id = ?"
+	query := "SELECT COALESCE(SUM(" + sign + "), 0) FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id WHERE a.code = ? AND jl.dimension_type = 'contact' AND jl.dimension_ref_id = ?"
 	if err := db.QueryRowContext(context.Background(), query, accountCode, contactID).Scan(&balance); err != nil {
 		t.Fatalf("read contact ledger balance: %v", err)
 	}
 	return balance
+}
+
+func seedChequeSaleInventory(t *testing.T, db *sql.DB, productID string, quantity int64) {
+	t.Helper()
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده موجودی آزمون")
+	if _, err := purchasing.New(db).Post(context.Background(), purchasing.PurchaseRequest{
+		SupplierID: supplierID,
+		FinancialDate: testsupport.FinancialDate,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: quantity, UnitPrice: 1000}},
+	}); err != nil {
+		t.Fatalf("seed sale inventory: %v", err)
+	}
 }
