@@ -615,7 +615,7 @@ export default function Sales() {
                   <select
                     value={cashAccountId}
                     onChange={(e) => setCashAccountId(e.target.value)}
-                    disabled={busy || (pendingSale !== null && !pendingLoaded)}
+                    disabled={busy || pendingSale !== null || !pendingLoaded}
                   >
                     {cashAccounts.map((account) => (
                       <option key={account.id} value={account.id}>
