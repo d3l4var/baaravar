@@ -65,10 +65,8 @@ func allocateChequeOpenItemsTx(ctx context.Context, tx *sql.Tx, chequeID, direct
 		balance int64
 	}
 	table := "receivables"
-	allocationType := "receivable"
 	if direction == "paid" {
 		table = "payables"
-		allocationType = "payable"
 	}
 	rows, err := tx.QueryContext(ctx,
 		"SELECT id, balance FROM "+table+" WHERE contact_id = ? AND balance > 0 AND status IN ('open', 'partial') ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date, created_at, id",
@@ -319,16 +317,6 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 		return Cheque{}, fmt.Errorf("cannot insert cheque: %w", err)
 	}
 
-	_, unallocated, err := allocateChequeOpenItemsTx(ctx, tx, id, req.Direction, req.ContactID, req.Amount, now)
-	if err != nil {
-		return Cheque{}, err
-	}
-	if unallocated > 0 {
-		if err := s.postChequePrepaymentTx(ctx, tx, id, req.Direction, req.ContactID,
-			unallocated, req.FinancialDate, period.ID, false); err != nil {
-			return Cheque{}, err
-		}
-	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Action: "create", EntityType: "cheque", EntityID: id,
 		Reason: "چک " + req.Direction,
@@ -350,12 +338,12 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 	defer tx.Rollback()
 
 	var direction, status, dueDate string
-	var amount, unallocatedAmount int64
+	var amount int64
 	var contactID string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT direction, status, due_date, amount, contact_id, unallocated_amount
+		`SELECT direction, status, due_date, amount, contact_id
 		   FROM cheques WHERE id = ?`, id).
-		Scan(&direction, &status, &dueDate, &amount, &contactID, &unallocatedAmount); err != nil {
+		Scan(&direction, &status, &dueDate, &amount, &contactID); err != nil {
 		if err == sql.ErrNoRows {
 			return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "چک یافت نشد", id)
 		}
@@ -423,6 +411,18 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 		override["1101"] = movement.AccountCode
 		override["1104"] = movement.AccountCode
 	}
+	if action == "collect" || action == "settle" {
+		_, unallocated, err := allocateChequeOpenItemsTx(ctx, tx, id, direction, contactID, amount, now)
+		if err != nil {
+			return Cheque{}, err
+		}
+		if unallocated > 0 {
+			if err := s.postChequePrepaymentTx(ctx, tx, id, direction, contactID,
+				unallocated, date, period.ID, false); err != nil {
+				return Cheque{}, err
+			}
+		}
+	}
 	if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
 		EventID:            ev.EventID,
 		EventType:          string(eventType),
@@ -436,17 +436,6 @@ func (s *Service) transition(ctx context.Context, id, action, cashAccountID stri
 		SourceDocumentType: "cheque",
 	}); err != nil {
 		return Cheque{}, err
-	}
-	if action == "bounce" {
-		if err := reverseChequeAllocationsTx(ctx, tx, id); err != nil {
-			return Cheque{}, err
-		}
-		if unallocatedAmount > 0 {
-			if err := s.postChequePrepaymentTx(ctx, tx, id, direction, contactID,
-				unallocatedAmount, date, period.ID, true); err != nil {
-				return Cheque{}, err
-			}
-		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE cheques SET status = ?, updated_at = ? WHERE id = ?`, newStatus, now, id); err != nil {
