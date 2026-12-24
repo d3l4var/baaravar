@@ -501,17 +501,9 @@ func (s *Service) recomputeDraft(ctx context.Context, tx *sql.Tx, saleID string)
 	if due < 0 {
 		due = 0
 	}
-	if due > 0 {
-		var customer sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM sales WHERE id = ?`, saleID).
-			Scan(&customer); err != nil {
-			return fmt.Errorf("cannot read sale customer: %w", err)
-		}
-		if !customer.Valid || customer.String == "" {
-			return domainerrors.New(domainerrors.CodeValidationFailed,
-				"فروش نسیه (مانده پرداخت‌نشده) نیازمند مشتری است")
-		}
-	}
+	// نیازمند بودن مشتری برای فروش نسیه یک قاعدهٔ «قطعی‌سازی» است، نه پیش‌نویس؛
+	// صندوق‌دار باید بتواند پیش‌نویس ناقص را ذخیره کند و مشتری را پیش از قطعی
+	// کردن انتخاب/ایجاد کند (postDraftTx همین را کنترل می‌کند).
 	paymentStatus := "unpaid"
 	switch {
 	case due == 0:

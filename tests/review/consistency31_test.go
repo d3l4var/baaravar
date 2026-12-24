@@ -44,15 +44,21 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	if net("1202") != 50000 {
 		t.Fatalf("1202 must be 50000 after receiving cheque, got %d", net("1202"))
 	}
-	if net("1201") != -50000 {
-		t.Fatalf("1201 must be credited 50000, got %d", net("1201"))
+	// بدون مطالبهٔ باز برای این مشتری، کل مبلغ چک مازاد است و به بستانکاری
+	// مشتری (۲۳۰۰) می‌رود؛ ۱۲۰۱ ابتدا بستانکار و سپس با سند پیش‌دریافت
+	// بدهکار می‌شود، پس مانده‌اش صفر می‌ماند.
+	if net("1201") != 0 {
+		t.Fatalf("1201 must be 0 for a prepayment cheque, got %d", net("1201"))
+	}
+	if net("2300") != -50000 {
+		t.Fatalf("2300 (customer prepayment) must be credited 50000, got %d", net("2300"))
 	}
 	if net("1101") != 0 {
 		t.Fatalf("cash must not change before collection, got %d", net("1101"))
 	}
 
 	// وصول
-	if _, err := svc.Collect(ctx, c.ID); err != nil {
+	if _, err := svc.Collect(ctx, c.ID, "cash-main"); err != nil {
 		t.Fatalf("cannot collect: %v", err)
 	}
 	if net("1101") != 50000 {
@@ -80,9 +86,13 @@ func TestChequeReceivedCollectAndBounce(t *testing.T) {
 	if net("1202") != 0 {
 		t.Fatalf("1202 must be zero after bounce, got %d", net("1202"))
 	}
-	// ۱۲۰۱: -۵۰٬۰۰۰ (چک اول) - ۲۰٬۰۰۰ (ثبت چک دوم) + ۲۰٬۰۰۰ (برگشت) = -۵۰٬۰۰۰
-	if net("1201") != -50000 {
-		t.Fatalf("1201 must be -50000 after bounce, got %d", net("1201"))
+	// چک اول وصول شده (پیش‌دریافت ۵۰٬۰۰۰ باقی است) و چک دوم برگشت خورده و
+	// سند پیش‌دریافتش معکوس شده؛ پس ۱۲۰۱ همچنان صفر و ۲۳۰۰ برابر -۵۰٬۰۰۰ است.
+	if net("1201") != 0 {
+		t.Fatalf("1201 must be 0 after bounce, got %d", net("1201"))
+	}
+	if net("2300") != -50000 {
+		t.Fatalf("2300 (customer prepayment) must stay -50000, got %d", net("2300"))
 	}
 }
 
@@ -115,11 +125,16 @@ func TestChequePaidSettle(t *testing.T) {
 	if net("2102") != -30000 {
 		t.Fatalf("2102 must be credited 30000, got %d", net("2102"))
 	}
-	if net("2101") != 30000 {
-		t.Fatalf("2101 must be debited 30000, got %d", net("2101"))
+	// بدون بدهی باز نزد این تأمین‌کننده، کل مبلغ چک پیش‌پرداخت است (۱۴۰۱)؛
+	// ۲۱۰۱ ابتدا بدهکار و با سند پیش‌پرداخت بستانکار می‌شود، پس صفر می‌ماند.
+	if net("2101") != 0 {
+		t.Fatalf("2101 must be 0 for a prepayment cheque, got %d", net("2101"))
+	}
+	if net("1401") != 30000 {
+		t.Fatalf("1401 (supplier prepayment) must be debited 30000, got %d", net("1401"))
 	}
 
-	if _, err := svc.Settle(ctx, c.ID); err != nil {
+	if _, err := svc.Settle(ctx, c.ID, "cash-main"); err != nil {
 		t.Fatalf("cannot settle: %v", err)
 	}
 	if net("2102") != 0 {

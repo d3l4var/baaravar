@@ -141,6 +141,7 @@ func MonthLabel(iso string) (string, error) {
 }
 
 // IsLeapYear reports whether the Jalali year contains 30 Esfand.
+// در jalaali-js سال کبیسه یعنی leap == 0 (نه 1؛ ۱ فقط تنظیم march سال بعد است).
 func IsLeapYear(jy int) bool {
 	result, err := jalCal(jy)
 	return err == nil && result.leap == 0

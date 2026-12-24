@@ -210,9 +210,9 @@ func seedChequeSaleInventory(t *testing.T, db *sql.DB, productID string, quantit
 	t.Helper()
 	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده موجودی آزمون")
 	if _, err := purchasing.New(db).Post(context.Background(), purchasing.PurchaseRequest{
-		SupplierID: supplierID,
+		SupplierID:    supplierID,
 		FinancialDate: testsupport.FinancialDate,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: quantity, UnitPrice: 1000}},
+		Items:         []purchasing.Item{{ProductID: productID, Quantity: quantity, UnitPrice: 1000}},
 	}); err != nil {
 		t.Fatalf("seed sale inventory: %v", err)
 	}

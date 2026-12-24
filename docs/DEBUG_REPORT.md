@@ -1910,3 +1910,25 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
 - **کالا و انبار**: بخش ایمپورت CSV تاشو شد و با کلید «ایمپورت از CSV» باز می‌شود.
 - **خرید**: سلکتور تأمین‌کننده به سرصفحهٔ «ثبت فاکتور خرید» (سمت چپ) منتقل شد.
 - **آزمون**: ۴۷ آزمون مرورگری روی پایگاه تازه؛ اصلاح آزمون‌های انتقال/حساب‌ها.
+
+---
+
+## دور شصت‌ویکم — تثبیت CI شاخهٔ اصلاحات بحرانی (۲۰۲۶-۱۲-۲۵)
+
+پس از ارسال شاخهٔ `fix/critical-integrity-remediation` (PR #11) اجرای CI روی
+`5550135` با ۱۸ تست ناموفق قرمز بود. عیب‌یابی و رفع:
+
+| عیب | علت | رفع |
+|------|------|-----|
+| اسفند ۳۰ سال کبیسه ۱۴۰۸ پذیرفته نمی‌شد (`TestIsLeapYearAndEsfand30Conversion`, `TestEnsureYearPeriodIncludesEsfand30InLeapYear`) | `jalali.IsLeapYear` مقدار `leap == 1` را کبیسه می‌گرفت؛ در jalaali-js کبیسه `leap == 0` است | `leap == 0` در `internal/core/jalali/jalali.go`؛ پایان دوره ۱۴۰۸ شد ۲۰۳۰-۰۳-۲۰ |
+| پیش‌نویس فروش نسیه بدون مشتری ذخیره نمی‌شد | کنترل «نیازمند مشتری» هم در `recomputeDraft` و هم در `postDraftTx` بود | حذف از `recomputeDraft`؛ فقط قطعی‌سازی مشتری را الزامی می‌کند |
+| `TestSalePostIsIdempotent` و `TestPostDraftTwiceRejected` | commit `083119b` رفتار را به replay اتمیک (یافتهٔ ۰۴) تغییر داد ولی تست‌ها انتظار conflict داشتند | تست‌ها به قرارداد replay به‌روز شدند (`TestPostDraftTwiceReplaysResult`) + بررسی ثبت یک‌بارهٔ `sale.posted` |
+| `open_item_allocation_test` (۳ تست) | فروش نسیه بدون موجودی اولیه («بهای تمام‌شده نامشخص») و ستون اشتباه `jl.dimension_id` | `seedProductCost` برای موجودی اولیه و اصلاح به `dimension_ref_id` |
+| `TestCursorBindingAndTampering` و `TestRateLimit` | با بازاستفادهٔ snapshot برای `content_hash` یکسان، دو snapshot یکی می‌شد و پاسخ دوم ۲۰۰ است | تغییر کاتالوگ بین دو snapshot در تست و انتظار ۲۰۰ برای snapshot بازاستفاده‌شده |
+| برگشت خرید سند نامتوازن (Dr ۱۲۰۰۰۰/Cr ۱۴۶۶۶۶ و Dr ۵۹۰۰۰/Cr ۵۴۵۰۰) | (الف) `returnAmount` از `line_total` که شامل مالیات است محاسبه می‌شد و مالیات دوباره اضافه می‌شد؛ (ب) قاعدهٔ `purchase.returned` اختلاف «نرخ فاکتور − بهای خروج انبار − مالیات» را نداشت | `netLineTotal = line_total - line_tax`؛ سند برگشت با `PostLines` و انتقال اختلاف به ۶۰۰۱ (سود بستانکار / زیان بدهکار)؛ سقف مازاد همچنان ۱۴۰۱ |
+| `TestCashFlowRetainsHistoryForDeactivatedCashAccounts` | دریافت بدون تخصیص و بدون طرف حساب در شاخه رد می‌شود | افزودن طرف حساب به تست |
+| `TestPnLSubtractsOperatingExpenses` | با اصلاح زیرسیستم صندوق، خرید نقدی ۱٬۰۰۰٬۰۰۰ از صندوق ۵۰۰٬۰۰۰ موجودی منفی می‌ساخت | موجودی اولیهٔ تست به ۱٬۵۰۰٬۰۰۰ اصلاح شد |
+| `TestContactBalanceIncludesCustomerCredit` | برگشت نسیه‌ای که کاملاً تسویه شده، حساب بازپرداخت صریح می‌خواهد | تسویهٔ جزئی ۱۰٬۰۰۰؛ برگشت ۳۰٬۰۰۰ مطالبه را می‌بندد و ۱۰٬۰۰۰ بستانکاری می‌سازد |
+| `TestChequeReceivedCollectAndBounce` و `TestChequePaidSettle` | مدل جدید تخصیص چک (یافتهٔ ۰۲): مازاد بدون مطالبه/بدهی باز به ۲۳۰۰/۱۴۰۱ پیش‌دریافت می‌رود؛ وصول/تسویه حساب صریح می‌گیرد | انتظار ۱۲۰۱/۲۱۰۱ صفر + ۲۳۰۰/۱۴۰۱ پیش‌دریافت؛ `Collect`/`Settle` با `cash-main` |
+| طبقه‌بندی ۶۰۰۱ | `account_type='intermediate'` بود و ترازنامه/سود و زیان/سند اختتامیه آن را نمی‌دیدند (همان BUG شاخهٔ P0) | Migration 0068: ۶۰۰۱ → `expense` با `is_control=1` (معادل 0054 شاخهٔ P0؛ هنگام پورت 0049–0064 به ۰۰۵۸ منتقل می‌شود؛ UPDATE خودتوان) |
+| آزمون جدید | نبود آزمونی که اختلاف ارزش‌گذاری برگشت خرید را با ترازنامه بسنجد | `tests/review/purchase_return_variance_test.go`: سند متوازن، ۶۰۰۱ بدهکار ۵۰۰، ۱۳۰۱ = ارزش انبار، ترازنامه متوازن، زیان ۵۰۰ در سود و زیان |

@@ -300,7 +300,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 
-			returnAmount, err := money.MulDiv(lineTotal, ri.Quantity, quantity)
+			// مبلغ برگشت به نرخ فاکتور (بدون مالیات)؛ purchase_items.line_total
+			// شامل مالیات است و مالیات سطر جداگانه (line_tax) معکوس می‌شود، پس
+			// نباید دوباره در returnTotal بیاید (خطای دوباره‌شماری مالیات).
+			netLineTotal := lineTotal - lineTax
+			if netLineTotal < 0 {
+				netLineTotal = 0
+			}
+			returnAmount, err := money.MulDiv(netLineTotal, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
@@ -370,51 +377,36 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		}
 		excess := returnGross - applied
 
-		// تقسیم مالیات بین بخش تخصیص‌یافته و مازاد به نسبت مبلغ
-		appliedTax := int64(0)
-		if returnGross > 0 {
-			appliedTax, err = money.MulDiv(returnTax, applied, returnGross)
-			if err != nil {
-				return err
-			}
-		}
-		appliedCost := int64(0)
-		if returnGross > 0 {
-			appliedCost, err = money.MulDiv(removedTotal, applied, returnGross)
-			if err != nil {
-				return err
-			}
-		}
-		excessTax := returnTax - appliedTax
-		excessCost := removedTotal - appliedCost
-
+		// سند برگشت باید همیشه متوازن باشد: بدهکار ۲۱۰۱/۱۴۰۱ = مبلغ فاکتور،
+		// بستانکار ۱۳۰۱ = بهای خروج انبار (میانگین/FIFO) و ۲۲۰۰ = مالیات.
+		// اختلاف «ارزش فاکتور − بهای انبار − مالیات» یکنواخت به ۶۰۰۱
+		// «ارزش‌گذاری موقت» می‌رود (سود اگر بستانکار، زیان اگر بدهکار).
+		lines := make([]accounting.LineSpec, 0, 5)
 		if applied > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:       ev.EventID,
-				EventType:     "purchase.returned",
-				FinancialDate: req.FinancialDate,
-				PeriodID:      period.ID,
-				Description:   "برگشت به تأمین‌کننده " + docNo,
-				Amounts: accounting.Amounts{
-					Amount: applied, Cost: appliedCost, Tax: appliedTax,
-				},
-				SourceDocumentID:   returnID,
-				SourceDocumentType: "purchase",
-			}); err != nil {
-				return err
-			}
+			lines = append(lines, accounting.LineSpec{AccountCode: "2101", Debit: applied})
 		}
 		if excess > 0 {
-			if _, err := s.acc.Post(ctx, tx, accounting.PostRequest{
-				EventID:       ev.EventID,
-				EventType:     "purchase.returned",
-				FinancialDate: req.FinancialDate,
-				PeriodID:      period.ID,
-				Description:   "مازاد برگشت (طلب از تأمین‌کننده) " + docNo,
-				Amounts: accounting.Amounts{
-					Amount: excess, Cost: excessCost, Tax: excessTax,
-				},
-				Override:           map[string]string{"2101": "1401"},
+			lines = append(lines, accounting.LineSpec{AccountCode: "1401", Debit: excess})
+		}
+		if removedTotal > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "1301", Credit: removedTotal})
+		}
+		if returnTax > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "2200", Credit: returnTax})
+		}
+		if variance := returnGross - removedTotal - returnTax; variance > 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "6001", Credit: variance})
+		} else if variance < 0 {
+			lines = append(lines, accounting.LineSpec{AccountCode: "6001", Debit: -variance})
+		}
+		if len(lines) > 0 {
+			if _, err := s.acc.PostLines(ctx, tx, accounting.PostLinesRequest{
+				EventID:            ev.EventID,
+				EventType:          "purchase.returned",
+				FinancialDate:      req.FinancialDate,
+				PeriodID:           period.ID,
+				Description:        "برگشت به تأمین‌کننده " + docNo,
+				Lines:              lines,
 				SourceDocumentID:   returnID,
 				SourceDocumentType: "purchase",
 			}); err != nil {

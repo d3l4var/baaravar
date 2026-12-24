@@ -494,9 +494,18 @@ func TestCursorBindingAndTampering(t *testing.T) {
 	snapA := pageA["snapshot_id"].(string)
 	cursorA := pageA["next_cursor"].(string)
 
+	// تغییر کاتالوگ تا snapshot دوم واقعاً جدید باشد؛ با کاتالوگ بدون تغییر،
+	// سرویس همان snapshot را بازاستفاده می‌کند (content_hash یکسان) و آزمون
+	// bind بودن cursor به snapshot را نمی‌سنجد.
+	if _, err := h.db.Exec(`UPDATE products SET name = 'کالای الف (ویرایش)' WHERE id = 'prd-a'`); err != nil {
+		t.Fatalf("mutate catalog: %v", err)
+	}
 	_, dataB := h.createSnapshot(1, "cur-b")
 	pageB := decodePage(t, dataB)
 	snapB := pageB["snapshot_id"].(string)
+	if snapB == snapA {
+		t.Fatal("mutated catalog must produce a distinct snapshot")
+	}
 
 	// cursor از snapshot A روی snapshot B → 400
 	resp, data := h.request(http.MethodGet, "/partner/v1/catalog/snapshots/"+snapB+"/pages?cursor="+cursorA, h.token, "", nil)
@@ -715,8 +724,10 @@ func TestRateLimit(t *testing.T) {
 	if r := do("rl-1"); r.StatusCode != 201 {
 		t.Fatalf("rl-1: %d", r.StatusCode)
 	}
-	if r := do("rl-2"); r.StatusCode != 201 {
-		t.Fatalf("rl-2: %d", r.StatusCode)
+	// کاتالوگ تغییر نکرده؛ درخواست دوم با کلید idempotency تازه همان snapshot را
+	// بازاستفاده می‌کند (200) ولی در سهمیهٔ پنجره شمرده می‌شود.
+	if r := do("rl-2"); r.StatusCode != 200 {
+		t.Fatalf("rl-2: expected reused snapshot (200), got %d", r.StatusCode)
 	}
 	r3 := do("rl-3")
 	if r3.StatusCode != 429 {
@@ -726,8 +737,8 @@ func TestRateLimit(t *testing.T) {
 		t.Fatal("429 must carry Retry-After")
 	}
 	h.clk.Advance(61 * time.Second)
-	if r := do("rl-4"); r.StatusCode != 201 {
-		t.Fatalf("after window: expected 201, got %d", r.StatusCode)
+	if r := do("rl-4"); r.StatusCode != 200 {
+		t.Fatalf("after window: expected reused snapshot (200), got %d", r.StatusCode)
 	}
 }
 

@@ -19,7 +19,8 @@ func TestCashFlowRetainsHistoryForDeactivatedCashAccounts(t *testing.T) {
 		t.Fatalf("create bank account: %v", err)
 	}
 	if _, err := cash.New(db).Receive(ctx, cash.Request{
-		CashAccountID: bank.ID, Amount: 1000, FinancialDate: testsupport.FinancialDate,
+		CashAccountID: bank.ID, ContactID: testsupport.CreateCustomer(t, db, "مشتری واریز بانکی"),
+		Amount: 1000, FinancialDate: testsupport.FinancialDate,
 		Description: "historic bank receipt",
 	}); err != nil {
 		t.Fatalf("record bank receipt: %v", err)

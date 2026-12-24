@@ -300,7 +300,8 @@ func TestSaleReturnExceedsOriginalQuantity(t *testing.T) {
 	}
 }
 
-// SALE-005: ثبت دوباره همان عملیات نباید اثر مالی تکراری ایجاد کند.
+// SALE-005: ثبت دوباره همان عملیات نباید اثر مالی تکراری ایجاد کند و همان
+// نتیجهٔ قبلی را برمی‌گرداند (replay اتمیک، یافتهٔ ۰۴ ممیزی).
 func TestSalePostIsIdempotent(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	productID := testsupport.CreateProduct(t, db, "SKU-S6", "کنسرو", costing.MethodMovingAverage)
@@ -313,18 +314,26 @@ func TestSalePostIsIdempotent(t *testing.T) {
 		PaidTotal:      100000,
 		IdempotencyKey: "sale.posted:external-1",
 	}
-	if _, err := svc.Post(context.Background(), req); err != nil {
+	first, err := svc.Post(context.Background(), req)
+	if err != nil {
 		t.Fatalf("first post failed: %v", err)
 	}
-	_, err := svc.Post(context.Background(), req)
-	if err == nil {
-		t.Fatal("expected conflict on duplicate post")
+	second, err := svc.Post(context.Background(), req)
+	if err != nil {
+		t.Fatalf("replay of duplicate post must return the prior result, got %v", err)
 	}
-	if !domainerrors.Is(err, domainerrors.CodeConflict) {
-		t.Fatalf("expected conflict, got %v", err)
+	if second.SaleID != first.SaleID || second.DocumentNo != first.DocumentNo {
+		t.Fatalf("replay returned %s/%s, want %s/%s", second.SaleID, second.DocumentNo, first.SaleID, first.DocumentNo)
 	}
 	if got := stockOf(t, db, productID); got != 9 {
 		t.Fatalf("stock must change only once (9), got %d", got)
+	}
+	var events int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM business_events WHERE event_type = 'sale.posted'`).Scan(&events); err != nil {
+		t.Fatalf("count sale.posted events: %v", err)
+	}
+	if events != 1 {
+		t.Fatalf("sale.posted must be recorded once, got %d", events)
 	}
 }
 
@@ -439,8 +448,9 @@ func TestPostDraftAppliesEffects(t *testing.T) {
 	}
 }
 
-// DRAFT-003: قطعی‌سازی دوباره پیش‌نویس باید رد شود
-func TestPostDraftTwiceRejected(t *testing.T) {
+// DRAFT-003: قطعی‌سازی دوبارهٔ همان پیش‌نویس اثر تکراری ندارد و همان نتیجه
+// قبلی را برمی‌گرداند (replay اتمیک، یافتهٔ ۰۴).
+func TestPostDraftTwiceReplaysResult(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	productID := testsupport.CreateProduct(t, db, "SKU-D3", "چای", costing.MethodMovingAverage)
 	seedStock(t, db, productID, 5, 80000, "P-D3")
@@ -454,11 +464,16 @@ func TestPostDraftTwiceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), saleID); err != nil {
+	first, err := svc.PostDraft(context.Background(), saleID)
+	if err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), saleID); err == nil {
-		t.Fatal("expected conflict on second post")
+	second, err := svc.PostDraft(context.Background(), saleID)
+	if err != nil {
+		t.Fatalf("replay of posted draft must return the prior result, got %v", err)
+	}
+	if second.EventID != first.EventID || second.DocumentNo != first.DocumentNo {
+		t.Fatalf("replay returned %s/%s, want %s/%s", second.EventID, second.DocumentNo, first.EventID, first.DocumentNo)
 	}
 	if got := stockOf(t, db, productID); got != 4 {
 		t.Fatalf("stock must change once (4), got %d", got)
