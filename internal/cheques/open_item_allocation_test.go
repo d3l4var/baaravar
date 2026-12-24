@@ -2,6 +2,7 @@ package cheques_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/cheques"
