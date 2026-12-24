@@ -347,16 +347,16 @@ func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalan
 
 // StockRow یک ردیف گزارش موجودی
 type StockRow struct {
-	ProductID string `json:"productId"`
-	SKU       string `json:"sku"`
-	Name      string `json:"name"`
-	Quantity            int64 `json:"quantity"` // موجودی قابل فروش در loc-main
-	QuarantineQuantity int64 `json:"quarantineQuantity"`
-	ScrapQuantity      int64 `json:"scrapQuantity"`
-	PhysicalQuantity   int64 `json:"physicalQuantity"`
-	Value               int64 `json:"value"`
-	MinStock  int64  `json:"minStock"`
-	BelowMin  bool   `json:"belowMin"`
+	ProductID          string `json:"productId"`
+	SKU                string `json:"sku"`
+	Name               string `json:"name"`
+	Quantity           int64  `json:"quantity"` // موجودی قابل فروش در loc-main
+	QuarantineQuantity int64  `json:"quarantineQuantity"`
+	ScrapQuantity      int64  `json:"scrapQuantity"`
+	PhysicalQuantity   int64  `json:"physicalQuantity"`
+	Value              int64  `json:"value"`
+	MinStock           int64  `json:"minStock"`
+	BelowMin           bool   `json:"belowMin"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
 	SupplierID    string `json:"supplierId,omitempty"`
 	SupplierName  string `json:"supplierName,omitempty"`
