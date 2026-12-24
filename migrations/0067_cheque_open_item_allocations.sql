@@ -31,21 +31,21 @@ CREATE INDEX idx_cheque_allocations_payable ON cheque_allocations(payable_id) WH
 
 INSERT INTO accounting_event_types (id, event_type_code, description, posting_rule_version, is_active, created_at)
 VALUES
-    ('aet-31', 'customer.cheque.prepayment', 'مازاد چک دریافتی مشتری', 1, 1, strftime('%s','now')*1000),
-    ('aet-32', 'supplier.cheque.prepayment', 'مازاد چک پرداختی تأمین‌کننده', 1, 1, strftime('%s','now')*1000),
-    ('aet-33', 'customer.cheque.prepayment.reversal', 'برگشت مازاد چک دریافتی مشتری', 1, 1, strftime('%s','now')*1000);
+    ('aet-cheque-customer-prepayment', 'customer.cheque.prepayment', 'مازاد چک دریافتی مشتری', 1, 1, strftime('%s','now')*1000),
+    ('aet-cheque-supplier-prepayment', 'supplier.cheque.prepayment', 'مازاد چک پرداختی تأمین‌کننده', 1, 1, strftime('%s','now')*1000),
+    ('aet-cheque-customer-prepayment-reversal', 'customer.cheque.prepayment.reversal', 'برگشت مازاد چک دریافتی مشتری', 1, 1, strftime('%s','now')*1000);
 
 INSERT INTO posting_rules (id, event_type_code, version, effective_from, effective_until, is_active, created_at)
 VALUES
-    ('pr-cust-cheque-prepay-v1', 'customer.cheque.prepayment', 1, '2000-01-01', NULL, 1, strftime('%s','now')*1000),
-    ('pr-sup-cheque-prepay-v1', 'supplier.cheque.prepayment', 1, '2000-01-01', NULL, 1, strftime('%s','now')*1000),
-    ('pr-cust-cheque-prepay-reversal-v1', 'customer.cheque.prepayment.reversal', 1, '2000-01-01', NULL, 1, strftime('%s','now')*1000);
+    ('pr-cheque-customer-prepayment-v1', 'customer.cheque.prepayment', 1, '2000-01-01', NULL, 1, strftime('%s','now')*1000),
+    ('pr-cheque-supplier-prepayment-v1', 'supplier.cheque.prepayment', 1, '2000-01-01', NULL, 1, strftime('%s','now')*1000),
+    ('pr-cheque-customer-prepayment-reversal-v1', 'customer.cheque.prepayment.reversal', 1, '2000-01-01', NULL, 1, strftime('%s','now')*1000);
 
 INSERT INTO posting_rule_lines (id, posting_rule_id, line_order, account_code, entry_type, amount_source, amount_factor, dimension_type, created_at)
 VALUES
-    ('prl-cchq-prepay-1', 'pr-cust-cheque-prepay-v1', 1, '1201', 'debit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
-    ('prl-cchq-prepay-2', 'pr-cust-cheque-prepay-v1', 2, '2300', 'credit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
-    ('prl-schq-prepay-1', 'pr-sup-cheque-prepay-v1', 1, '1401', 'debit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
-    ('prl-schq-prepay-2', 'pr-sup-cheque-prepay-v1', 2, '2101', 'credit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
-    ('prl-cchq-prepay-rev-1', 'pr-cust-cheque-prepay-reversal-v1', 1, '2300', 'debit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
-    ('prl-cchq-prepay-rev-2', 'pr-cust-cheque-prepay-reversal-v1', 2, '1201', 'credit', 'event_amount', 100, 'contact', strftime('%s','now')*1000);
+    ('prl-cheque-customer-prepayment-1', 'pr-cheque-customer-prepayment-v1', 1, '1201', 'debit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
+    ('prl-cheque-customer-prepayment-2', 'pr-cheque-customer-prepayment-v1', 2, '2300', 'credit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
+    ('prl-cheque-supplier-prepayment-1', 'pr-cheque-supplier-prepayment-v1', 1, '1401', 'debit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
+    ('prl-cheque-supplier-prepayment-2', 'pr-cheque-supplier-prepayment-v1', 2, '2101', 'credit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
+    ('prl-cheque-customer-prepayment-reversal-1', 'pr-cheque-customer-prepayment-reversal-v1', 1, '2300', 'debit', 'event_amount', 100, 'contact', strftime('%s','now')*1000),
+    ('prl-cheque-customer-prepayment-reversal-2', 'pr-cheque-customer-prepayment-reversal-v1', 2, '1201', 'credit', 'event_amount', 100, 'contact', strftime('%s','now')*1000);
