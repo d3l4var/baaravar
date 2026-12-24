@@ -994,8 +994,11 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return fmt.Errorf("cannot insert sales return: %w", err)
 		}
 
-		var returnTotal, recoveredTotal, returnTaxTotal int64
-		stockLines := make([]inventory.Line, 0, len(req.Items))
+		// Validate the aggregate requested quantity per original sale line before
+		// processing individual quality-status rows. Without this first pass,
+		// duplicate SaleItemID entries each compare against the same stale
+		// orig.returned value and can exceed the sold quantity.
+		requestedBySaleItem := make(map[string]int64, len(req.Items))
 		for _, ri := range req.Items {
 			orig, ok := byID[ri.SaleItemID]
 			if !ok {
@@ -1005,9 +1008,24 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if ri.Quantity <= 0 {
 				return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار برگشت باید مثبت باشد")
 			}
-			if orig.returned+ri.Quantity > orig.quantity {
-				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, orig.returned+ri.Quantity)
+			total, addErr := money.AddInt64(requestedBySaleItem[ri.SaleItemID], ri.Quantity)
+			if addErr != nil {
+				return domainerrors.New(domainerrors.CodeValidationFailed, "مجموع مقدار برگشت از محدوده مجاز بیشتر است")
 			}
+			requestedBySaleItem[ri.SaleItemID] = total
+		}
+		for saleItemID, requested := range requestedBySaleItem {
+			orig := byID[saleItemID]
+			totalReturned, addErr := money.AddInt64(orig.returned, requested)
+			if addErr != nil || totalReturned > orig.quantity {
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, totalReturned)
+			}
+		}
+
+		var returnTotal, recoveredTotal, returnTaxTotal int64
+		stockLines := make([]inventory.Line, 0, len(req.Items))
+		for _, ri := range req.Items {
+			orig := byID[ri.SaleItemID]
 			dest, err := destinationLocation(ri.QualityStatus)
 			if err != nil {
 				return err
