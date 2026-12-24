@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ func TestSchedulerRecoversLastSuccessfulBackupAfterRestart(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	dir := t.TempDir()
 	svc := New(db, "test")
-	info, err := svc.Create(t.Context(), dir, "")
+	info, err := svc.Create(context.Background(), dir, "")
 	if err != nil {
 		t.Fatalf("create baseline backup: %v", err)
 	}
