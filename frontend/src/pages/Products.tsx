@@ -490,8 +490,10 @@ export default function Products() {
               <tr>
                 <th>کد</th>
                 <th>نام</th>
-                <th>موجودی</th>
-                <th>ارزش</th>
+                <th>قابل فروش</th>
+                <th>قرنطینه</th>
+                <th>اسقاط</th>
+                <th>ارزش کل</th>
                 <th>وضعیت</th>
               </tr>
             </thead>
@@ -501,6 +503,8 @@ export default function Products() {
                   <td>{r.sku}</td>
                   <td>{r.name}</td>
                   <td className={r.quantity < 0 ? 'bad' : undefined}>{r.quantity}</td>
+                  <td>{r.quarantineQuantity}</td>
+                  <td>{r.scrapQuantity}</td>
                   <td>{rial(r.value)}</td>
                   <td>
                     {r.belowMin ? (
@@ -753,8 +757,11 @@ export default function Products() {
             <div><span className="muted">دسته‌بندی</span><strong>{detail.categoryName || 'بدون دسته'}</strong></div>
             <div><span className="muted">واحد پایه</span><strong>{detail.unitName}</strong></div>
             <div><span className="muted">قیمت فروش</span><strong>{detail.salePrice > 0 ? rial(detail.salePrice) : 'بدون قیمت'}</strong></div>
-            <div><span className="muted">موجودی</span><strong>{detail.quantity}</strong></div>
-            <div><span className="muted">ارزش انبار</span><strong>{rial(detail.stockValue)}</strong></div>
+            <div><span className="muted">موجودی قابل فروش</span><strong>{detail.quantity}</strong></div>
+            <div><span className="muted">موجودی قرنطینه</span><strong>{detail.quarantineQuantity}</strong></div>
+            <div><span className="muted">موجودی اسقاط</span><strong>{detail.scrapQuantity}</strong></div>
+            <div><span className="muted">موجودی فیزیکی کل</span><strong>{detail.physicalQuantity}</strong></div>
+            <div title="ارزش فعلی بر اساس لایه‌های بهای تمام‌شده است؛ تفکیک کامل ارزش بر اساس محل نگهداری هنوز نیازمند تکمیل موتور بهای تمام‌شده است."><span className="muted">ارزش کل موجودی</span><strong>{rial(detail.stockValue)}</strong></div>
             <div><span className="muted">حداقل موجودی</span><strong>{detail.minStock}</strong></div>
             <div><span className="muted">روش بهای تمام‌شده</span><strong>{detail.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</strong></div>
             <div>
