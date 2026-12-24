@@ -1045,9 +1045,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		var saleStatus string
 		var saleCustomer sql.NullString
 		var saleCashAccount sql.NullString
+		var salePaidTotal, saleTotal int64
 		if err := tx.QueryRowContext(ctx,
-			`SELECT document_status, customer_id, cash_account_id FROM sales WHERE id = ?`, req.SaleID).
-			Scan(&saleStatus, &saleCustomer, &saleCashAccount); err != nil {
+			`SELECT document_status, customer_id, cash_account_id, paid_total, total FROM sales WHERE id = ?`, req.SaleID).
+			Scan(&saleStatus, &saleCustomer, &saleCashAccount, &salePaidTotal, &saleTotal); err != nil {
 			if err == sql.ErrNoRows {
 				return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "فاکتور فروش یافت نشد", req.SaleID)
 			}
@@ -1286,7 +1287,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			}
 		} else {
 			cashAccountID := req.CashAccountID
-			if saleCashAccount.Valid && saleCashAccount.String != "" {
+			if cashAccountID == "" && salePaidTotal >= saleTotal && saleCashAccount.Valid {
 				cashAccountID = saleCashAccount.String
 			}
 			if cashAccountID == "" {
