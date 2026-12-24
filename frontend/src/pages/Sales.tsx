@@ -5,6 +5,7 @@ import {
   rial,
   type Contact,
   type ContactBalance,
+  type CashAccount,
   type ProductMatch,
   type ProductUnit,
   type SaleItemInput,
@@ -34,6 +35,8 @@ export default function Sales() {
   const [error, setError] = useState<string | null>(null)
   const [lastSale, setLastSale] = useState<SaleResult | null>(null)
   const [busy, setBusy] = useState(false)
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>([])
+  const [cashAccountId, setCashAccountId] = useState('cash-main')
   const inputRef = useRef<HTMLInputElement>(null)
 
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
@@ -51,6 +54,21 @@ export default function Sales() {
       .contacts('customer')
       .then((list) => setCustomers(Array.isArray(list) ? list : []))
       .catch(() => setCustomers([]))
+  }, [])
+
+  useEffect(() => {
+    api
+      .cashAccounts()
+      .then((rows) => {
+        const active = (Array.isArray(rows) ? rows : []).filter((account) => account.isActive)
+        setCashAccounts(active)
+        setCashAccountId((current) =>
+          active.some((account) => account.id === current)
+            ? current
+            : active.find((account) => account.id === 'cash-main')?.id ?? active[0]?.id ?? '',
+        )
+      })
+      .catch(() => setCashAccounts([]))
   }, [])
 
   // مانده قبلی مشتری: با انتخاب مشتری خوانده می‌شود تا امکان تسویه همراه فاکتور باشد
@@ -319,6 +337,10 @@ export default function Sales() {
 
   async function finish() {
     if (cart.length === 0) return
+    if (effectivePaid > 0 && !cashAccountId) {
+      setError('برای ثبت دریافت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
+      return
+    }
     // فروش نسیه (مانده > ۰) بدون مشتری ثبت نمی‌شود؛ به‌جای خطای سرور،
     // فرم سریع مشتری باز می‌شود.
     if ((effectivePaid < total || effectivePaid > total) && !customerId) {
@@ -346,6 +368,7 @@ export default function Sales() {
           lineDiscount,
         })),
         paidTotal: effectivePaid,
+        cashAccountId: effectivePaid > 0 ? cashAccountId : undefined,
       })
       draftId = draft.saleId
       const result = await api.postSale(draft.saleId)
@@ -519,6 +542,22 @@ export default function Sales() {
                 max={maxPaid}
                 placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
               />
+              {effectivePaid > 0 && (
+                <label>
+                  حساب دریافت:{' '}
+                  <select
+                    value={cashAccountId}
+                    onChange={(e) => setCashAccountId(e.target.value)}
+                    disabled={busy}
+                  >
+                    {cashAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 مشتری:{' '}
                 <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
