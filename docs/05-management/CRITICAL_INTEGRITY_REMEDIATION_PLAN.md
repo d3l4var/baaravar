@@ -61,9 +61,9 @@ Current main already owns:
 P0 currently owns:
 - `0045_cheque_subledger.sql` through `0060_sales_return_base_quantity.sql`
 
-This remediation branch now reserves `0047_stocktake_count_timestamp.sql`. During the eventual port, keep main's 0045/0046 and this 0047 unchanged; renumber the 16 P0 migrations, preserving their internal order, to 0049–0064. Partner retention and content-hash migrations are 0065/0066.
+This remediation branch now reserves `0047_stocktake_count_timestamp.sql`. During the eventual port, keep main's 0045/0046 and this 0047 unchanged; renumber the 16 P0 migrations, preserving their internal order, to 0049–0064. Partner retention, content-hash reuse and cheque allocation migrations are 0065/0066/0067.
 
-Do not rename or edit migrations already applied in users' databases. The safe integration plan is to preserve main's 0045/0046 and this branch's 0047/0048, assign sequential IDs 0049–0064 to the 16 P0 migrations, update only not-yet-released migration references/tests/docs, keep partner migrations 0065/0066 after them, and verify upgrades from every supported historical migration state. Before choosing final IDs, inspect schema_migrations/checksum semantics and all hard-coded migration-version references. The partner snapshot migration's retention fix must be a new forward migration, never an edit to 0046.
+Do not rename or edit migrations already applied in users' databases. The safe integration plan is to preserve main's 0045/0046 and this branch's 0047/0048, assign sequential IDs 0049–0064 to the 16 P0 migrations, update only not-yet-released migration references/tests/docs, keep partner/cheque migrations 0065/0066/0067 after them, and verify upgrades from every supported historical migration state. Before choosing final IDs, inspect schema_migrations/checksum semantics and all hard-coded migration-version references. The partner snapshot migration's retention fix must be a new forward migration, never an edit to 0046.
 
 ### Merge strategy
 
@@ -129,7 +129,7 @@ This branch is based on current main and now contains source changes and regress
 
 ### Validation state
 
-- CI run 51647794514 was queued for the PR head at the time of this update. No passing result is claimed until all jobs complete.
+- CI run 51650517543 validated the immediately preceding code head: UI build/E2E, Desktop/Xvfb, Gitleaks and Linux package jobs passed; Go vet and gofmt passed, while race tests were still running. Subsequent cheque-allocation and health-check commits require a fresh full CI run.
 - No production data has been migrated; no existing migration file has been rewritten.
 - No merge or release has been performed.
 
