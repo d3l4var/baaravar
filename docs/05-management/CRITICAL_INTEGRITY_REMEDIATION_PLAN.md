@@ -89,7 +89,10 @@ superseded items are not ported because this branch already has an equivalent:
 | P0 migration | Branch slot | Status |
 |---|---|---|
 | 0045_cheque_subledger | — | superseded by branch 0067 (`cheque_allocations` + prepayment entries; receivables/payables are adjusted in place, no 'cheque' receivable document type needed) |
-| 0046_perf_indexes, 0047_journal_line_denormalize, 0048_journal_cover_indexes, 0049_product_price_unit_index | 0050+ | pending |
+| 0046_perf_indexes | **0051** | ported verbatim (`migrations/0051_p0_perf_indexes.sql`): account_code/date/status and lookup indexes |
+| 0047_journal_line_denormalize | **0052** | ported verbatim (`migrations/0052_p0_journal_line_denormalize.sql`): `journal_lines.financial_date/source_event_type` + backfill + immutability trigger; the engine now writes both columns on insert |
+| 0048_journal_cover_indexes | **0053** | ported verbatim (`migrations/0053_p0_journal_cover_indexes.sql`): covering indexes replace the 0051/0052 helper indexes |
+| 0049_product_price_unit_index | **0054** | ported verbatim (`migrations/0054_p0_product_price_unit_index.sql`): `idx_product_prices_unit` |
 | 0050_sales_return_tax | **0049** | ported: `sales_return_items.return_tax`, historical backfill, `sales.Return` writes the per-line share, `SalesByProduct`/`ProfitByCategory`/`MonthlySales` revenue excludes tax (sale `line_tax` and return `return_tax`) |
 | 0051_invoice_discount, 0052_exact_return_tax_backfill | 0051+ | pending |
 | 0053_purchase_return_landed_cost | **0050** | ported: `purchase_return_items.landed_cost_reversed`, `purchasing.Return` adds the proportional landed share to `return_total` and supplier debt (via cumulative `proportionalShare`), so no artificial 6001 variance remains |

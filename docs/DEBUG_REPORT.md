@@ -2304,3 +2304,18 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   بدون هیچ حرکت انبار؛ گردکردن MA: ۳۰۲/۳ → منتقل ۱۰۰ و مبدأ ۲۰۲.
 - کل مجموعه `go test ./... -count=1`: **EXIT=0**؛ fresh migrate ۶۰ فایل و health-check بدون
   هشدار؛ `go vet` و `gofmt` تمیز.
+
+---
+
+## دور هشتادم — پورت P0-0046..0049 به جایگاه‌های 0051–0054 (۲۰۲۶-۱۲-۲۵)
+
+- چهار migration عملکردی شاخهٔ P0 عیناً به جایگاه‌های آزاد شاخه پورت شدند:
+  `0051_p0_perf_indexes.sql`، `0052_p0_journal_line_denormalize.sql`،
+  `0053_p0_journal_cover_indexes.sql`، `0054_p0_product_price_unit_index.sql`.
+- `internal/accounting/engine.go`: درج خطوط دفتر کل اکنون `financial_date` و
+  `source_event_type` را هم می‌نویسد (هم‌راستا با denormalize شاخهٔ P0) تا ستون‌های تازه
+  برای اسناد جدید پر باشند.
+- triegger تغییرناپذیری خطوط اسناد قطعی پس از پورت بازسازی شد و یکسان است.
+- جدول Port ledger در `CRITICAL_INTEGRITY_REMEDIATION_PLAN.md` و `PROJECT_STATE`
+  (۶۴ فایل migration) به‌روز شد؛ fresh migrate ۶۴ فایل و health-check بدون هشدار؛
+  `go test ./... -count=1` = **EXIT=0**.

@@ -187,11 +187,13 @@ func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, li
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO journal_lines
 			 (id, journal_entry_id, line_order, account_id, account_code, debit, credit,
-			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type,
+			  created_at, financial_date, source_event_type)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ids.New("jl"), entryID, l.order, l.accountID, l.accountCode, l.debit, l.credit,
 			desc, nullString(l.dimensionType), nullString(l.dimensionRefID),
 			nullString(meta.SourceDocumentID), nullString(meta.SourceDocumentType), now,
+			meta.FinancialDate, meta.EventType,
 		); err != nil {
 			return "", fmt.Errorf("cannot insert journal line: %w", err)
 		}
