@@ -2338,3 +2338,26 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   برگشت ۳۰۰٬۰۰۰، پایان ۲۲۰۰=۰ و ۱۳۰۱=۰، با `AssertInvariants` هر گام.
 - عیب‌یابی کامل: `go vet`/`gofmt` تمیز؛ `go test ./... -count=1` = **EXIT=0** (۲۸
   بسته)؛ fresh migrate **۶۵ فایل** و health-check بدون هشدار.
+
+---
+
+## دور هشتاد‌ودوم — پورت P0-0055 (نقطهٔ سفارش) و عیب‌یابی E2E (۲۰۲۶-۱۲-۲۵)
+
+- **پورت P0-0055 → `migrations/0056_p0_reorder_point.sql`** (SQL عیناً از P0):
+  `products.reorder_point` با CHECK ≥ ۰.
+- **Backend**: `products.CreateRequest/UpdateRequest/ListItem/Detail` و SQLهای مربوط؛
+  `reporting.StockRow` دو ستون `reorderPoint` و `threshold` گرفت و آستانهٔ مؤثر
+  (`reorder_point` اگر >۰ وگرنه `min_stock`) مبنای `BelowMin`، `LowStock` و
+  `PurchaseSuggestions` (مقدار پیشنهادی = ۲×آستانه − موجودی) است؛ API payloadهای
+  ایجاد/ویرایش کالا؛ فیلد «نقطهٔ سفارش» در فرم ایجاد/ویرایش/جزئیات `Products.tsx` و
+  تایپ‌های `api.ts` (`npm run build` سبز).
+- **آزمون `TestReorderPointThresholdOverridesMinStock`**: سه کالا (۱۰/۳، ۰/۴، ۲/۵) با
+  موجودی ۵ → آستانه‌ها ۱۰/۴/۲، فقط کالای اول `BelowMin` و در `LowStock`، پیشنهاد خرید
+  `threshold=10، qty=15`؛ بازنشانی نقطهٔ سفارش به صفر → آستانه به ۳ برمی‌گردد و جزئیات
+  ۰/۳ را نشان می‌دهد.
+- **عیب‌یابی E2E**: شکست «جریان کامل فروش» روی دادهٔ نمایشی محلی ناشی از باینری کهنهٔ
+  `/tmp/e2e-demo` بود که هنوز با موتور قبل از مکان‌محور داده می‌ساخت (بدون ردیف
+  `valuation_*` → «بهای تمام‌شده نامشخص»). پس از بازساخت `go build ./scripts/demo`
+  همهٔ **۵۰/۵۰** آزمون Playwright روی پایگاه تازه سبز شد؛ CI خود دمو را از سورس
+  اجرا می‌کند و این مشکل را ندارد (درس: پس از تغییر موتور/اسکیما باینری دموی محلی بازساخته شود).
+- `go test ./... -count=1` = **EXIT=0**؛ fresh migrate **۶۶ فایل** و health-check سالم.

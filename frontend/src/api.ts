@@ -359,6 +359,7 @@ export interface ProductDetail {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   quantity: number
   quarantineQuantity: number
@@ -377,6 +378,7 @@ export interface ProductListItem {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   isActive: boolean
   baseUnitRowId: string
@@ -506,7 +508,7 @@ export const api = {
   productDetail: (id: string) => request<ProductDetail>(`/api/products/${id}/detail`),
   updateProduct: (
     id: string,
-    payload: { name?: string; categoryId?: string; minStock?: number; expiryDate?: string },
+    payload: { name?: string; categoryId?: string; minStock?: number; reorderPoint?: number; expiryDate?: string },
   ) =>
     request<ProductDetail>(`/api/products/${id}`, {
       method: 'PATCH',
@@ -765,6 +767,7 @@ export const api = {
     baseUnitId: string
     costMethod: string
     minStock: number
+    reorderPoint?: number
     salePrice: number
     barcode?: string
     barcodeType?: string

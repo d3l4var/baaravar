@@ -26,14 +26,15 @@ type BarcodeInput struct {
 
 // CreateRequest درخواست ایجاد کالا
 type CreateRequest struct {
-	SKU        string
-	Name       string
-	CategoryID string
-	BaseUnitID string
-	CostMethod string // moving_average | fifo
-	MinStock   int64
-	Barcodes   []BarcodeInput
-	SalePrice  int64 // اختیاری؛ صفر = بدون قیمت
+	SKU          string
+	Name         string
+	CategoryID   string
+	BaseUnitID   string
+	CostMethod   string // moving_average | fifo
+	MinStock     int64
+	ReorderPoint int64
+	Barcodes     []BarcodeInput
+	SalePrice    int64 // اختیاری؛ صفر = بدون قیمت
 	// DefaultSupplierID تأمین‌کننده پیش‌فرض برای پیشنهاد هنگام کمبود موجودی
 	DefaultSupplierID string
 	// ExpiryDate تاریخ انقضا (YYYY-MM-DD) — اختیاری
@@ -92,6 +93,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 		return Product{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"حداقل موجودی نمی‌تواند منفی باشد")
 	}
+	if req.ReorderPoint < 0 {
+		return Product{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"نقطهٔ سفارش نمی‌تواند منفی باشد")
+	}
 	for _, b := range req.Barcodes {
 		if err := Validate(b.Barcode, b.Type); err != nil {
 			return Product{}, err
@@ -108,10 +113,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 	now := time.Now().UTC().UnixMilli()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO products (id, sku, name, category_id, base_unit_id, cost_method, min_stock,
-		                       is_active, is_service, default_supplier_id, expiry_date, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
+		                       reorder_point, is_active, is_service, default_supplier_id, expiry_date, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
 		id, req.SKU, req.Name, nullString(req.CategoryID), req.BaseUnitID, req.CostMethod,
-		req.MinStock, nullString(req.DefaultSupplierID), nullString(req.ExpiryDate), now, now,
+		req.MinStock, req.ReorderPoint, nullString(req.DefaultSupplierID), nullString(req.ExpiryDate), now, now,
 	); err != nil {
 		return Product{}, mapSQLError(err, "کد کالا (SKU) تکراری است", req.SKU)
 	}
@@ -156,14 +161,15 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Product, error
 
 // ListItem کالا در فهرست مدیریتی
 type ListItem struct {
-	ID         string `json:"id"`
-	SKU        string `json:"sku"`
-	Name       string `json:"name"`
-	UnitName   string `json:"unitName"`
-	CostMethod string `json:"costMethod"`
-	MinStock   int64  `json:"minStock"`
-	SalePrice  int64  `json:"salePrice"`
-	IsActive   bool   `json:"isActive"`
+	ID           string `json:"id"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	UnitName     string `json:"unitName"`
+	CostMethod   string `json:"costMethod"`
+	MinStock     int64  `json:"minStock"`
+	ReorderPoint int64  `json:"reorderPoint"`
+	SalePrice    int64  `json:"salePrice"`
+	IsActive     bool   `json:"isActive"`
 	// BaseUnitRowID شناسه ردیف واحد پایه در product_units (برای تغییر قیمت)
 	BaseUnitRowID string `json:"baseUnitRowId"`
 	CategoryID    string `json:"categoryId,omitempty"`
@@ -178,7 +184,7 @@ func (s *Service) List(ctx context.Context, includeInactive bool) ([]ListItem, e
 
 // ListFiltered فهرست کالاها با فیلتر دسته‌بندی.
 func (s *Service) ListFiltered(ctx context.Context, includeInactive bool, categoryID string) ([]ListItem, error) {
-	query := `SELECT p.id, p.sku, p.name, u.name, p.cost_method, p.min_stock, p.is_active,
+	query := `SELECT p.id, p.sku, p.name, u.name, p.cost_method, p.min_stock, p.reorder_point, p.is_active,
 	                 COALESCE(pu.id, ''),
 	                 COALESCE((SELECT pr.amount FROM product_prices pr
 	                            WHERE pr.product_unit_id = pu.id AND pr.price_type = 'sale'
@@ -215,7 +221,7 @@ func (s *Service) ListFiltered(ctx context.Context, includeInactive bool, catego
 		var it ListItem
 		var active int
 		if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.UnitName, &it.CostMethod,
-			&it.MinStock, &active, &it.BaseUnitRowID, &it.SalePrice,
+			&it.MinStock, &it.ReorderPoint, &active, &it.BaseUnitRowID, &it.SalePrice,
 			&it.CategoryID, &it.CategoryName, &it.ExpiryDate); err != nil {
 			return nil, fmt.Errorf("cannot scan product: %w", err)
 		}
@@ -405,6 +411,7 @@ type Detail struct {
 	UnitName           string `json:"unitName"`
 	CostMethod         string `json:"costMethod"`
 	MinStock           int64  `json:"minStock"`
+	ReorderPoint       int64  `json:"reorderPoint"`
 	SalePrice          int64  `json:"salePrice"`
 	Quantity           int64  `json:"quantity"` // موجودی قابل فروش در loc-main
 	QuarantineQuantity int64  `json:"quarantineQuantity"`
@@ -426,7 +433,7 @@ func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) 
 		        COALESCE((SELECT b.barcode FROM product_barcodes b
 		                   WHERE b.product_id = p.id ORDER BY b.is_primary DESC, b.created_at LIMIT 1), ''),
 		        COALESCE(p.category_id, ''), COALESCE(c.name, ''),
-		        u.name, p.cost_method, p.min_stock,
+		        u.name, p.cost_method, p.min_stock, p.reorder_point,
 		        COALESCE((SELECT pr.amount FROM product_prices pr
 		                   JOIN product_units pu ON pu.id = pr.product_unit_id AND pu.is_base = 1
 		                  WHERE pr.product_id = p.id AND pr.price_type = 'sale' AND pr.valid_until IS NULL
@@ -444,7 +451,7 @@ func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) 
 		   LEFT JOIN categories c ON c.id = p.category_id
 		  WHERE p.id = ?`, productID).
 		Scan(&d.ID, &d.SKU, &d.Name, &d.Barcode, &d.CategoryID, &d.CategoryName,
-			&d.UnitName, &d.CostMethod, &d.MinStock, &d.SalePrice,
+			&d.UnitName, &d.CostMethod, &d.MinStock, &d.ReorderPoint, &d.SalePrice,
 			&d.Quantity, &d.QuarantineQuantity, &d.ScrapQuantity, &d.PhysicalQuantity,
 			&d.StockValue, &d.ExpiryDate, &active, &d.BaseUnitRowID)
 	if err == sql.ErrNoRows {
@@ -459,10 +466,11 @@ func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) 
 
 // UpdateRequest فیلدهای قابل ویرایش کالا
 type UpdateRequest struct {
-	Name       *string
-	CategoryID *string
-	MinStock   *int64
-	ExpiryDate *string
+	Name         *string
+	CategoryID   *string
+	MinStock     *int64
+	ReorderPoint *int64
+	ExpiryDate   *string
 }
 
 // Update اطلاعات پایهٔ کالا را ویرایش می‌کند (قیمت از مسیر SetPrice).
@@ -487,6 +495,13 @@ func (s *Service) Update(ctx context.Context, productID string, req UpdateReques
 		}
 		sets = append(sets, "min_stock = ?")
 		args = append(args, *req.MinStock)
+	}
+	if req.ReorderPoint != nil {
+		if *req.ReorderPoint < 0 {
+			return domainerrors.New(domainerrors.CodeValidationFailed, "نقطهٔ سفارش نمی‌تواند منفی باشد")
+		}
+		sets = append(sets, "reorder_point = ?")
+		args = append(args, *req.ReorderPoint)
 	}
 	if req.ExpiryDate != nil {
 		exp := strings.TrimSpace(*req.ExpiryDate)

@@ -19,8 +19,9 @@
 | شاخص | وضعیت شاخهٔ اصلاحات |
 |------|----------------------|
 | مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
-| Migrationها | ۶۵ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0072 است، اما شماره‌ها پیوسته نیستند |
+| Migrationها | ۶۶ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0072 است، اما شماره‌ها پیوسته نیستند |
 | Migrationهای 0051–0054 | پورت P0-0046..0049 (ایندکس‌های عملکردی، denormalize خطوط دفتر کل، ایندکس‌های پوشا، ایندکس قیمت واحد)؛ موتور حسابداری `financial_date`/`source_event_type` را روی خطوط دفتر کل می‌نویسد |
+| Migration 0056 | پورت P0-0055: ستون `products.reorder_point`؛ آستانهٔ مؤثر هشدار/پیشنهاد = نقطهٔ سفارش (اگر >۰) وگرنه `min_stock`؛ سرویس محصول/گزارش/API و فیلد UI محصولات |
 | Migration 0055 | پورت P0-0052 + بخشی از P0-0051: ستون `purchase_return_items.return_tax`، تابع SQLite `baravar_mul_div_floor` در آداپتور، بازسازی دقیق مالیات برگشت خرید و فروش؛ `purchasing.Return` سهم مالیات هر قلم را ذخیره می‌کند |
 | Migration 0072 | نوع رویداد `stock.transferred` برای سند انتقال بین مکان‌ها (بدون سند حسابداری؛ ۱۳۰۱ بی‌تغییر) |
 | Migration 0071 | فاز ۲ ADR-005: ستون‌های برگشت (`returned_quantity`، `waste_returned_quantity`، `settled_returned_quantity`) در `valuation_shortfalls`؛ موتور costing از این پس فقط `valuation_*` مکان‌محور را می‌خواند/می‌نویسد |

@@ -270,6 +270,8 @@ type PurchaseSuggestion struct {
 	Name          string `json:"name"`
 	OnHand        int64  `json:"onHand"`
 	MinStock      int64  `json:"minStock"`
+	ReorderPoint  int64  `json:"reorderPoint"`
+	Threshold     int64  `json:"threshold"`
 	SuggestedQty  int64  `json:"suggestedQty"`
 	LastPrice     int64  `json:"lastPrice"`
 	SupplierID    string `json:"supplierId,omitempty"`
@@ -286,15 +288,22 @@ func (s *Service) PurchaseSuggestions(ctx context.Context) ([]PurchaseSuggestion
 	}
 	out := make([]PurchaseSuggestion, 0, len(low))
 	for _, r := range low {
-		// مقدار پیشنهادی: رساندن موجودی به دو برابر حداقل (حداقل یک عدد)
-		suggested := r.MinStock*2 - r.Quantity
+		// مقدار پیشنهادی: رساندن موجودی به دو برابر آستانهٔ مؤثر (نقطهٔ سفارش در
+		// صورت تنظیم، وگرنه حداقل موجودی)؛ حداقل یک عدد.
+		threshold := r.Threshold
+		if threshold <= 0 {
+			threshold = r.MinStock
+		}
+		suggested := threshold*2 - r.Quantity
 		if suggested < 1 {
 			suggested = 1
 		}
 		ps := PurchaseSuggestion{
 			ProductID: r.ProductID, SKU: r.SKU, Name: r.Name,
-			OnHand: r.Quantity, MinStock: r.MinStock, SuggestedQty: suggested,
-			SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+			OnHand: r.Quantity, MinStock: r.MinStock,
+			ReorderPoint: r.ReorderPoint, Threshold: r.Threshold,
+			SuggestedQty: suggested,
+			SupplierID:   r.SupplierID, SupplierName: r.SupplierName,
 			SupplierPhone: r.SupplierPhone,
 		}
 		// آخرین قیمت خرید از قلم خریدهای قبلی
@@ -365,6 +374,8 @@ type StockRow struct {
 	MainValue          int64  `json:"mainValue"`       // ارزش مکان قابل فروش (loc-main)
 	QuarantineValue    int64  `json:"quarantineValue"` // ارزش مکان قرنطینه (loc-quarantine)
 	MinStock           int64  `json:"minStock"`
+	ReorderPoint       int64  `json:"reorderPoint"`
+	Threshold          int64  `json:"threshold"`
 	BelowMin           bool   `json:"belowMin"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
 	SupplierID    string `json:"supplierId,omitempty"`
@@ -375,7 +386,7 @@ type StockRow struct {
 // StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
 func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
+		`SELECT p.id, p.sku, p.name, p.min_stock, p.reorder_point, p.cost_method,
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-main'), 0),
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-quarantine'), 0),
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-waste'), 0),
@@ -420,7 +431,7 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		var r StockRow
 		var method string
 		var avgValue, fifoValue, provisionalValue int64
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &r.ReorderPoint, &method, &r.Quantity,
 			&r.QuarantineQuantity, &r.ScrapQuantity, &r.PhysicalQuantity,
 			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue, &provisionalValue); err != nil {
 			rows.Close()
@@ -446,8 +457,14 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		if err != nil {
 			return nil, fmt.Errorf("cannot compute stock value including provisional shortfalls: %w", err)
 		}
-		// «زیر حداقل» یعنی کمتر از حداقل؛ برابر بودن با حداقل هشدار نیست
-		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
+		// آستانهٔ مؤثر: نقطهٔ سفارش در صورت تنظیم (>0)، وگرنه حداقل موجودی
+		// (پورت P0-0055). «زیر آستانه» یعنی کمتر از آستانه؛ برابر بودن هشدار نیست.
+		threshold := rr.row.MinStock
+		if rr.row.ReorderPoint > 0 {
+			threshold = rr.row.ReorderPoint
+		}
+		rr.row.Threshold = threshold
+		rr.row.BelowMin = threshold > 0 && rr.row.Quantity < threshold
 		out = append(out, rr.row)
 	}
 	// ارزش به تفکیک مکان (ADR-005): مجموع ارزش‌های مکان‌محور منهای کسری موقت
