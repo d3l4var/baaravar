@@ -19,12 +19,13 @@
 | شاخص | وضعیت شاخهٔ اصلاحات |
 |------|----------------------|
 | مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
-| Migrationها | ۵۵ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0069 است، اما شماره‌ها پیوسته نیستند |
+| Migrationها | ۵۷ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0069 است، اما شماره‌ها پیوسته نیستند |
 | Migration 0069 | کلید idempotency سطح ایجاد فاکتور خرید (`purchases.create_idempotency_key/create_request_hash`) — replay اتمیک خرید (یافتهٔ ۰۴/۲۳) |
 | Migrationهای 0045–0048 | شناسه نصب، snapshot شریک، مرز شمارش انبارگردانی و انتخاب حساب فروش |
 | Migration 0049 | پورت P0-0050: مالیات برگشت فروش (`sales_return_items.return_tax`) و درآمد بدون مالیات در گزارش‌های سود کالا/دسته/ماهانه |
 | Migration 0050 | پورت P0-0053: سهم هزینهٔ جانبی در برگشت خرید (`purchase_return_items.landed_cost_reversed`) |
-| Migrationهای 0051–0064 | بازهٔ رزروشده برای بقیهٔ port امن migrationهای شاخهٔ P0 (P0-0045 و P0-0054 جایگزین‌شده‌اند: 0067 و 0068) |
+| Migrationهای 0058–0059 | پورت P0-0058/0059: برگشت کسری موجودی (`returned_quantity`، `waste_returned_quantity`، `settled_returned_quantity`) و بازسازی `pending_valuations` با `shortfall_id`/`resolved_quantity`/`cancelled` |
+| Migrationهای 0051–0057 و 0060–0064 | بازهٔ باقی‌ماندهٔ رزرو‌شده برای بقیهٔ port امن migrationهای شاخهٔ P0 (P0-0045 و P0-0054 جایگزین‌شده‌اند: 0067 و 0068؛ 0069 افزودهٔ همین شاخه برای idempotency خرید است) |
 | Migrationهای 0065–0068 | retention و fingerprint snapshot شریک، تخصیص چک و طبقه‌بندی ۶۰۰۱ به‌عنوان هزینه؛ Draft و غیرقابل انتشار مستقل |
 | Pull Request | #11 باز و Draft؛ بدون Merge یا Release |
 | CI | run `51719237828` روی HEAD `dfb0ad8`: Go vet/gofmt، UI E2E، Desktop/Xvfb، Linux package و Gitleaks موفق؛ Race Detector در آخرین بررسی در حال اجرا بود؛ هنوز CI کامل سبز اعلام نمی‌شود |
