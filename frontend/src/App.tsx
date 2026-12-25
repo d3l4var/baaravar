@@ -47,13 +47,13 @@ const TABS: { id: Tab; label: string }[] = [
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
 
-  const [theme, setTheme] = useState<'light' | 'dark'>('light')
-  useEffect(() => {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = window.localStorage.getItem('baaravar:theme')
-      if (saved === 'light' || saved === 'dark') setTheme(saved)
-    } catch { /* Storage is optional; theme switching still works in-session. */ }
-  }, [])
+      if (saved === 'light' || saved === 'dark') return saved
+    } catch { /* Storage is optional; use the default theme. */ }
+    return 'dark'
+  })
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     document.documentElement.style.colorScheme = theme
