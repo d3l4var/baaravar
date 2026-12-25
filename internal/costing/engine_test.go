@@ -211,7 +211,7 @@ func TestCOST004MultipleShortfallsPreserveRoundingRemainder(t *testing.T) {
 
 	var actual, provisional, adjustment int64
 	if err := db.QueryRow(`
-		SELECT COALESCE(SUM(actual_total),0), COALESCE(SUM(provisional_total),0), COALESCE(SUM(adjustment_amount),0)
+		SELECT COALESCE(SUM(ss.actual_total),0), COALESCE(SUM(ss.provisional_total),0), COALESCE(SUM(ss.adjustment_amount),0)
 		  FROM shortfall_settlements ss
 		  JOIN negative_stock_shortfalls ns ON ns.id = ss.shortfall_id
 		 WHERE ns.product_id = ?`, productID).Scan(&actual, &provisional, &adjustment); err != nil {
