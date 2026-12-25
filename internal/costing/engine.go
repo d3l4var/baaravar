@@ -99,7 +99,11 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 	}
 	totalValue := r.TotalValue
 	if totalValue == 0 {
-		totalValue = r.Quantity * r.UnitCost
+		calculated, err := money.MulInt64(r.Quantity, r.UnitCost)
+		if err != nil {
+			return Settlement{}, err
+		}
+		totalValue = calculated
 	}
 	method, err := e.methodOf(ctx, tx, r.ProductID)
 	if err != nil {
@@ -177,8 +181,14 @@ func (e *Engine) addToMovingAverage(ctx context.Context, tx *sql.Tx, productID s
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("cannot read moving average: %w", err)
 	}
-	q += qtyDelta
-	v += valueDelta
+	q, err = money.AddInt64(q, qtyDelta)
+	if err != nil {
+		return err
+	}
+	v, err = money.AddInt64(v, valueDelta)
+	if err != nil {
+		return err
+	}
 	if q < 0 {
 		// کسری تسویه‌نشده باقی نمانده باشد؛ اگر ماند، ارزش منفی معنا ندارد.
 		v = 0
@@ -231,7 +241,10 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 		cost = c
 	}
 
-	newQty := q - req.Quantity
+	newQty, err := money.AddInt64(q, -req.Quantity)
+	if err != nil {
+		return Result{}, err
+	}
 	newVal := v - cost
 	if newQty < 0 {
 		newVal = 0
@@ -255,7 +268,10 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 		if err != nil {
 			return Result{}, err
 		}
-		res.Amount += prov.ProvisionalAmount
+		res.Amount, err = money.AddInt64(res.Amount, prov.ProvisionalAmount)
+		if err != nil {
+			return Result{}, err
+		}
 		res.Provisional = true
 		res.NeedsRevaluation = true
 		res.ProvisionalAmount = prov.ProvisionalAmount
@@ -364,7 +380,10 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		); err != nil {
 			return Result{}, fmt.Errorf("cannot update cost layer: %w", err)
 		}
-		cost += allocCost
+		cost, err = money.AddInt64(cost, allocCost)
+		if err != nil {
+			return Result{}, err
+		}
 		lastCost = l.unitCost
 		need -= take
 	}
@@ -463,6 +482,7 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 
 	var out Settlement
 	left := r.Quantity
+	var allocatedQuantity int64
 	now := time.Now().UTC().UnixMilli()
 	for _, s := range list {
 		if left == 0 {
@@ -477,14 +497,27 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 			take = remaining
 		}
 		// تخصیص متناسب ارزش کل قلم به مقدار تسویه‌شده (بدون خطای گردکردن)
-		actualTotal, err := money.MulDiv(totalValue, take, r.Quantity)
+		actualTotal, err := money.ProportionalDelta(totalValue, allocatedQuantity, take, r.Quantity)
 		if err != nil {
 			return Settlement{}, err
 		}
-		provisionalPortion := take * s.provUnit
-		adjustment := actualTotal - provisionalPortion
+		allocatedQuantity, err = money.AddInt64(allocatedQuantity, take)
+		if err != nil {
+			return Settlement{}, err
+		}
+		provisionalPortion, err := money.MulInt64(take, s.provUnit)
+		if err != nil {
+			return Settlement{}, err
+		}
+		adjustment, err := money.AddInt64(actualTotal, -provisionalPortion)
+		if err != nil {
+			return Settlement{}, err
+		}
 
-		newSettled := s.settled + take
+		newSettled, err := money.AddInt64(s.settled, take)
+		if err != nil {
+			return Settlement{}, err
+		}
 		status := "partial"
 		if newSettled >= s.qty {
 			status = "settled"
@@ -521,9 +554,18 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 			return Settlement{}, fmt.Errorf("cannot insert cost revaluation: %w", err)
 		}
 
-		out.SettledQuantity += take
-		out.SettledValue += actualTotal
-		out.Adjustment += adjustment
+		out.SettledQuantity, err = money.AddInt64(out.SettledQuantity, take)
+		if err != nil {
+			return Settlement{}, err
+		}
+		out.SettledValue, err = money.AddInt64(out.SettledValue, actualTotal)
+		if err != nil {
+			return Settlement{}, err
+		}
+		out.Adjustment, err = money.AddInt64(out.Adjustment, adjustment)
+		if err != nil {
+			return Settlement{}, err
+		}
 		left -= take
 	}
 	return out, nil

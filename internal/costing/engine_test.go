@@ -173,3 +173,70 @@ func TestCOST003ShortfallSettlement(t *testing.T) {
 		t.Fatalf("expected 18 units worth 1620000, got %d units worth %d", qty, value)
 	}
 }
+
+
+// COST-004: FIFO shortfalls settled by one receipt must receive cumulative
+// proportional value shares; per-row truncation must not leak value to stock.
+func TestCOST004MultipleShortfallsPreserveRoundingRemainder(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	e := costing.New(db)
+	productID := testsupport.CreateProduct(t, db, "SKU-SH-MULTI", "کالای کسری چندگانه", costing.MethodFIFO)
+
+	receive(t, db, e, recordEvent(t, db, "purchase.posted:shm1", events.EventTypePurchasePosted, "purchase", "shm1"), productID, 1, 100)
+	first := issue(t, db, e, recordEvent(t, db, "sale.posted:shm2", events.EventTypeSalePosted, "sale", "shm2"), productID, 2)
+	second := issue(t, db, e, recordEvent(t, db, "sale.posted:shm3", events.EventTypeSalePosted, "sale", "shm3"), productID, 1)
+	if !first.Provisional || first.ProvisionalAmount != 100 || !second.Provisional || second.ProvisionalAmount != 100 {
+		t.Fatalf("expected two provisional shortfalls of 100, first=%+v second=%+v", first, second)
+	}
+
+	var settlement costing.Settlement
+	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+		var err error
+		settlement, err = e.Receive(context.Background(), tx, costing.Receipt{
+			EventID: recordEvent(t, db, "purchase.posted:shm4", events.EventTypePurchasePosted, "purchase", "shm4"),
+			ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			Quantity: 3, TotalValue: 1001, SourceDocumentID: "purchase-2", SourceDocumentType: "purchase",
+		})
+		return err
+	})
+	if settlement.SettledQuantity != 2 || settlement.SettledValue != 667 || settlement.Adjustment != 467 {
+		t.Fatalf("cumulative settlement mismatch: %+v", settlement)
+	}
+
+	var actual, provisional, adjustment int64
+	if err := db.QueryRow(`
+		SELECT COALESCE(SUM(actual_total),0), COALESCE(SUM(provisional_total),0), COALESCE(SUM(adjustment_amount),0)
+		  FROM shortfall_settlements ss
+		  JOIN negative_stock_shortfalls ns ON ns.id = ss.shortfall_id
+		 WHERE ns.product_id = ?`, productID).Scan(&actual, &provisional, &adjustment); err != nil {
+		t.Fatalf("read shortfall settlements: %v", err)
+	}
+	if actual != 667 || provisional != 200 || adjustment != 467 {
+		t.Fatalf("settlement ledger mismatch: actual=%d provisional=%d adjustment=%d", actual, provisional, adjustment)
+	}
+	qty, value, err := e.StockValue(context.Background(), productID)
+	if err != nil {
+		t.Fatalf("read remaining FIFO value: %v", err)
+	}
+	if qty != 1 || value != 334 {
+		t.Fatalf("remaining FIFO stock must retain 1 unit / 334 value, got %d / %d", qty, value)
+	}
+}
+
+func TestCOST005ReceiptValueOverflowIsRejected(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	e := costing.New(db)
+	productID := testsupport.CreateProduct(t, db, "SKU-SH-OVERFLOW", "کالای سرریز", costing.MethodFIFO)
+	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+		_, err := e.Receive(context.Background(), tx, costing.Receipt{
+			EventID: recordEvent(t, db, "purchase.posted:overflow", events.EventTypePurchasePosted, "purchase", "overflow"),
+			ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			Quantity: int64(^uint64(0) >> 1), UnitCost: 2,
+			SourceDocumentID: "purchase-overflow", SourceDocumentType: "purchase",
+		})
+		if err == nil {
+			t.Fatal("overflowing quantity × unit cost must be rejected")
+		}
+		return nil
+	})
+}

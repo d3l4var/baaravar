@@ -788,7 +788,10 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 				"بهای تمام‌شده این کالا نامشخص است؛ ابتدا خرید یا موجودی اولیه ثبت کنید",
 				it.productID)
 		}
-		totalCost += costRes.Amount
+		totalCost, err = money.AddInt64(totalCost, costRes.Amount)
+		if err != nil {
+			return Result{}, err
+		}
 		if costRes.Provisional {
 			provisional = true
 		}
