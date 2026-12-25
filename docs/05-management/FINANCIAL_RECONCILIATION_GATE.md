@@ -105,6 +105,12 @@ The current costing schema and engine are product-scoped:
 
 The current location-stock test proves quantity separation only. It does not prove that quarantine and waste values reconcile independently. This is a financial-integrity blocker, not a cosmetic reporting issue. Do not solve it by filtering reports. First add a failing scenario that compares per-location quantities and values with the 1301 control balance, then design a migration and posting model that preserves historical balances and records explicit waste write-offs.
 
+> Status (2026-12-25): this section is the original audit finding kept as history. The
+> location-aware valuation contract is implemented in ADR-005 phases 1–4 (migrations
+> 0070–0072, location-only `valuation_*` engine, per-location reports and reconciliation,
+> stock-transfer document); the only ADR-005 item still open is per-location stocktake
+> (see the last paragraph of the coverage section).
+
 ## Reconciliation harness and scenario coverage (2026-12-25)
 
 - `internal/testsupport.AssertInvariants(t, db)` checks the base invariants on any test DB:
@@ -162,9 +168,13 @@ The current location-stock test proves quantity separation only. It does not pro
   - R12: cash (POS) sale 4x2000, partial return of 2 refunds 4000 from the same POS and
     recovers 2000 cost; remaining return refunds the rest, 5001 nets to 0 and remaining sold
     quantity is 0.
-- All R01–R25 scenarios now have an automated reconciliation test; FIFO-specific scenarios are
-  R05, R21, R22 and the shortfall-return suite, while other scenarios run with the default
-  moving-average method.
+- All R01–R25 scenarios now have an automated reconciliation test **and every scenario runs
+  under both costing methods** (`reconcileMethods` = moving average + FIFO macro in
+  `tests/reconcile/methods_test.go`): R01, R02, R03, R04, R06, R09, R10, R11, R12, R13,
+  R14/R15, R16, R17, R18, R19, R20, R23, R24, R25 and the purchase-return tax test are
+  subtests `moving_average`/`fifo`; R05, R07/R08, R21, R22 and the shortfall-return suite
+  are parametrised per method (R22 asserts method-specific numbers: FIFO COGS 320 with
+  returns 213+107, moving average COGS 330 with returns 220+110).
 - Playwright E2E now covers the return flow as well: the invoices page has a per-line «برگشت»
   action (quantity + quality for sales; purchase returns for payables) that calls
   `POST /api/sales/{id}/returns` / `POST /api/purchases/{id}/returns` and shows the SR- document
@@ -227,9 +237,19 @@ The current location-stock test proves quantity separation only. It does not pro
   `POST /api/stock-transfers` and showing the TR- document number with the moved value; the
   `stocktransfer.Result` JSON fields were tagged camelCase for the API. Playwright:
   «انتقال کالا بین مکان‌ها از صفحهٔ انبارگردانی» (53/53 locally on fresh demo data).
-- Still uncovered: running every R01–R25 scenario under both costing methods (quarantine/waste value separated from product-wide totals), and longer
-  randomized sequences. The cost layers, moving average, and shortfall tables remain
-  product-scoped.
+- R26: the longer randomized location-aware sequence — 60 deterministic steps per method
+  (seed 20261225) over purchase (with and without landed cost), credit sale, sales return in
+  all three qualities (`sellable`/`defective`/`unsellable`), purchase return, customer
+  receipt, main→quarantine and quarantine→main transfers, and damage write-off, asserting the
+  full invariant harness after every step; at the end it asserts
+  `balance(1301) == LocationStockValue(main) + LocationStockValue(quarantine)` and no
+  negative location quantity.
+- Still uncovered: per-location stocktake — `stocktake_items` is still product-aggregate and
+  `stocktake.Post` posts every difference to `loc-main` (ADR-005 required test-first item 6).
+  A quarantine count decrease has no costing path today (issue from `loc-quarantine` is
+  rejected, and writing quarantined goods off needs a reviewed transfer-to-waste/write-off
+  policy), so that item needs the ADR decision before implementation. The valuation layer,
+  average and shortfall tables themselves are location-scoped since 0070/0071.
 
 ## Evidence required to pass the gate
 

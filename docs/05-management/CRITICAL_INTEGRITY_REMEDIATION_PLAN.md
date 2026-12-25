@@ -198,3 +198,19 @@ The PR remains Draft. This is a staged remediation branch, not a release candida
 - Code commit: 9febb715ad524acb0e4dfb2cf583c9621d29fe80. Regression tests: 1973a49c841a464d9f862921e73bb7b76414fc53. Debug record: c663f72440f312fb117974d28678c2e7f4d41614.
 - CI runs 51721836427 (code) and 51721853910 (tests) are still in progress at the time of this note. Earlier run 51720198940 on 765c931 completed successfully across Go/race, UI E2E, Xvfb, Linux package, and Gitleaks; that run does not include the new migrator hardening.
 - The upgrade suite covers schema snapshots by migration-file count (22, 30, 38, 41, 44, 46) and validates a retained fiscal-period row, journal balance, SQLite integrity, selected ported columns, and fiscal-period startup. It does not yet prove historical subledger/value reconstruction or location-aware 1301 reconciliation.
+
+## Gate closeout — 2026-12-25 (dual-method matrix + randomized location sequence)
+
+- `tests/reconcile`: every R01–R25 scenario and the purchase-return tax test now run under
+  both costing methods (`reconcileMethods` in `methods_test.go`); R22 asserts method-specific
+  numbers (FIFO COGS 320 / returns 213+107, moving average COGS 330 / returns 220+110).
+- R26 (`long_random_location_test.go`) adds a 60-step deterministic location-aware sequence per
+  method: purchase with/without landed cost, credit sale, sales return in all three qualities,
+  purchase return, customer receipt, main↔quarantine transfers and damage write-off, with the
+  full invariant harness after every step and a final `1301 == main + quarantine` assertion.
+- The earlier note that "R01–R25, both costing methods ... remain unproven" is superseded for
+  those items: the matrix and randomized sequences are green on this branch. Still open: per-
+  location stocktake (ADR-005 item 6, needs a quarantine write-off policy decision), historical
+  upgrade fixtures for location-aware valuation, and independent restore/physical acceptance.
+- Freshest local evidence: `go build ./...`, `go vet ./...`, `gofmt -l .` clean;
+  `go test ./... -count=1` EXIT=0; fresh `migrate up` 68 files + `health-check` clean.
