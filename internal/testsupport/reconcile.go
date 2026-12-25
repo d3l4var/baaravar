@@ -99,6 +99,9 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		                   FROM receivable_allocations ra
 		                   JOIN cash_transactions ct ON ct.id = ra.cash_transaction_id
 		                  WHERE ra.receivable_id = r.id AND ct.status = 'posted'), 0)
+		     + COALESCE((SELECT SUM(ca.amount)
+		                   FROM cheque_allocations ca
+		                  WHERE ca.receivable_id = r.id AND ca.status = 'active'), 0)
 		     + COALESCE((SELECT SUM(jl.credit - jl.debit)
 		                   FROM sales_returns sr
 		                   JOIN journal_lines jl
@@ -118,6 +121,9 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		                   FROM payable_allocations pa
 		                   JOIN cash_transactions ct ON ct.id = pa.cash_transaction_id
 		                  WHERE pa.payable_id = p.id AND ct.status = 'posted'), 0)
+		     + COALESCE((SELECT SUM(ca.amount)
+		                   FROM cheque_allocations ca
+		                  WHERE ca.payable_id = p.id AND ca.status = 'active'), 0)
 		     + COALESCE((SELECT SUM(jl.debit - jl.credit)
 		                   FROM purchase_returns pr
 		                   JOIN journal_lines jl

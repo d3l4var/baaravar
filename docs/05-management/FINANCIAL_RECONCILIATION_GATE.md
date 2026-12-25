@@ -136,7 +136,16 @@ The current location-stock test proves quantity separation only. It does not pro
   - R24: fiscal close, reopen, post after reopen, re-close with invariants after each step.
   - R25: deterministic randomized mixed sequence (24 operations: purchases, credit/cash sales,
     sale/purchase returns, receipts) asserting invariants after every step.
-- Still uncovered scenarios from the matrix: R01–R04, R06, R09–R13, R16, R17, R20, R23, the
+  - R16: received cheque lifecycle — allocation to oldest receivable (1201 -> 0), collection to
+    bank (1202 cleared, bank +6000), excess 1000 as customer prepayment 2300, bounce restoring
+    receivable and reversing the prepayment.
+  - R17: issued cheque lifecycle — allocation to supplier payable (2101 -> 0), settlement from
+    bank (-4000), excess 1000 as supplier prepayment 1401.
+  - R20: damage write-off of 2 units — loc-main 5 -> 3, 5401 debit 2000, 1301 3000.
+  - R23: idempotent retries — sales and purchases replay the same document id for a repeated
+    IdempotencyKey with one stock/financial effect (purchases now store create_idempotency_key and
+    create_request_hash, migration 0069; a key with different content is rejected).
+- Still uncovered scenarios from the matrix: R01–R04, R06, R09–R13, the
   per-location valuation scenarios, and longer randomized sequences. The cost layers,
   moving average, and shortfall tables remain product-scoped (ADR-005 proposed).
 

@@ -2102,3 +2102,23 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   برگشت فروش/خرید و دریافت نقدی؛ نامتغیرها بعد از هر عملیات (موجودی منفی فقط در R21).
 - مستندات پوشش در `FINANCIAL_RECONCILIATION_GATE.md` به‌روز شد؛ باقی‌مانده: R01–R04، R06،
   R09–R13، R16، R17، R20، R23 و ارزش‌گذاری مکان‌محور.
+
+---
+
+## دور هفتادم — سناریوهای چک/ضایعات/idempotency و replay اتمیک خرید (۲۰۲۶-۱۲-۲۵)
+
+- **R16/R17** (`tests/reconcile/cheque_waste_idempotency_test.go`): چرخهٔ کامل چک دریافتی
+  (تخصیص ۶۰۰۰ به مطالبه، ۱۲۰۱=۰؛ وصول به بانک، ۱۲۰۲=۰، بانک ۶۰۰۰؛ چک مازاد ۵۰۰۰ →
+  مطالبه ۴۰۰۰ + پیش‌دریافت ۲۳۰۰=۱۰۰۰؛ برگشت → بازگشت مطالبه و معکوس پیش‌دریافت) و چک
+  پرداختی (۲۱۰۱=۰، تسویه از بانک ۴۰۰۰-، مازاد ۱۰۰۰ به ۱۴۰۱).
+- **R20**: ضایعات ۲ واحد → موجودی ۵→۳، بدهکار ۵۴۰۱=۲۰۰۰، ۱۳۰۱=۳۰۰۰.
+- **R23**: replay اتمیک خرید پیاده شد — `migrations/0069_purchase_idempotency.sql`
+  (ستون‌های `create_idempotency_key`/`create_request_hash` + ایندکس یکتا)،
+  `createDraftTx` پیش از مصرف شمارهٔ سند سند موجود را برمی‌گرداند یا برای محتوای متفاوت
+  conflict می‌دهد، و `postDraftTx` برای سند posted نتیجهٔ قبلی را replay می‌کند.
+  دو آزمون قدیمی (`TestPostPurchaseDraftTwiceRejected` و
+  `TestDuplicatePurchaseLeavesNoOrphanDraft`) به قرارداد replay به‌روز شدند.
+- **اصلاح هارنس**: تطبیق زیردفتر/حساب کنترل receivables/payables در `AssertInvariants`
+  سهم تخصیص‌های فعال چک (`cheque_allocations.status='active'`) را هم لحاظ می‌کند؛ پیش‌تر
+  پس از تخصیص چک، مغایرت کاذب ۱ گزارش می‌کرد.
+- بسته‌های purchasing/api/review/reconcile/upgrade سبز؛ مستندات پوشش دروازه به‌روز شد.

@@ -930,13 +930,6 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 	if err != nil {
 		return "", "", err
 	}
-	docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
-	if err != nil {
-		return "", "", err
-	}
-
-	purchaseID := ids.New("pur")
-	now := time.Now().UTC().UnixMilli()
 	cashAccountID := ""
 	if req.PaidTotal > 0 {
 		cashAccountID = req.CashAccountID
@@ -947,6 +940,31 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 			return "", "", err
 		}
 	}
+	// یافتهٔ ۰۴/۲۳: retry با همان کلید idempotency سند قبلی را برمی‌گرداند و
+	// کلید با محتوای متفاوت conflict می‌شود (همان قرارداد فروش در Migration 0048).
+	requestHash := purchaseDraftRequestHash(req, cashAccountID)
+	if req.IdempotencyKey != "" {
+		var existingID, existingDocNo, existingHash string
+		err := tx.QueryRowContext(ctx,
+			`SELECT id, document_no, COALESCE(create_request_hash, '') FROM purchases WHERE create_idempotency_key = ?`,
+			req.IdempotencyKey).Scan(&existingID, &existingDocNo, &existingHash)
+		if err == nil {
+			if existingHash != requestHash {
+				return "", "", domainerrors.New(domainerrors.CodeConflict,
+					"کلید تکرار درخواست خرید با محتوای متفاوت استفاده شده است")
+			}
+			return existingID, existingDocNo, nil
+		}
+		if err != sql.ErrNoRows {
+			return "", "", fmt.Errorf("cannot resolve purchase draft idempotency key: %w", err)
+		}
+	}
+	docNo, err := audit.NextDocumentNo(ctx, tx, "purchase", period.ID, "P-"+yearOf(req.FinancialDate), 6)
+	if err != nil {
+		return "", "", err
+	}
+	purchaseID := ids.New("pur")
+	now := time.Now().UTC().UnixMilli()
 	paymentStatus := "unpaid"
 	switch {
 	case totals.due == 0:
@@ -959,11 +977,12 @@ func (s *Service) createDraftTx(ctx context.Context, tx *sql.Tx, req PurchaseReq
 		 (id, document_no, business_event_id, supplier_id, financial_date, receipt_date,
 		  fiscal_period_id, subtotal, discount_total, tax_deductible, tax_nondeductible,
 		  landed_cost_total, total, paid_total, due_total, cash_account_id, invoice_status, receipt_status,
-		  payment_status, notes, created_at, updated_at)
-		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?)`,
+		  payment_status, notes, create_idempotency_key, create_request_hash, created_at, updated_at)
+		 VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, 'draft', 'pending', ?, ?, ?, ?, ?, ?)`,
 		purchaseID, docNo, req.SupplierID, req.FinancialDate, period.ID,
 		totals.subtotal, totals.discount, req.LandedCost, totals.total, req.PaidTotal, totals.due,
-		nullString(cashAccountID), paymentStatus, nullString(req.Notes), now, now,
+		nullString(cashAccountID), paymentStatus, nullString(req.Notes),
+		nullString(req.IdempotencyKey), requestHash, now, now,
 	); err != nil {
 		return "", "", fmt.Errorf("cannot insert purchase draft: %w", err)
 	}
@@ -1040,6 +1059,18 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		return Result{}, fmt.Errorf("cannot load purchase: %w", err)
 	}
 	if status != "draft" {
+		if status == "posted" {
+			var eventID string
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COALESCE(business_event_id, '') FROM purchases WHERE id = ?`, purchaseID,
+			).Scan(&eventID); err != nil {
+				return Result{}, fmt.Errorf("cannot load previously posted purchase result: %w", err)
+			}
+			return Result{
+				PurchaseID: purchaseID, DocumentNo: docNo, EventID: eventID,
+				Subtotal: subtotal, Discount: discount, Total: total, Paid: paid, Due: due,
+			}, nil
+		}
 		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeConflict,
 			"این خرید قبلاً قطعی شده است", status)
 	}
@@ -1360,6 +1391,19 @@ func payableStatus(due, paid int64) string {
 		return "partial"
 	}
 	return "open"
+}
+
+// purchaseDraftRequestHash هش محتوای درخواست خرید برای تشخیص replay از تعارض
+// کلید idempotency (فقط فیلدهای پایدار درخواست؛ بدون timestamp/شناسه تولیدی).
+func purchaseDraftRequestHash(req PurchaseRequest, cashAccountID string) string {
+	parts := []string{req.SupplierID, req.FinancialDate, fmt.Sprint(req.PaidTotal),
+		cashAccountID, fmt.Sprint(req.LandedCost), req.Notes}
+	for _, item := range req.Items {
+		parts = append(parts, item.ProductID, item.ProductUnitID,
+			fmt.Sprint(item.Quantity), fmt.Sprint(item.UnitPrice),
+			fmt.Sprint(item.LineDiscount), fmt.Sprint(item.Tax))
+	}
+	return events.HashContent(parts...)
 }
 
 func yearOf(date string) string {
