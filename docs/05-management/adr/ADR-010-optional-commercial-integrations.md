@@ -1,4 +1,4 @@
-# ADR-008: Optional Commercial Integrations and Offline Core
+# ADR-010: Optional Commercial Integrations and Offline Core
 
 | Field | Value |
 |---|---|

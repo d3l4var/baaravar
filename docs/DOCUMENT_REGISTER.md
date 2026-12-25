@@ -64,7 +64,7 @@
 | ADR-005 | تقویم شمسی در نمایش | 1.0 | تأییدشده | docs/05-management/adr/ADR-005-jalali-calendar-display.md |
 | ADR-006 | مبلغ INTEGER ریال | 1.0 | تأییدشده | docs/05-management/adr/ADR-006-integer-money-rial.md |
 | ADR-007 | رویدادمحور و Idempotency | 1.0 | تأییدشده | docs/05-management/adr/ADR-007-event-driven-idempotency.md |
-| ADR-008 | اتصال‌های تجاری اختیاری و هسته آفلاین | 1.0 | تأییدشده در سطح مرزبندی معماری؛ پیاده‌سازی در انتظار | docs/05-management/adr/ADR-008-optional-commercial-integrations.md |
+| ADR-010 | اتصال‌های تجاری اختیاری و هسته آفلاین | 1.0 | تأییدشده در سطح مرزبندی معماری؛ پیاده‌سازی در انتظار | docs/05-management/adr/ADR-010-optional-commercial-integrations.md |
 
 ## وضعیت‌های سند
 | وضعیت | تعریف |
