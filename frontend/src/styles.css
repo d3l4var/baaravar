@@ -1088,11 +1088,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
 
 /* Final geometry normalization: override legacy per-page control heights. */
-button, input:not([type="checkbox]):not([type="radio]):not([type="file"]), select, .file-btn, .amount-input, .numpad-input {
+button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, .file-btn, .amount-input, .numpad-input {
   min-height: var(--control-height);
   height: var(--control-height);
 }
-.form-grid input:not([type="checkbox]):not([type="radio]):not([type="file"]),
+.form-grid input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
 .form-grid select,.form-grid button,.form-grid .file-btn,
 .quick-customer input,.inline-label input,.inline-label select {
   min-height: var(--control-height);
