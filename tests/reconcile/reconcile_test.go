@@ -187,7 +187,7 @@ func TestScenarioPurchaseReturnsPreserveRoundingRemainders(t *testing.T) {
 			}
 			purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 				SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-				Items:      []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1004}},
+				Items:      []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1005, LineDiscount: 1}},
 				LandedCost: 1,
 			})
 			if err != nil {
