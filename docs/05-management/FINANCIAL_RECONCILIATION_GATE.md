@@ -105,6 +105,22 @@ The current costing schema and engine are product-scoped:
 
 The current location-stock test proves quantity separation only. It does not prove that quarantine and waste values reconcile independently. This is a financial-integrity blocker, not a cosmetic reporting issue. Do not solve it by filtering reports. First add a failing scenario that compares per-location quantities and values with the 1301 control balance, then design a migration and posting model that preserves historical balances and records explicit waste write-offs.
 
+## Reconciliation harness and scenario coverage (2026-12-25)
+
+- `internal/testsupport.AssertInvariants(t, db)` checks the base invariants on any test DB:
+  posted journals balanced, no non-posted journals left, trial debit == credit, cash subledger and
+  cash-to-GL reconciliation, cheque allocation consistency, `stock_balances` == Σ `stock_movements`
+  per (product, location), and product-level `StockOnHand` value == GL 1301. It returns a numeric
+  `InvariantReport` as deterministic evidence.
+- `tests/reconcile` runs scenarios and calls the harness after every step:
+  - R05 (both moving-average and FIFO, tax enabled, landed cost): purchase then partial return.
+  - R07/R08 (tax enabled): cash sale, credit sale, partial receipt.
+  - R21 partial: a sale with no cost basis is currently rejected by posting validation (no partial
+    effects remain) and succeeds once stock exists; the provisional negative-stock path of R21 is
+    NOT implemented on this branch and remains a gate blocker.
+- Still uncovered scenarios from the matrix: R01, R02–R04, R06, R09–R20, R22–R25, the
+  per-location valuation scenarios, and randomized mixed-operation sequences.
+
 ## Evidence required to pass the gate
 
 - Fresh-database test run with all migrations applied.
