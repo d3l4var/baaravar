@@ -189,14 +189,22 @@ export default function Purchases() {
         const price = Math.max(0, Math.trunc(Number((cells[2] ?? '0').replace(/[^\d.-]/g, '')) || 0))
 
         let m: ProductMatch | null = null
+        let unresolvedReason = ''
         try {
           m = await api.lookup(key)
         } catch {
           const list = await api.searchProducts(key).catch(() => [])
-          m = list.find((x) => x.sku === key) ?? list[0] ?? null
+          const exactSku = list.find((x) => x.sku === key)
+          if (exactSku) {
+            m = exactSku
+          } else if (list.length === 1) {
+            m = list[0]
+          } else if (list.length > 1) {
+            unresolvedReason = ' (چند نتیجه؛ انتخاب دستی لازم است)'
+          }
         }
         if (!m) {
-          failed.push(key)
+          failed.push(`${key}${unresolvedReason}`)
           continue
         }
         await addByMatch(m, qty, price)
@@ -205,7 +213,7 @@ export default function Purchases() {
       setMessage(
         failed.length === 0
           ? `${added} قلم از صفحه‌گسترده اضافه شد`
-          : `${added} قلم اضافه شد؛ پیدا نشد: ${failed.join('، ')}`,
+          : `${added} قلم اضافه شد؛ موارد نیازمند بررسی: ${failed.join('، ')}`,
       )
       setSheetText('')
     } finally {
