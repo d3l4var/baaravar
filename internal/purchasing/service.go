@@ -253,13 +253,13 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		stockLines := make([]inventory.Line, 0, len(req.Items))
 		for _, ri := range req.Items {
 			var productID string
-			var quantity, quantityBase, returned, returnedBase, lineTotal, lineTax int64
+			var quantity, quantityBase, returned, returnedBase, lineTotal, lineTax, landedAllocated int64
 			if err := tx.QueryRowContext(ctx,
 				`SELECT product_id, quantity, quantity_base, returned_quantity, returned_quantity_base,
-				        line_total, COALESCE(line_tax, 0)
+				        line_total, COALESCE(line_tax, 0), COALESCE(landed_cost_allocated, 0)
 				   FROM purchase_items WHERE id = ? AND purchase_id = ?`,
 				ri.PurchaseItemID, req.PurchaseID).
-				Scan(&productID, &quantity, &quantityBase, &returned, &returnedBase, &lineTotal, &lineTax); err != nil {
+				Scan(&productID, &quantity, &quantityBase, &returned, &returnedBase, &lineTotal, &lineTax, &landedAllocated); err != nil {
 				if err == sql.ErrNoRows {
 					return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
 						"قلم فاکتور خرید یافت نشد", ri.PurchaseItemID)
@@ -311,13 +311,20 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// سهم هزینهٔ جانبی این برگشت: هزینهٔ جانبی در جمع فاکتور و بدهی
+			// تأمین‌کننده منظور شده، پس برگشت باید همان سهم را هم از بدهی کم
+			// کند (وگرنه زیان ساختگی ۶۰۰۱ می‌ماند؛ Migration 0050 / P0-0053).
+			landedShare, err := proportionalShare(landedAllocated, returned, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
-				  return_quantity, return_quantity_base, return_amount, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity, return_quantity_base, return_amount, landed_cost_reversed, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
-				ri.Quantity, returnBaseQuantity, returnAmount, now); err != nil {
+				ri.Quantity, returnBaseQuantity, returnAmount, landedShare, now); err != nil {
 				return fmt.Errorf("cannot insert purchase return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
@@ -340,7 +347,15 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return err
 			}
 			returnTaxTotal += taxShare
-			returnTotal += returnAmount
+			// مبلغ فاکتور برگشتی = خالص کالا + سهم هزینهٔ جانبی
+			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
+			if err != nil {
+				return err
+			}
+			returnTotal, err = money.AddInt64(returnTotal, landedShare)
+			if err != nil {
+				return err
+			}
 			removedTotal += issue.Amount
 		}
 
@@ -1340,6 +1355,28 @@ func yearOf(date string) string {
 		return date[:4]
 	}
 	return date
+}
+
+// proportionalShare سهم تجمعی این برگشت از یک مبلغ کل را بدون خطای گردکردن
+// برمی‌گرداند: سهم تا مقدار برگشت‌شدهٔ جدید منهای سهم تا مقدار قبلی.
+func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
+	}
+	newReturned, err := money.AddInt64(alreadyReturned, returning)
+	if err != nil {
+		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
+	}
+	upTo, err := money.MulDiv(total, newReturned, quantity)
+	if err != nil {
+		return 0, err
+	}
+	before, err := money.MulDiv(total, alreadyReturned, quantity)
+	if err != nil {
+		return 0, err
+	}
+	return upTo - before, nil
 }
 
 func nullString(s string) any {
