@@ -149,11 +149,88 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 
 // SetCount مقدار شمارش‌شدهٔ یک کالا را در پیش‌نویس ثبت می‌کند.
 func (s *Service) SetCount(ctx context.Context, takeID, productID string, counted int64) error {
+	return s.SetCountAndUnitCost(ctx, takeID, productID, counted, nil)
+}
+
+// SetCountAndUnitCost مقدار فیزیکی و بهای اختیاری آن را در یک تراکنش ثبت می‌کند.
+// این کار مانع قطعی‌شدن شمارش بین ثبت مقدار و بهای آن می‌شود.
+func (s *Service) SetCountAndUnitCost(ctx context.Context, takeID, productID string, counted int64, unitCost *int64) error {
 	if counted < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار شمارش‌شده نمی‌تواند منفی باشد")
 	}
+	if unitCost != nil && *unitCost < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin stocktake count update: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := requireDraftStocktake(ctx, tx, takeID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE stocktake_items
+		    SET counted_qty = ?, counted_at = ?,
+		        counted_movement_seq = (SELECT COALESCE(MAX(rowid), 0) FROM stock_movements WHERE product_id = ?),
+		        unit_cost = CASE WHEN ? IS NULL THEN unit_cost ELSE ? END
+		  WHERE stocktake_id = ? AND product_id = ?`,
+		counted, time.Now().UTC().UnixMilli(), productID, nullableInt64(unitCost), nullableInt64(unitCost),
+		takeID, productID)
+	if err != nil {
+		return fmt.Errorf("cannot update stocktake count: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("cannot verify stocktake count update: %w", err)
+	}
+	if n != 1 {
+		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+			"این کالا در سند شمارش نیست", productID)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit stocktake count: %w", err)
+	}
+	return nil
+}
+
+// SetUnitCost بهای واحد سطر را فقط در پیش‌نویس ثبت می‌کند.
+func (s *Service) SetUnitCost(ctx context.Context, takeID, productID string, cost int64) error {
+	if cost < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin stocktake unit-cost update: %w", err)
+	}
+	defer tx.Rollback()
+	if err := requireDraftStocktake(ctx, tx, takeID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE stocktake_items SET unit_cost = ? WHERE stocktake_id = ? AND product_id = ?`,
+		cost, takeID, productID)
+	if err != nil {
+		return fmt.Errorf("cannot update unit cost: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("cannot verify unit-cost update: %w", err)
+	}
+	if n != 1 {
+		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+			"این کالا در سند شمارش نیست", productID)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit unit-cost update: %w", err)
+	}
+	return nil
+}
+
+func requireDraftStocktake(ctx context.Context, tx *sql.Tx, takeID string) error {
 	var status string
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
 		if err == sql.ErrNoRows {
 			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
@@ -164,34 +241,14 @@ func (s *Service) SetCount(ctx context.Context, takeID, productID string, counte
 		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
 			"شمارش قطعی‌شده قابل ویرایش نیست", status)
 	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items
-		    SET counted_qty = ?, counted_at = ?,
-		        counted_movement_seq = (SELECT COALESCE(MAX(rowid), 0) FROM stock_movements WHERE product_id = ?)
-		  WHERE stocktake_id = ? AND product_id = ?`,
-		counted, time.Now().UTC().UnixMilli(), productID, takeID, productID)
-	if err != nil {
-		return fmt.Errorf("cannot update count: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
-			"این کالا در سند شمارش نیست", productID)
-	}
 	return nil
 }
 
-// SetUnitCost بهای واحد سطر را برای کالاهای بدون سابقهٔ خرید ثبت می‌کند.
-func (s *Service) SetUnitCost(ctx context.Context, takeID, productID string, cost int64) error {
-	if cost < 0 {
-		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
+func nullableInt64(value *int64) any {
+	if value == nil {
+		return nil
 	}
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET unit_cost = ? WHERE stocktake_id = ? AND product_id = ?`,
-		cost, takeID, productID)
-	if err != nil {
-		return fmt.Errorf("cannot update unit cost: %w", err)
-	}
-	return nil
+	return *value
 }
 
 // Detail سند شمارش را با اقلام برمی‌گرداند.
