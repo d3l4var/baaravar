@@ -489,6 +489,7 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 	}
 	rows.Close()
 
+	now := time.Now().UTC().UnixMilli()
 	var out Settlement
 	left := r.Quantity
 	var allocatedQuantity int64
@@ -734,7 +735,6 @@ func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, sale
 	rows.Close()
 
 	left := quantity
-	now := time.Now().UTC().UnixMilli()
 	for _, s := range list {
 		if left == 0 {
 			break
