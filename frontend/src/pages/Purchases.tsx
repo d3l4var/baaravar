@@ -92,9 +92,17 @@ export default function Purchases() {
       try {
         m = await api.lookup(code)
       } catch {
-        const list = sugg.length > 0 ? sugg : await api.searchProducts(code)
-        if (!list || list.length === 0) throw new Error('کالایی با این بارکد یا نام یافت نشد')
-        m = list[0]
+        // جست‌وجوی متنی فقط پیشنهاد می‌دهد؛ انتخاب خودکار اولین نتیجه برای خرید ایمن نیست.
+        const list = await api.searchProducts(code)
+        if (!Array.isArray(list) || list.length === 0) {
+          throw new Error('کالایی با این بارکد یا نام یافت نشد')
+        }
+        setBarcode(code)
+        setSugg(list)
+        setSuggOpen(true)
+        setError(null)
+        setMessage('تطبیق دقیق پیدا نشد؛ برای افزودن کالا یکی از پیشنهادها را انتخاب کنید.')
+        return
       }
       await addByMatch(m)
     } catch (err) {
