@@ -1,9 +1,9 @@
 # Critical Integrity Remediation Plan
 
 Status: active audit and remediation
-Base: `main` at `3569c2518197d3ea0fb5a8c6886266342dc039ab`
+Base: `main` at `33268873fc207acbd7aa94f58a0b0133a91f095d`
 Working branch: `fix/critical-integrity-remediation`
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-25
 
 ## Scope and rules
 
@@ -15,6 +15,22 @@ The audit distinguishes:
 - **Verified**: supported by inspected source. **Claimed** means the P0 PR description or tests claim coverage but the behavior still requires independent regression validation.
 
 No production data, migration history, or main branch is to be rewritten. All remediation is developed on this branch and proposed through a Draft PR. Do not merge without owner approval and green CI plus upgrade/restore acceptance.
+
+## Audit refresh — 2026-12-25 (current-branch source review)
+
+This section supersedes any older statement below that describes the current remediation branch or its latest CI state. The numbered finding register's **Main assessment** remains a historical source review against the earlier baseline and is not a fresh audit of every current-main commit.
+
+- Current branch: `fix/critical-integrity-remediation`, HEAD `dfb0ad895ea292092274882da567450496d75c41`; PR #11 remains open/Draft. Current main baseline: `33268873fc207acbd7aa94f58a0b0133a91f095d`. Compare reports 217 commits ahead and 2 behind. No merge or release.
+- The separate P0 branch/PR #5 remains divergent (190 commits ahead, 13 behind current main) and must not be merged directly. Its migration range still requires dependency-ordered porting.
+- Re-review of the current branch confirms the local API browser boundary is applied by the CLI: Host/Origin and cross-site checks, JSON content-type checks for body-bearing mutations, and token + TLS + explicit public-host requirements for non-loopback binding. The embedded desktop handler is intentionally local and does not use the network boundary.
+- Backup scheduling now recovers the latest valid backup timestamp from the backup directory; the previous "interval resets on every process start" finding is no longer an accurate description of this branch.
+- Stocktake posting now uses movement-sequence boundaries. A further defect was found and fixed on 2026-12-25: count quantity and its optional unit cost are now saved atomically; unit-cost edits are rejected after posting. See DEBUG_REPORT round 64 and commits 410008a, 22dbdd2, ab6868d, dfb0ad8.
+- Migration 0040 remains marked `migrate:no-transaction`, but the current runner detects foreign-key rebuilds, pins one SQLite connection, performs the rebuild plus migration-ledger insert in one transaction, and restores/verifies foreign-key enforcement. The marker alone is not evidence that the migration remains non-atomic.
+- Release workflow now uses Go 1.27.5, runs validation before packaging/publishing, pins actions by full SHA, and grants release write permission only to the publisher job.
+- Partner snapshot retention/fingerprint work is present in migrations 0065/0066. Migration inventory currently contains 54 files through 0068; 0051–0064 remain intentionally reserved for dependency-ordered P0 ports. Do not publish this branch as a migration baseline until the final sequence and upgrades are tested.
+- CI run 51719237828 on HEAD dfb0ad8: Go vet and gofmt passed; UI build/E2E, desktop/Xvfb, Linux package and Gitleaks passed; Race Detector remained in progress at the last check. No full-green claim.
+- Confirmed financial blocker remains: costing layers and moving-average valuation are product-scoped, not location-scoped. The location test currently proves quantities and the aggregate 1301 amount, not independent values for sellable, quarantine and waste locations. The reconciliation gate remains blocking.
+- The repository has a critical accounting scenario for negative inventory with moving average and a substantial review suite, but the full R01–R25 matrix, both costing methods across all applicable scenarios, historical upgrade coverage and independent restore acceptance are not yet evidenced on this branch.
 
 ## Executive findings
 
