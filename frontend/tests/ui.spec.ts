@@ -1154,7 +1154,7 @@ test('چیدمان داشبورد و صندوق فروش در اندازه‌ه�
   await page.getByRole('button', { name: 'فروش', exact: true }).click()
   for (const viewport of viewports) {
     await page.setViewportSize(viewport)
-    await expect(page.getByRole('heading', { name: 'فروش' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /فروش سریع/ })).toBeVisible()
     const salesWidth = await page.evaluate(() => ({
       viewport: document.documentElement.clientWidth,
       document: document.documentElement.scrollWidth,
