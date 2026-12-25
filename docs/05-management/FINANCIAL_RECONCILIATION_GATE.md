@@ -122,3 +122,8 @@ Until every required scenario passes with reproducible evidence:
 - do not merge, tag, publish, or migrate operational data;
 - do not start new features or optional integrations;
 - do not describe the accounting engine as production-ready.
+
+
+## Architecture decision record
+
+The proposed location-aware valuation contract is documented in [ADR-005](adr/ADR-005-location-aware-inventory-valuation.md). It defines location-scoped FIFO/average valuation, transfers, returns, waste write-offs, stocktake, and safe historical reconstruction. It is a proposal only; implementation and migration remain blocked until the test-first scenarios and historical replay can prove exact reconciliation. A blind default-location backfill is explicitly prohibited.
