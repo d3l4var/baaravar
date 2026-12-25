@@ -172,3 +172,12 @@ This branch is based on current main and now contains source changes and regress
 - No merge or release has been performed.
 
 The PR remains Draft. This is a staged remediation branch, not a release candidate.
+
+## Audit refresh — 2026-12-25 (follow-up)
+
+- Branch advanced with the location-aware valuation ADR and settings hardening ported from current main. Current commits include `e4082f3` (explicit editable system-key allowlist), `765c931` (regression coverage), `7577f83` (ADR-005), and `c49e380` (reconciliation-gate link). Re-read PR #11 before relying on this note for the exact latest HEAD.
+- The two commits missing from the branch were `ae9d3be` and `3326887`, both the same settings guard fix (the second is a merge commit). Their effective change was ported as a focused code/test change; the branch remains graph-diverged and is not declared synchronized with main.
+- Settings audit found the branch allowed changing any system setting other than `general/installation_id`. It now reads `is_system` and rejects all system keys outside the explicit approved list; regression coverage includes `general/currency` and an unknown future system key. CI for this new HEAD is pending/in progress; no test-pass claim is made yet.
+- Costing call-site review confirms the location omission is systemic: sales issue and returns, purchase receipt and purchase returns, and stock adjustments call the product-scoped engine without location. The current stocktake snapshot and adjustment are also product-aggregate and force differences into `loc-main`.
+- ADR-005 proposes the required product+location valuation contract and a fail-closed historical migration. It is not implemented. Do not add a default `loc-main` to historical valuation rows; that would misclassify quarantine/waste value.
+- The financial reconciliation gate remains blocking. R01–R25, both costing methods, location-level valuation, historical upgrades, and restore acceptance remain unproven.
