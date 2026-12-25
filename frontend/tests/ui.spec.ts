@@ -1127,3 +1127,41 @@ test('صفحه از URL باز می‌شود و پیمایش مرورگر وضع
   await page.reload()
   await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
 })
+
+test('چیدمان داشبورد و صندوق فروش در اندازه‌های دسکتاپ، تبلت و موبایل از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
+  const viewports = [
+    { width: 1366, height: 768 },
+    { width: 1280, height: 720 },
+    { width: 1024, height: 768 },
+    { width: 390, height: 844 },
+  ]
+
+  await page.goto('/')
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    await expect(page.locator('.topbar')).toBeVisible()
+    await expect(page.locator('nav.tabs')).toBeVisible()
+    const dashboardWidth = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }))
+    expect(
+      dashboardWidth.document,
+      `dashboard horizontal overflow at ${viewport.width}px: ${JSON.stringify(dashboardWidth)}`,
+    ).toBeLessThanOrEqual(dashboardWidth.viewport + 1)
+  }
+
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    await expect(page.getByRole('heading', { name: 'فروش' })).toBeVisible()
+    const salesWidth = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }))
+    expect(
+      salesWidth.document,
+      `sales horizontal overflow at ${viewport.width}px: ${JSON.stringify(salesWidth)}`,
+    ).toBeLessThanOrEqual(salesWidth.viewport + 1)
+  }
+})
