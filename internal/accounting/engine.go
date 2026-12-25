@@ -227,6 +227,12 @@ func (e *Engine) PostLines(ctx context.Context, tx *sql.Tx, req PostLinesRequest
 	if req.FinancialDate == "" {
 		return "", domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
 	}
+	// سند بدون خط نباید ثبت شود: ۰=۰ کنترل توازن را رد می‌کند و سند خالی
+	// قطعی می‌سازد (Post این محافظ را دارد؛ PostLines هم باید داشته باشد).
+	if len(req.Lines) == 0 {
+		return "", domainerrors.New(domainerrors.CodeValidationFailed,
+			"سند بدون خط قابل ثبت نیست")
+	}
 	period, err := e.resolvePeriod(ctx, tx, PostRequest{
 		PeriodID: req.PeriodID, FinancialDate: req.FinancialDate,
 	})

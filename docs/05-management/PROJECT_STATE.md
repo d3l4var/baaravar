@@ -43,6 +43,8 @@
 | دروازهٔ تطبیق — باقی‌مانده | انبارگردانی مکان‌محور و backfill با سابقهٔ قرنطینه کامل شد (`TestLocationScopedStocktake`، `TestStockAdjustmentLocationPolicy`، `TestLocationBackfillWithQuarantineHistory`)؛ R-12 با بنچمارک ۱۰k کالا/۵۰k سند روی میزبان ۴GB ثبت شد؛ باقی‌ماندهٔ واقعی: پذیرش فیزیکی (restore، بارکدخوان، ویندوز واقعی) |
 | مرز ماژولی H6/B5 | `costing.CostMethodProvider` تعریف شد؛ `products.NewCostMethodProvider(db)` پیاده‌سازی می‌کند و sales/purchasing/stockadj/stocktransfer و `cmd/baravar` آن را با `costing.NewWithProvider` تزریق می‌کنند؛ `costing.New(db)` فقط fallback آزمون‌ها/ابزارهاست؛ آزمون `TestCOST007CostMethodProviderInjection` |
 | ابزار مقیاس R-12 | `scripts/benchmark` — ساخت پایگاه تازه، Migration، ۱۰٬۰۰۰ کالا و ۵۰٬۰۰۰ سند واقعی (۱۰٬۰۰۰ خرید + ۴۰٬۰۰۰ فروش نقدی) با آمار زمان ثبت (میانگین/p50/p95/بیشینه)، گزارش موجودی، حجم پایگاه و حافظه |
+| پوشش واحد هسته | `internal/accounting` از ۵۴٫۷٪ به **۸۹٫۶٪** (آزمون‌های ACC-010..014: PostLines، resolvePeriod، منابع مبلغ، Override، بُعد، مبلغ منفی، asOf) و `internal/api` از ۵۵٫۹٪ به **۷۲٫۹٪** (۹ آزمون مسیرهای محصول/انبارگردانی/انتقال/سند اصلاحی/دوره/چک/صندوق/طرف‌حساب/گزارش‌ها/پیش‌نویس) |
+| رفع نقص PostLines | سند بدون خط از مسیر `PostLines` دیگر ثبت نمی‌شود (قبلاً ۰=۰ کنترل توازن را رد می‌کرد و سند خالی قطعی می‌ساخت)؛ محافظ مثل `Post` اضافه شد + آزمون ACC-011 |
 | پذیرش | تست سخت‌افزار واقعی، بارکدخوان، restore پس از قطع برق و مغایرت‌گیری بانکی باقی است |
 
 **گیت مهاجرت:** چون migration runner فایل‌های معوق را بر اساس شماره مرتب می‌کند، فایل‌های 0065–0068
