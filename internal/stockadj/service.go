@@ -137,6 +137,23 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 	if location == "" {
 		location = "loc-main"
 	}
+	// تعدیل انبار فقط در مکان‌های دارایی (فروش‌پذیر یا قرنطینه) مجاز است؛
+	// loc-waste دارایی نیست و ارزش موجودی ندارد (ADR-005).
+	var locationType string
+	var locationActive int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT location_type, is_active FROM stock_locations WHERE id = ?`, location).
+		Scan(&locationType, &locationActive); err != nil {
+		if err == sql.ErrNoRows {
+			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"مکان انبار یافت نشد", location)
+		}
+		return Result{}, fmt.Errorf("cannot validate stock location: %w", err)
+	}
+	if locationActive == 0 || locationType == "waste" {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"تعدیل انبار فقط در مکان‌های دارایی (انبار اصلی یا قرنطینه) مجاز است", location)
+	}
 
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 	if err != nil {
@@ -195,7 +212,9 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 			return Result{}, err
 		}
 	} else {
-		issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
+		// خروج (کسری/ضایعات) از همان مکان حرکت: WriteOff خروج از قرنطینه را هم
+		// مجاز می‌کند چون فروش نیست و ارزش همان مکان به ۵۴۰۱ منتقل می‌شود.
+		issue, err := s.cost.WriteOff(ctx, tx, costing.IssueRequest{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
 			LocationID:         location,

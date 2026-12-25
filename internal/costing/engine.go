@@ -173,7 +173,24 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 }
 
 // Issue بهای تمام‌شده خروج کالا را از مکان اعلام‌شده محاسبه و تخصیص‌ها را ثبت می‌کند.
+// خروج از loc-quarantine برای فروش مجاز نیست؛ برای حذف/کسری کالای قرنطینه از WriteOff استفاده کنید.
 func (e *Engine) Issue(ctx context.Context, tx *sql.Tx, req IssueRequest) (Result, error) {
+	return e.issue(ctx, tx, req, false)
+}
+
+// WriteOff خروج کالای کنارگذاشته‌شده (کسری انبارگردانی، خسارت، ضایعات) را از
+// مکان دارایی اعلام‌شده (انبار اصلی یا قرنطینه) با همان بهای دفتری آن مکان
+// محاسبه می‌کند. برخلاف Issue، خروج از قرنطینه مجاز است چون فروش نیست و ارزش
+// همان مکان به هزینه (۵۴۰۱) منتقل می‌شود؛ خروج از loc-waste (غیردارایی) رد می‌شود.
+func (e *Engine) WriteOff(ctx context.Context, tx *sql.Tx, req IssueRequest) (Result, error) {
+	if req.LocationID == LocationWaste {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"خروج کالا از مکان ضایعات مجاز نیست؛ ضایعات ارزش موجودی ندارد")
+	}
+	return e.issue(ctx, tx, req, true)
+}
+
+func (e *Engine) issue(ctx context.Context, tx *sql.Tx, req IssueRequest, allowQuarantine bool) (Result, error) {
 	if req.Quantity <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مقدار خروج کالا باید مثبت باشد")
@@ -181,7 +198,7 @@ func (e *Engine) Issue(ctx context.Context, tx *sql.Tx, req IssueRequest) (Resul
 	if err := requireLocation(ctx, tx, req.LocationID); err != nil {
 		return Result{}, err
 	}
-	if req.LocationID == LocationQuarantine {
+	if !allowQuarantine && req.LocationID == LocationQuarantine {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"خروج کالا از مکان قرنطینه مجاز نیست؛ قرنطینه فقط با انتقال/تعیین وضعیت جابه‌جا می‌شود")
 	}

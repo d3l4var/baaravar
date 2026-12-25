@@ -2451,3 +2451,37 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   **۶۸ فایل** بدون خطا و `health-check` بدون هشدار (Triggerهای فعال: ۲۶، ارزش انبار =
   ۱۳۰۱، اسناد متوازن)؛ `tests/reconcile` = **۴۰** تابع آزمون، کل Go = **۳۴۳** تابع در
   **۱۱۲** فایل آزمون.
+
+---
+
+## دور هشتاد‌وهفتم — انبارگردانی مکان‌محور (ADR-005 قلم ۶) + WriteOff قرنطینه (۲۰۲۶-۱۲-۲۵)
+
+- **Migration 0073 (`0073_location_aware_stocktake.sql`)**: بازسازی `stocktake_items` با
+  `stock_location_id` (FK به `stock_locations`، پیش‌فرض `loc-main`) و
+  `UNIQUE(stocktake_id, product_id, stock_location_id)`؛ ردیف‌های تاریخی به `loc-main` کپی
+  شدند؛ ایندکس `(stocktake_id, stock_location_id)`. ارتقای پایگاه ۶۸→۶۹ و نصب تازه (۶۹
+  فایل) اجرا و `health-check` پاک.
+- **`internal/costing`**: `Engine.WriteOff` (هم‌پیاده با `Issue` از طریق `issue(..., true)`)
+  خروج کسری/خسارت از `loc-quarantine` را با همان ارزش دفتری آن مکان مجاز می‌کند و
+  `loc-waste` را رد می‌کند؛ `Issue` همچنان قرنطینه را برای فروش رد می‌کند.
+- **`internal/stockadj`**: اعتبارسنجی مکان (فعال و غیر `waste`) برای هر تعدیل؛ خروج‌ها از
+  `WriteOff` استفاده می‌کنند.
+- **`internal/stocktake`**: عکس فوری به تفکیک (کالا، مکان دارایی) — همهٔ کالاهای فعال در
+  `loc-main` + کالاهای دارای موجودی غیرصفر در `loc-quarantine` — با مرز گردش
+  (`snapshot/counted_movement_seq`) جدا برای هر جفت؛ `SetCountAndUnitCostAt`/`SetUnitCostAt`
+  (امضاهای قبلی با پیش‌فرض `loc-main` سازگار ماندند)؛ `Post` مغایرت هر سطر را به همان مکان
+  ثبت می‌کند؛ `Detail`/`List` انتظار لحظهٔ شمارش را مکان‌محور محاسبه می‌کنند؛ `Item` حالا
+  `locationId`/`locationName` دارد.
+- **API/UI**: payload `PUT /api/stocktakes/{id}/items` فیلد اختیاری `locationId`؛ جدول
+  انبارگردانی ستون «مکان» دارد و `locationId` هر سطر را می‌فرستد؛ `npm run build`
+  (tsc + vite) سبز.
+- **آزمون‌ها**: `TestLocationScopedStocktake` (main 7→5 و quarantine 2→1 با فروش هم‌زمان
+  فقط در main؛ ۱۳۰۱ = ۶۰۰۰، ۵۴۰۱ = ۲۰۰۰؛ شمارش دوم اضافه‌شمارش قرنطینه +۱@۱۰۰۰ → ۱۳۰۱ =
+  ۸۰۰۰، ۵۴۰۱ = ۱۰۰۰)، `TestStockAdjustmentLocationPolicy` (خسارت قرنطینه مجاز؛ هر تعدیل
+  در `loc-waste` رد) در `tests/reconcile/location_stocktake_test.go` تحت هر دو روش، و
+  `TestStocktakeLocationAwareAPI` در `internal/api/stocktake_location_test.go`.
+- **مستندات**: ADR-005 (وضعیت: همهٔ اقلام ۱–۸ پوشش داده شد)، `ADR005_IMPLEMENTATION_PLAN`،
+  `FINANCIAL_RECONCILIATION_GATE`، `CRITICAL_INTEGRITY_REMEDIATION_PLAN` و `PROJECT_STATE`
+  (۶۹ Migration، آخرین 0073) به‌روز شد.
+- **مرور کامل**: `go build ./...`، `go vet ./...`، `gofmt -l .` تمیز؛
+  `go test ./... -count=1` = **EXIT=0**؛ کل Go = **۳۴۶** تابع آزمون در **۱۱۴** فایل.

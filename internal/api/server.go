@@ -670,9 +670,10 @@ func (s *Server) handleStocktakeDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSetCount(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		ProductID string `json:"productId"`
-		Counted   int64  `json:"counted"`
-		UnitCost  int64  `json:"unitCost"`
+		ProductID  string `json:"productId"`
+		LocationID string `json:"locationId"`
+		Counted    int64  `json:"counted"`
+		UnitCost   int64  `json:"unitCost"`
 	}
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -681,7 +682,8 @@ func (s *Server) handleSetCount(w http.ResponseWriter, r *http.Request) {
 	if payload.UnitCost != 0 {
 		unitCost = &payload.UnitCost
 	}
-	if err := s.take.SetCountAndUnitCost(r.Context(), r.PathValue("id"), payload.ProductID, payload.Counted, unitCost); err != nil {
+	if err := s.take.SetCountAndUnitCostAt(r.Context(), r.PathValue("id"), payload.ProductID,
+		payload.LocationID, payload.Counted, unitCost); err != nil {
 		writeDomainError(w, err)
 		return
 	}

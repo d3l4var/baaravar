@@ -214,3 +214,24 @@ The PR remains Draft. This is a staged remediation branch, not a release candida
   upgrade fixtures for location-aware valuation, and independent restore/physical acceptance.
 - Freshest local evidence: `go build ./...`, `go vet ./...`, `gofmt -l .` clean;
   `go test ./... -count=1` EXIT=0; fresh `migrate up` 68 files + `health-check` clean.
+
+## Gate closeout — 2026-12-25 (location-aware stocktake, ADR-005 item 6)
+
+- Migration 0073 rebuilds `stocktake_items` with `stock_location_id` and
+  `UNIQUE(stocktake_id, product_id, stock_location_id)`; historical rows copy as `loc-main`.
+- `internal/stocktake`: snapshot per (product, asset location) — every active product at
+  `loc-main` plus products with non-zero quarantine stock — with a per-pair movement
+  boundary; `SetCountAndUnitCostAt`/`SetUnitCostAt` (old signatures default to `loc-main`);
+  `Post` posts each difference to its own location; Detail/List compute expected-at-count
+  per location. API payload accepts `locationId`; UI stocktake table shows the location
+  column and sends `locationId` per row.
+- `internal/costing`: new `WriteOff` (shared implementation with `Issue`) allows damage/
+  shrinkage from `loc-quarantine` (carrying value of that location → 5401) and rejects
+  `loc-waste`; `Issue` still rejects quarantine so sales cannot consume it.
+- `internal/stockadj`: validates the location is active and not `waste` for every adjustment;
+  non-inbound adjustments use `WriteOff`.
+- Evidence: `TestLocationScopedStocktake`, `TestStockAdjustmentLocationPolicy`
+  (`tests/reconcile/location_stocktake_test.go`, both costing methods),
+  `TestStocktakeLocationAwareAPI` (`internal/api/stocktake_location_test.go`).
+- Remaining gate items: historical-upgrade fixtures carrying quarantine/waste history through
+  the 0070 backfill, and physical acceptance (restore, USB scanner, low-spec device).

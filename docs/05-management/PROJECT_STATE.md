@@ -19,12 +19,13 @@
 | شاخص | وضعیت شاخهٔ اصلاحات |
 |------|----------------------|
 | مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
-| Migrationها | ۶۸ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0072 است، اما شماره‌ها پیوسته نیستند |
+| Migrationها | ۶۹ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0073 است، اما شماره‌ها پیوسته نیستند |
 | Migrationهای 0051–0054 | پورت P0-0046..0049 (ایندکس‌های عملکردی، denormalize خطوط دفتر کل، ایندکس‌های پوشا، ایندکس قیمت واحد)؛ موتور حسابداری `financial_date`/`source_event_type` را روی خطوط دفتر کل می‌نویسد |
 | Migration 0060 | پورت P0-0057: سند اصلاحی دستی (`journal.adjustment`، سند مبدأ `journal_entry`)؛ سرویس `internal/journal` با idempotency، محدودیت حساب‌های زیردفتر و audit؛ API و پنل گزارش‌ها |
 | Migration 0057 | پورت P0-0056: تنظیم `ui/currency_display` (ریال/تومان)؛ نمایش مبالغ در UI با `rial()` و `setCurrencyDisplay`؛ استثنای فهرست‌شده در `editableSystemKeys` با اعتبارسنجی rial/toman |
 | Migration 0056 | پورت P0-0055: ستون `products.reorder_point`؛ آستانهٔ مؤثر هشدار/پیشنهاد = نقطهٔ سفارش (اگر >۰) وگرنه `min_stock`؛ سرویس محصول/گزارش/API و فیلد UI محصولات |
 | Migration 0055 | پورت P0-0052 + بخشی از P0-0051: ستون `purchase_return_items.return_tax`، تابع SQLite `baravar_mul_div_floor` در آداپتور، بازسازی دقیق مالیات برگشت خرید و فروش؛ `purchasing.Return` سهم مالیات هر قلم را ذخیره می‌کند |
+| Migration 0073 | انبارگردانی مکان‌محور (ADR-005 قلم ۶): `stocktake_items` با کلید `(stocktake_id, product_id, stock_location_id)`؛ عکس فوری/شمارش/مغایرت هر مکان جداست؛ `costing.WriteOff` خروج قرنطینه را مجاز می‌کند (ارزش همان مکان → ۵۴۰۱) و `stockadj` هر تعدیل در `loc-waste` را رد می‌کند |
 | Migration 0072 | نوع رویداد `stock.transferred` برای سند انتقال بین مکان‌ها (بدون سند حسابداری؛ ۱۳۰۱ بی‌تغییر) |
 | Migration 0071 | فاز ۲ ADR-005: ستون‌های برگشت (`returned_quantity`، `waste_returned_quantity`، `settled_returned_quantity`) در `valuation_shortfalls`؛ موتور costing از این پس فقط `valuation_*` مکان‌محور را می‌خواند/می‌نویسد |
 | Migration 0070 | فاز ۱ ADR-005: جدول‌های `valuation_layers/allocations/averages/shortfalls/settlements/pending/revaluations` مکان‌دار + `location_valuation_migration_report`؛ پرکردن با `costing.BackfillLocationValuation` و `scripts/backfill-location-valuation` |
@@ -39,7 +40,7 @@
 | CI | run `51719237828` روی HEAD `dfb0ad8`: Go vet/gofmt، UI E2E، Desktop/Xvfb، Linux package و Gitleaks موفق؛ Race Detector در آخرین بررسی در حال اجرا بود؛ هنوز CI کامل سبز اعلام نمی‌شود |
 | دروازهٔ تطبیق — ماتریس دو روش | همهٔ سناریوهای R01–R25 و آزمون مالیات برگشت خرید تحت هر دو روش (میانگین موزون و FIFO) اجرا می‌شوند (`reconcileMethods` در `tests/reconcile/methods_test.go`)؛ R22 اعداد مخصوص هر روش را می‌سنجد (FIFO: ۳۲۰ با برگشت ۲۱۳+۱۰۷؛ میانگین: ۳۳۰ با برگشت ۲۲۰+۱۱۰) |
 | دروازهٔ تطبیق — توالی تصادفی بلند | R26: ۶۰ گام قطعی مکان‌محور در هر روش (خرید با/بدون هزینهٔ جانبی، فروش نسیه، برگشت با سه کیفیت، برگشت خرید، دریافت وجه، انتقال main↔quarantine، خسارت) با `AssertInvariants` پس از هر گام و تطبیق ۱۳۰۱ با جمع ارزش مکان‌ها در پایان |
-| دروازهٔ تطبیق — باقی‌مانده | فقط انبارگردانی مکان‌محور (قلم ۶ ADR-005): `stocktake_items` هنوز کالا-محور است و مغایرت‌ها به `loc-main` ثبت می‌شوند؛ کاهش شمارش قرنطینه مسیر هزینه‌ای ندارد (صدور از `loc-quarantine` رد می‌شود و نیازمند تصمیم سیاست انتقال-به-ضایعات/حذف است) |
+| دروازهٔ تطبیق — باقی‌مانده | انبارگردانی مکان‌محور کامل شد (Migration 0073 + `TestLocationScopedStocktake` + `TestStockAdjustmentLocationPolicy`)؛ باقی‌ماندهٔ واقعی: fixture ارتقای تاریخی با سابقهٔ قرنطینه/ضایعات از backfill 0070 و پذیرش فیزیکی (restore، بارکدخوان، دستگاه ضعیف) |
 | پذیرش | تست سخت‌افزار واقعی، بارکدخوان، restore پس از قطع برق و مغایرت‌گیری بانکی باقی است |
 
 **گیت مهاجرت:** چون migration runner فایل‌های معوق را بر اساس شماره مرتب می‌کند، فایل‌های 0065–0068

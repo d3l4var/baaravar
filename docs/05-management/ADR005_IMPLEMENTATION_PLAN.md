@@ -1,8 +1,21 @@
 # ADR-005 Implementation Plan — Location-Aware Inventory Valuation
 
-- Companion to: `ADR-005-location-aware-inventory-valuation.md` (status: proposed)
+- Companion to: `ADR-005-location-aware-inventory-valuation.md` (status: implemented, all test-first items covered)
 - Gate: `FINANCIAL_RECONCILIATION_GATE.md`
 - Scope: costing engine, returns, transfers, stock adjustments, stocktake, 1301 reporting, migration
+
+## Status 2026-12-25 — all phases implemented
+
+The "Current state" section below is the pre-implementation baseline kept as history. Current
+state: migrations 0070–0073 applied (location-aware valuation, shortfall return columns,
+transfer event type, location-aware stocktake); engine reads/writes only `valuation_*`;
+`costing.WriteOff` allows damage/shrinkage from `loc-quarantine` (value of that location to
+5401) while `costing.Issue` still rejects quarantine for sales and `stockadj` rejects
+`loc-waste` for every adjustment; stocktake snapshots/counts per (product, asset location)
+with a per-pair movement boundary and posts each difference to its own location; R01–R25 run
+under both costing methods plus R26 (60-step randomized location-aware sequence); evidence
+for item 6 is `TestLocationScopedStocktake` and `TestStockAdjustmentLocationPolicy` in
+`tests/reconcile/location_stocktake_test.go`.
 
 ## Current state (2026-12-25)
 
@@ -67,7 +80,8 @@
      identity; MA transfers move exact proportional value and keep rounding remainders in the
      source location.
    - `internal/stocktake`: snapshot/count per (product, location) with a movement-sequence
-     boundary per pair; differences post to the same location.
+     boundary per pair; differences post to the same location. ✅ done (migration 0073,
+     `SetCountAndUnitCostAt`/`SetUnitCostAt`, API `locationId`, UI location column).
    - Negative stock: shortfalls and settlements scoped to (product, location); receipts settle
      only shortfalls of the receiving location.
 

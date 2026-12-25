@@ -1,9 +1,9 @@
 # ADR-005: Location-Aware Inventory Valuation
 
-- Status: **implemented (Phases 1–3 + transfer document): location-aware `valuation_*` tables,
-  engine, per-location reporting/reconciliation, stock transfers at carrying value; R01–R25
-  dual-method matrix and a 60-step randomized location-aware sequence (R26) are green; remaining:
-  per-location stocktake (test-first item 6)**
+- Status: **implemented (Phases 1–4): location-aware `valuation_*` tables, engine,
+  per-location reporting/reconciliation, stock transfers at carrying value, location-aware
+  stocktake (migration 0073); R01–R25 dual-method matrix + R26 60-step randomized
+  location-aware sequence green; all ADR-005 test-first items covered**
 - Date: 2026-12-25
 - Scope: inventory valuation, costing, returns, transfers, stocktake, and GL account 1301
 - Decision owner: product owner; this ADR records the engineering proposal, not approval to release it.
@@ -84,13 +84,14 @@ If exact historical reconstruction is impossible for a supported database, stop 
 
 No new product capability, no UI expansion, no release, and no operational-data migration until the scenario suite and historical-upgrade proof pass. Keep PR #11 Draft. This ADR is a proposed implementation contract only; it does not claim that location-aware valuation has been implemented.
 
-> Implementation status (2026-12-25): phases 1–4 are implemented on the remediation branch
-> (migrations 0070–0072, location-only `valuation_*` engine, per-location reporting and
-> reconciliation harness, stock-transfer document + UI). Test-first items 1–5, 7 and 8 are
-> covered by `tests/reconcile` (R01–R25 under both costing methods, R26 60-step randomized
-> location sequence, transfer and shortfall suites). Item 6 (per-location stocktake) is still
-> open: a quarantine count decrease needs a reviewed write-off/transfer-to-waste policy because
-> issuing from `loc-quarantine` is rejected by the costing engine.
+> Implementation status (2026-12-25): all phases are implemented on the remediation branch
+> (migrations 0070–0073, location-only `valuation_*` engine, per-location reporting and
+> reconciliation harness, stock-transfer document + UI, location-aware stocktake + UI).
+> Test-first items 1–8 are covered by `tests/reconcile` (R01–R25 under both costing methods,
+> R26 60-step randomized location sequence, transfer and shortfall suites,
+> `TestLocationScopedStocktake`, `TestStockAdjustmentLocationPolicy`). Quarantine shrink is
+> handled by `costing.WriteOff` (same-location carrying value → 5401); sales still cannot
+> issue from quarantine and `stockadj` rejects `loc-waste` for every adjustment.
 
 ## Current evidence (reconciliation fixtures)
 

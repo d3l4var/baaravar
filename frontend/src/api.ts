@@ -917,7 +917,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  setStocktakeCount: (id: string, payload: { productId: string; counted: number; unitCost?: number }) =>
+  setStocktakeCount: (id: string, payload: { productId: string; locationId?: string; counted: number; unitCost?: number }) =>
     request<StocktakeDetail>(`/api/stocktakes/${id}/items`, {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -1056,6 +1056,8 @@ export interface StocktakeItem {
   productId: string
   sku: string
   name: string
+  locationId: string
+  locationName: string
   expectedQty: number
   countedQty: number
   difference: number

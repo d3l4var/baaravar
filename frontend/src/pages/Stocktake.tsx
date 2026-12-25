@@ -108,10 +108,10 @@ export default function Stocktake() {
     }
   }
 
-  async function setCount(productId: string, counted: number) {
+  async function setCount(productId: string, locationId: string, counted: number) {
     if (!detail) return
     try {
-      setDetail(await api.setStocktakeCount(detail.header.id, { productId, counted }))
+      setDetail(await api.setStocktakeCount(detail.header.id, { productId, locationId, counted }))
     } catch (e) {
       setError((e as Error).message)
     }
@@ -227,6 +227,7 @@ export default function Stocktake() {
                 <tr>
                   <th>کد</th>
                   <th>نام</th>
+                  <th>مکان</th>
                   <th>موجودی سیستم</th>
                   <th>شمارش‌شده</th>
                   <th>مغایرت</th>
@@ -234,9 +235,10 @@ export default function Stocktake() {
               </thead>
               <tbody>
                 {detail.items.map((it) => (
-                  <tr key={it.productId}>
+                  <tr key={`${it.productId}:${it.locationId}`}>
                     <td>{it.sku}</td>
                     <td>{it.name}</td>
+                    <td>{it.locationName || it.locationId}</td>
                     <td>{it.expectedQty}</td>
                     <td>
                       {isDraft ? (
@@ -246,7 +248,7 @@ export default function Stocktake() {
                           step={1}
                           className="qty"
                           value={it.countedQty}
-                          onChange={(e) => setCount(it.productId, Number(e.target.value))}
+                          onChange={(e) => setCount(it.productId, it.locationId, Number(e.target.value))}
                         />
                       ) : (
                         it.countedQty

@@ -107,9 +107,9 @@ The current location-stock test proves quantity separation only. It does not pro
 
 > Status (2026-12-25): this section is the original audit finding kept as history. The
 > location-aware valuation contract is implemented in ADR-005 phases 1–4 (migrations
-> 0070–0072, location-only `valuation_*` engine, per-location reports and reconciliation,
-> stock-transfer document); the only ADR-005 item still open is per-location stocktake
-> (see the last paragraph of the coverage section).
+> 0070–0073, location-only `valuation_*` engine, per-location reports and reconciliation,
+> stock-transfer document, location-aware stocktake); all ADR-005 test-first items are
+> covered (see the coverage section below).
 
 ## Reconciliation harness and scenario coverage (2026-12-25)
 
@@ -244,12 +244,24 @@ The current location-stock test proves quantity separation only. It does not pro
   full invariant harness after every step; at the end it asserts
   `balance(1301) == LocationStockValue(main) + LocationStockValue(quarantine)` and no
   negative location quantity.
-- Still uncovered: per-location stocktake — `stocktake_items` is still product-aggregate and
-  `stocktake.Post` posts every difference to `loc-main` (ADR-005 required test-first item 6).
-  A quarantine count decrease has no costing path today (issue from `loc-quarantine` is
-  rejected, and writing quarantined goods off needs a reviewed transfer-to-waste/write-off
-  policy), so that item needs the ADR decision before implementation. The valuation layer,
-  average and shortfall tables themselves are location-scoped since 0070/0071.
+- Per-location stocktake (ADR-005 test-first item 6) is implemented (migration 0073):
+  `stocktake_items` is keyed by `(stocktake_id, product_id, stock_location_id)`; `Create`
+  snapshots every active product at `loc-main` plus products with non-zero quarantine stock,
+  with a per-(product, location) movement boundary; `SetCountAndUnitCostAt`/`SetUnitCostAt`
+  and the API `locationId` field set counts per location (legacy calls default to
+  `loc-main`); `Post` posts each difference to its own location. Quarantine shrinkage uses
+  `costing.WriteOff` (same-location carrying value → 5401) while `costing.Issue` still
+  rejects quarantine for sales and `stockadj` rejects `loc-waste` for every adjustment.
+  Evidence: `TestLocationScopedStocktake` (main 7→5 with quarantine 2→1 after a concurrent
+  main sale; 1301 = 6000, 5401 = 2000; second count overage in quarantine +1@1000 → 1301 =
+  8000) and `TestStockAdjustmentLocationPolicy` (quarantine damage allowed → 5401 1000;
+  damage/out/in at `loc-waste` rejected) in `tests/reconcile/location_stocktake_test.go`,
+  both under moving average and FIFO. UI: stocktake table shows the location column and
+  sends `locationId` per row.
+- Still uncovered: historical-upgrade fixtures that carry quarantine/waste history through
+  the 0070 backfill (upgrade suite covers schema snapshots and row integrity), and physical
+  acceptance (restore, USB scanner, low-spec device). The valuation layer, average, shortfall
+  and stocktake tables are location-scoped since 0070/0071/0073.
 
 ## Evidence required to pass the gate
 
