@@ -150,7 +150,7 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 			// بدون سابقهٔ خرید، فروش باید رد شود و هیچ اثر نیمه‌کاره‌ای باقی نماند.
 			if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
 				CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
-				Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 15000}},
+				Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 15000}},
 			}); err == nil {
 				t.Fatal("sale without any cost basis must be rejected")
 			}
@@ -171,8 +171,8 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 			if err != nil {
 				t.Fatalf("provisional negative-stock sale: %v", err)
 			}
-			if !sale.Provisional || sale.Cost != 24000 {
-				t.Fatalf("expected provisional COGS 24000, got %+v", sale)
+			if !sale.Provisional || sale.Cost != 36000 {
+				t.Fatalf("expected provisional COGS 36000, got %+v", sale)
 			}
 			var costStatus, shortfallStatus string
 			var shortfallQty, provisionalValue int64
@@ -188,7 +188,7 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 				Scan(&shortfallStatus, &shortfallQty, &provisionalValue); err != nil {
 				t.Fatalf("read negative stock shortfall: %v", err)
 			}
-			if shortfallStatus != "pending" || shortfallQty != 1 || provisionalValue != 12000 {
+			if shortfallStatus != "pending" || shortfallQty != 2 || provisionalValue != 24000 {
 				t.Fatalf("shortfall state mismatch: %s / %d / %d", shortfallStatus, shortfallQty, provisionalValue)
 			}
 			stockRows, err := reporting.New(db).StockOnHand(ctx)
@@ -199,8 +199,8 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 			for _, row := range stockRows {
 				if row.ProductID == productID {
 					found = true
-					if row.Quantity != -1 || row.Value != -12000 {
-						t.Fatalf("negative stock report = quantity %d / value %d, want -1 / -12000", row.Quantity, row.Value)
+					if row.Quantity != -2 || row.Value != -24000 {
+						t.Fatalf("negative stock report = quantity %d / value %d, want -2 / -24000", row.Quantity, row.Value)
 					}
 				}
 			}
@@ -209,32 +209,61 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 			}
 			testsupport.AssertInvariants(t, db)
 
-			purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+			firstSettlement, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 				SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
 				Items: []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 14000}},
 			})
 			if err != nil {
-				t.Fatalf("purchase to settle shortfall: %v", err)
+				t.Fatalf("first purchase to partially settle shortfall: %v", err)
 			}
-			if purchase.CostAdjustment != 2000 {
-				t.Fatalf("shortfall revaluation adjustment = %d, want 2000", purchase.CostAdjustment)
+			if firstSettlement.CostAdjustment != 2000 {
+				t.Fatalf("first shortfall revaluation adjustment = %d, want 2000", firstSettlement.CostAdjustment)
 			}
 			var settledQty int64
 			if err := db.QueryRowContext(ctx, `
 				SELECT status, settled_quantity FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
 				Scan(&shortfallStatus, &settledQty); err != nil {
-				t.Fatalf("read settled shortfall: %v", err)
+				t.Fatalf("read partially settled shortfall: %v", err)
 			}
-			if shortfallStatus != "settled" || settledQty != 1 {
-				t.Fatalf("shortfall not fully settled: %s / %d", shortfallStatus, settledQty)
+			if shortfallStatus != "partial" || settledQty != 1 {
+				t.Fatalf("shortfall partial state mismatch: %s / %d", shortfallStatus, settledQty)
 			}
 			stockRows, err = reporting.New(db).StockOnHand(ctx)
 			if err != nil {
-				t.Fatalf("read stock report after settlement: %v", err)
+				t.Fatalf("read stock report after partial settlement: %v", err)
+			}
+			for _, row := range stockRows {
+				if row.ProductID == productID && (row.Quantity != -1 || row.Value != -12000) {
+					t.Fatalf("stock after partial settlement = quantity %d / value %d, want -1 / -12000", row.Quantity, row.Value)
+				}
+			}
+			testsupport.AssertInvariants(t, db)
+
+			secondSettlement, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+				SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
+				Items: []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 13000}},
+			})
+			if err != nil {
+				t.Fatalf("second purchase to finish shortfall settlement: %v", err)
+			}
+			if secondSettlement.CostAdjustment != 1000 {
+				t.Fatalf("second shortfall revaluation adjustment = %d, want 1000", secondSettlement.CostAdjustment)
+			}
+			if err := db.QueryRowContext(ctx, `
+				SELECT status, settled_quantity FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
+				Scan(&shortfallStatus, &settledQty); err != nil {
+				t.Fatalf("read fully settled shortfall: %v", err)
+			}
+			if shortfallStatus != "settled" || settledQty != 2 {
+				t.Fatalf("shortfall final state mismatch: %s / %d", shortfallStatus, settledQty)
+			}
+			stockRows, err = reporting.New(db).StockOnHand(ctx)
+			if err != nil {
+				t.Fatalf("read stock report after full settlement: %v", err)
 			}
 			for _, row := range stockRows {
 				if row.ProductID == productID && (row.Quantity != 0 || row.Value != 0) {
-					t.Fatalf("stock after exact settlement = quantity %d / value %d, want 0 / 0", row.Quantity, row.Value)
+					t.Fatalf("stock after full settlement = quantity %d / value %d, want 0 / 0", row.Quantity, row.Value)
 				}
 			}
 			testsupport.AssertInvariants(t, db)
