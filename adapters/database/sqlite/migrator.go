@@ -167,7 +167,24 @@ func (m *Migrator) Up() error {
 		return err
 	}
 
-	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند
+	// Fail closed if the applied ledger references a migration that is no
+	// longer present, or if a version has been reused under a different name.
+	// Silently ignoring either case can make an incomplete schema look current.
+	filesByVersion := make(map[int]migrationFile, len(files))
+	for _, file := range files {
+		filesByVersion[file.Version] = file
+	}
+	for version, info := range applied {
+		file, ok := filesByVersion[version]
+		if !ok {
+			return fmt.Errorf("applied migration %04d (%s) is missing from migration directory", version, info.Name)
+		}
+		if info.Name != file.Name {
+			return fmt.Errorf("applied migration %04d name mismatch: ledger has %q, file has %q", version, info.Name, file.Name)
+		}
+	}
+
+	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند.
 	for _, file := range files {
 		if info, ok := applied[file.Version]; ok {
 			if !checksumMatches(info.Checksum, file.Content) {
@@ -175,7 +192,7 @@ func (m *Migrator) Up() error {
 					"migration %04d (%s) changed after it was applied: checksum mismatch (stored %s, actual %s)",
 					file.Version, file.Name, info.Checksum, checksumOf(file.Content))
 			}
-			// ارتقای checksum قدیمی به SHA-256 پس از تأیید صحت
+			// ارتقای checksum قدیمی به SHA-256 پس از تأیید صحت.
 			if !strings.HasPrefix(info.Checksum, checksumPrefix) {
 				if _, err := m.db.Exec(
 					`UPDATE schema_migrations SET checksum = ? WHERE version = ?`,
@@ -260,15 +277,21 @@ func (m *Migrator) readMigrationFiles() ([]migrationFile, error) {
 		}
 
 		name := entry.Name()
-		// استخراج شماره نسخه از نام فایل (مثلاً 0001_name.sql → 1)
+		// Every SQL migration must have an explicit numeric version and name.
+		// Ignoring a malformed file can silently omit schema changes.
 		parts := strings.SplitN(name, "_", 2)
-		if len(parts) < 2 {
-			continue
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+			return nil, fmt.Errorf("invalid migration filename %q: expected NNNN_name.sql", name)
 		}
 
 		version, err := strconv.Atoi(parts[0])
-		if err != nil {
-			continue
+		if err != nil || version <= 0 {
+			return nil, fmt.Errorf("invalid migration version in filename %q", name)
+		}
+		for _, existing := range files {
+			if existing.Version == version {
+				return nil, fmt.Errorf("duplicate migration version %04d: %s and %s", version, existing.Name, name)
+			}
 		}
 
 		// خواندن محتوای فایل
