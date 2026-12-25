@@ -1160,15 +1160,21 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی (لازم برای درآمد
+			// بدون مالیات در گزارش‌ها، Migration 0049)
+			taxShare, err := money.MulDiv(orig.lineTax, ri.Quantity, orig.quantity)
+			if err != nil {
+				return err
+			}
 
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sales_return_items
 				 (id, sales_return_id, original_sale_item_id, product_id, return_quantity,
-				  return_quantity_base, return_amount, quality_status, destination_location_id,
+				  return_quantity_base, return_amount, return_tax, quality_status, destination_location_id,
 				  recovered_cost, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("sri"), returnID, orig.id, orig.productID, ri.Quantity,
-				returnBaseQuantity, returnAmount, ri.QualityStatus, dest, recoveredCost, now,
+				returnBaseQuantity, returnAmount, taxShare, ri.QualityStatus, dest, recoveredCost, now,
 			); err != nil {
 				return fmt.Errorf("cannot insert sales return item: %w", err)
 			}
@@ -1211,11 +1217,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    dest,
 				QuantityDelta: returnBaseQuantity,
 			})
-			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی
-			taxShare, err := money.MulDiv(orig.lineTax, ri.Quantity, orig.quantity)
-			if err != nil {
-				return err
-			}
+			// سهم مالیات خروجی این قلم قبلاً برای درج قلم محاسبه شده است
 			returnTaxTotal += taxShare
 			returnTotal += returnAmount
 			recoveredTotal, err = money.AddInt64(recoveredTotal, recoveredCost)

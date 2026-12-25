@@ -656,7 +656,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		   LEFT JOIN (
 		        SELECT si.product_id,
 		               SUM(si.quantity_base) AS qty,
-		               SUM(si.line_total) AS revenue,
+		               SUM(si.line_total - COALESCE(si.line_tax, 0)) AS revenue,
 		               SUM(COALESCE(si.cost_amount, 0)) AS cost
 		          FROM sale_items si
 		          JOIN sales s ON s.id = si.sale_id
@@ -667,7 +667,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		   LEFT JOIN (
 		        SELECT sri.product_id,
 		               SUM(sri.return_quantity) AS qty,
-		               SUM(sri.return_amount) AS amount,
+		               SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS amount,
 		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
 		          FROM sales_return_items sri
 		          JOIN sales_returns sr ON sr.id = sri.sales_return_id
@@ -1036,7 +1036,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT COALESCE(c.id, ''), COALESCE(c.name, 'بدون دسته'),
 		        COALESCE(SUM(si.quantity_base), 0) - COALESCE(SUM(ret.qty), 0),
-		        COALESCE(SUM(si.line_total), 0) - COALESCE(SUM(ret.amount), 0),
+		        COALESCE(SUM(si.line_total - COALESCE(si.line_tax, 0)), 0) - COALESCE(SUM(ret.amount), 0),
 		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0) - COALESCE(SUM(ret.cost), 0)
 		   FROM sale_items si
 		   JOIN sales s ON s.id = si.sale_id
@@ -1045,7 +1045,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 		   LEFT JOIN (
 		        SELECT sri.original_sale_item_id AS sale_item_id,
 		               SUM(sri.return_quantity) AS qty,
-		               SUM(sri.return_amount) AS amount,
+		               SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS amount,
 		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
 		          FROM sales_return_items sri
 		          JOIN sales_returns sr ON sr.id = sri.sales_return_id
@@ -1056,7 +1056,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 		  WHERE s.document_status = 'posted'
 		    AND s.financial_date >= ? AND s.financial_date <= ?
 		  GROUP BY COALESCE(c.id, ''), COALESCE(c.name, 'بدون دسته')
-		  ORDER BY (COALESCE(SUM(si.line_total), 0) - COALESCE(SUM(ret.amount), 0)) DESC`,
+		  ORDER BY (COALESCE(SUM(si.line_total - COALESCE(si.line_tax, 0)), 0) - COALESCE(SUM(ret.amount), 0)) DESC`,
 		from, to, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("cannot build category profit report: %w", err)
@@ -1096,7 +1096,7 @@ func (s *Service) MonthlySales(ctx context.Context, from, to string) ([]MonthRow
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT s.financial_date,
 		        COUNT(DISTINCT s.id),
-		        COALESCE(SUM(si.line_total), 0),
+		        COALESCE(SUM(si.line_total - COALESCE(si.line_tax, 0)), 0),
 		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0)
 		   FROM sales s
 		   JOIN sale_items si ON si.sale_id = s.id

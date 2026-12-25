@@ -65,6 +65,24 @@ This remediation branch now reserves `0047_stocktake_count_timestamp.sql`. Durin
 
 Do not rename or edit migrations already applied in users' databases. The safe integration plan is to preserve main's 0045/0046 and this branch's 0047/0048, assign sequential IDs 0049–0064 to the 16 P0 migrations, update only not-yet-released migration references/tests/docs, keep partner/cheque migrations 0065/0066/0067 after them, and verify upgrades from every supported historical migration state. Before choosing final IDs, inspect schema_migrations/checksum semantics and all hard-coded migration-version references. The partner snapshot migration's retention fix must be a new forward migration, never an edit to 0046.
 
+### Port ledger (updated 2026-12-25)
+
+Each ported migration gets the next free slot in 0049–0064 and the mapping is recorded here;
+superseded items are not ported because this branch already has an equivalent:
+
+| P0 migration | Branch slot | Status |
+|---|---|---|
+| 0045_cheque_subledger | — | superseded by branch 0067 (`cheque_allocations` + prepayment entries; receivables/payables are adjusted in place, no 'cheque' receivable document type needed) |
+| 0046_perf_indexes, 0047_journal_line_denormalize, 0048_journal_cover_indexes, 0049_product_price_unit_index | 0050+ | pending |
+| 0050_sales_return_tax | **0049** | ported: `sales_return_items.return_tax`, historical backfill, `sales.Return` writes the per-line share, `SalesByProduct`/`ProfitByCategory`/`MonthlySales` revenue excludes tax (sale `line_tax` and return `return_tax`) |
+| 0051_invoice_discount, 0052_exact_return_tax_backfill, 0053_purchase_return_landed_cost | 0050+ | pending |
+| 0054_account_6001_expense | — | superseded by branch 0068 (same idempotent UPDATE) |
+| 0055_reorder_point … 0060_sales_return_base_quantity | 0050+ | pending; note `return_quantity_base`/`purchase_return_items.return_quantity_base` already exist from branch 0048, so P0-0060 reduces to a backfill check |
+
+Ported migrations keep P0's SQL verbatim except header/renumbering comments; since none of these
+files has ever run on a user database, the slots are free to assign out of P0 order as long as
+dependencies are respected (0050/0051/0052 before the exact backfill).
+
 ### Merge strategy
 
 Do not merge the divergent P0 branch directly. Port and reconcile changes in dependency-ordered slices on this branch:
@@ -115,6 +133,7 @@ This branch is based on current main and now contains source changes and regress
 - Desktop startup ensures a Jalali fiscal period; leap-year Esfand 30 is supported.
 - Foreign-key-off table rebuild migrations execute atomically on a pinned SQLite connection; migration 0040 itself is not rewritten.
 - P&L includes cash overages; cash flow includes history for deactivated accounts.
+- Product/category/monthly sales reports exclude output tax from sale revenue and from return amounts (`sales_return_items.return_tax`, migration 0049 ported from P0-0050).
 - Health Check reconciles cash accounts to signed cash transactions and mapped GL accounts; dedicated regressions verify both cash and POS sales update only the selected subledger and remain reconciled to the GL.
 - Partner snapshots are reused when the catalog fingerprint is unchanged and are purged after a 30-day post-expiry retention window; migrations 0065/0066 added.
 - Release workflow gates publishing on tests and frontend validation, uses Go 1.27.5, full-SHA action pins and job-scoped publish permissions.
