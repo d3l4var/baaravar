@@ -182,3 +182,12 @@ The PR remains Draft. This is a staged remediation branch, not a release candida
 - Costing call-site review confirms the location omission is systemic: sales issue and returns, purchase receipt and purchase returns, and stock adjustments call the product-scoped engine without location. The current stocktake snapshot and adjustment are also product-aggregate and force differences into `loc-main`.
 - ADR-005 proposes the required product+location valuation contract and a fail-closed historical migration. It is not implemented. Do not add a default `loc-main` to historical valuation rows; that would misclassify quarantine/waste value.
 - The financial reconciliation gate remains blocking. R01–R25, both costing methods, location-level valuation, historical upgrades, and restore acceptance remain unproven.
+
+
+## Audit refresh — 2026-12-25 (migration ledger integrity)
+
+- A second migration integrity defect was found during review of the upgrade runner: previously applied versions absent from the current migration directory were silently ignored; stored migration names were not compared with the current file name; malformed SQL migration filenames were skipped; duplicate version numbers were not rejected.
+- The runner now fails closed for missing applied files, version/name reuse, malformed SQL migration names/versions, and duplicate versions. Regression tests cover deletion of an applied migration, renaming while retaining a version, and duplicate version files.
+- Code commit: 9febb715ad524acb0e4dfb2cf583c9621d29fe80. Regression tests: 1973a49c841a464d9f862921e73bb7b76414fc53. Debug record: c663f72440f312fb117974d28678c2e7f4d41614.
+- CI runs 51721836427 (code) and 51721853910 (tests) are still in progress at the time of this note. Earlier run 51720198940 on 765c931 completed successfully across Go/race, UI E2E, Xvfb, Linux package, and Gitleaks; that run does not include the new migrator hardening.
+- The upgrade suite covers schema snapshots by migration-file count (22, 30, 38, 41, 44, 46) and validates a retained fiscal-period row, journal balance, SQLite integrity, selected ported columns, and fiscal-period startup. It does not yet prove historical subledger/value reconstruction or location-aware 1301 reconciliation.
