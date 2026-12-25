@@ -237,16 +237,11 @@ func TestUpFailsWhenUnappliedMigrationPrecedesAppliedVersion(t *testing.T) {
 	if err := m.Up(); err == nil {
 		t.Fatal("expected out-of-order migration to fail closed")
 	}
-	if got := countAppliedMigrations(t, db); got != 2 {
-		t.Fatalf("out-of-order attempt changed migration ledger: got %d applied, want 2", got)
-	}
-}
-
-func countAppliedMigrations(t *testing.T, db interface{ QueryRow(string, ...any) *sql.Row }) int {
-	t.Helper()
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("count applied migrations: %v", err)
 	}
-	return count
+	if count != 2 {
+		t.Fatalf("out-of-order attempt changed migration ledger: got %d applied, want 2", count)
+	}
 }
