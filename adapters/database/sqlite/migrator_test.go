@@ -188,7 +188,6 @@ func TestUpFailsOnDuplicateMigrationVersions(t *testing.T) {
 	}
 }
 
-
 // A SQL file with no explicit version/name pair must not be silently skipped.
 func TestUpFailsOnMalformedMigrationFilename(t *testing.T) {
 	conn, _ := openTestDB(t)
