@@ -140,7 +140,6 @@ func TestScenarioR21NegativeStockSaleIsRejected(t *testing.T) {
 	testsupport.AssertInvariants(t, db)
 }
 
-
 // R06/R12 rounding coverage: three one-unit returns must allocate every
 // original integer amount exactly, without losing division remainders.
 func TestScenarioPurchaseReturnsPreserveRoundingRemainders(t *testing.T) {

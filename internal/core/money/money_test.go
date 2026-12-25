@@ -94,7 +94,6 @@ func TestAddInt64Overflow(t *testing.T) {
 	}
 }
 
-
 func TestProportionalDeltaPreservesRoundingRemainder(t *testing.T) {
 	var allocated int64
 	for i := 0; i < 3; i++ {
