@@ -59,7 +59,7 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	if err := db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM journal_entries WHERE status = 'draft'`).
 		Scan(&rep.DraftJournals); err != nil {
-		t.Fatalf("count non-posted journals: %v", err)
+		t.Fatalf("count draft journals: %v", err)
 	}
 	if err := db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM journal_entries WHERE status = 'reversed'`).
