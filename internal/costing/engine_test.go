@@ -139,6 +139,13 @@ func TestCOST003ShortfallSettlement(t *testing.T) {
 	if !res.Provisional || res.ProvisionalAmount != 160000 {
 		t.Fatalf("expected provisional amount 160000, got %+v", res)
 	}
+	qty, value, err := e.StockValue(context.Background(), productID)
+	if err != nil {
+		t.Fatalf("cannot read negative stock value: %v", err)
+	}
+	if qty != -2 || value != -160000 {
+		t.Fatalf("negative stock must retain provisional valuation -2 / -160000, got %d / %d", qty, value)
+	}
 
 	var status string
 	var shortQty int64
@@ -239,5 +246,41 @@ func TestCOST005ReceiptValueOverflowIsRejected(t *testing.T) {
 	})
 	if receiveErr == nil {
 		t.Fatal("overflowing quantity × unit cost must be rejected")
+	}
+}
+
+
+// COST-006: both costing methods keep negative provisional valuation and
+// restore quantity correctly when a receipt is consumed entirely by a shortfall.
+func TestCOST006NegativeStockValueAndExactSettlement(t *testing.T) {
+	for _, method := range []string{costing.MethodMovingAverage, costing.MethodFIFO} {
+		t.Run(method, func(t *testing.T) {
+			db := testsupport.OpenDB(t)
+			e := costing.New(db)
+			productID := testsupport.CreateProduct(t, db, "SKU-SH-EXACT-"+method, "کسری با تسویه دقیق", method)
+			receive(t, db, e, recordEvent(t, db, "purchase.posted:exact1:"+method, events.EventTypePurchasePosted, "purchase", "exact1-"+method), productID, 1, 100)
+			res := issue(t, db, e, recordEvent(t, db, "sale.posted:exact2:"+method, events.EventTypeSalePosted, "sale", "exact2-"+method), productID, 2)
+			if !res.Provisional || res.ProvisionalAmount != 100 {
+				t.Fatalf("expected 100 provisional COGS, got %+v", res)
+			}
+			qty, value, err := e.StockValue(context.Background(), productID)
+			if err != nil {
+				t.Fatalf("read negative stock value: %v", err)
+			}
+			if qty != -1 || value != -100 {
+				t.Fatalf("negative stock value = %d / %d, want -1 / -100", qty, value)
+			}
+			settlement := receive(t, db, e, recordEvent(t, db, "purchase.posted:exact3:"+method, events.EventTypePurchasePosted, "purchase", "exact3-"+method), productID, 1, 120)
+			if settlement.SettledQuantity != 1 || settlement.SettledValue != 120 || settlement.Adjustment != 20 {
+				t.Fatalf("exact shortfall settlement mismatch: %+v", settlement)
+			}
+			qty, value, err = e.StockValue(context.Background(), productID)
+			if err != nil {
+				t.Fatalf("read stock after exact settlement: %v", err)
+			}
+			if qty != 0 || value != 0 {
+				t.Fatalf("fully settled negative stock must return to 0 / 0, got %d / %d", qty, value)
+			}
+		})
 	}
 }

@@ -117,24 +117,22 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 
 	remaining := r.Quantity - settlement.SettledQuantity
 	remainingValue := totalValue - settlement.SettledValue
-	if remaining <= 0 {
-		return settlement, nil
-	}
-	if remainingValue < 0 {
-		remainingValue = 0
+	if remaining < 0 || remainingValue < 0 {
+		return Settlement{}, fmt.Errorf("shortfall settlement exceeds receipt quantity or value")
 	}
 
 	switch method {
 	case MethodMovingAverage:
-		// مقدار کل ورود به موجودی اضافه می‌شود (کسری قبلی را پوشش می‌دهد)،
-		// اما ارزش فقط برای مقداری که در انبار می‌ماند افزایش می‌یابد؛
-		// بهای بخش تسویه‌شده به تعدیل بهای فروش‌رفته رفته است.
+		// مقدار کامل رسید باید به مقدار میانگین افزوده شود، حتی اگر تمام
+		// رسید صرف تسویه کسری شده باشد؛ فقط ارزشِ بخش باقی‌مانده وارد موجودی می‌شود.
 		if err := e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, remainingValue); err != nil {
 			return Settlement{}, err
 		}
 	case MethodFIFO:
-		if err := e.addLayer(ctx, tx, r, remaining, remainingValue); err != nil {
-			return Settlement{}, err
+		if remaining > 0 {
+			if err := e.addLayer(ctx, tx, r, remaining, remainingValue); err != nil {
+				return Settlement{}, err
+			}
 		}
 	default:
 		return Settlement{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
@@ -648,7 +646,7 @@ func (e *Engine) methodOf(ctx context.Context, tx *sql.Tx, productID string) (st
 	return method, nil
 }
 
-// StockValue ارزش فعلی موجودی یک کالا را بر اساس روش آن برمی‌گرداند.
+// StockValue ارزش فعلی موجودی را با احتساب ارزش موقتِ کسری‌های باز برمی‌گرداند.
 func (e *Engine) StockValue(ctx context.Context, productID string) (qty, value int64, err error) {
 	method, err := e.methodOfDB(ctx, productID)
 	if err != nil {
@@ -663,13 +661,44 @@ func (e *Engine) StockValue(ctx context.Context, productID string) (qty, value i
 			`SELECT quantity_total, value_total FROM moving_average_values WHERE product_id = ?`,
 			productID).Scan(&qty, &value)
 		if err == sql.ErrNoRows {
-			return 0, 0, nil
+			qty, value, err = 0, 0, nil
 		}
 	}
 	if err != nil {
 		return 0, 0, fmt.Errorf("cannot compute stock value: %w", err)
 	}
+	shortQty, provisionalValue, err := e.outstandingShortfall(ctx, productID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if method == MethodFIFO {
+		qty, err = money.AddInt64(qty, -shortQty)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	value, err = money.AddInt64(value, -provisionalValue)
+	if err != nil {
+		return 0, 0, err
+	}
 	return qty, value, nil
+}
+
+func (e *Engine) outstandingShortfall(ctx context.Context, productID string) (quantity, provisionalValue int64, err error) {
+	err = e.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(shortfall_quantity - settled_quantity), 0),
+		       COALESCE(SUM(provisional_total - COALESCE((
+		           SELECT SUM(ss.provisional_total)
+		             FROM shortfall_settlements ss
+		            WHERE ss.shortfall_id = ns.id
+		       ), 0)), 0)
+		  FROM negative_stock_shortfalls ns
+		 WHERE ns.product_id = ? AND ns.status IN ('pending', 'partial')`, productID).
+		Scan(&quantity, &provisionalValue)
+	if err != nil {
+		return 0, 0, fmt.Errorf("cannot compute outstanding shortfall valuation: %w", err)
+	}
+	return quantity, provisionalValue, nil
 }
 
 func (e *Engine) methodOfDB(ctx context.Context, productID string) (string, error) {

@@ -1,7 +1,7 @@
 // Package reporting — گزارش‌های مدیریتی و مالی (فقط خواندن)
 //
-// گزارش‌ها فقط از اسناد قطعی دفتر کل و گردش‌های ثبت‌شده خوانده می‌شوند؛
-// هیچ عددی مستقل از دفتر کل محاسبه نمی‌شود (اصل Auditability).
+// گزارش‌ها از دفتر کل و زیردفترهای عملیاتی خوانده می‌شوند و باید با یکدیگر
+// تطبیق داشته باشند. ارزش موجودی شامل ارزش موقت کسری‌های باز نیز هست.
 package reporting
 
 import (
@@ -12,6 +12,7 @@ import (
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/jalali"
+	"github.com/d3l4var/baaravar/internal/core/money"
 )
 
 // Service سرویس گزارش‌گیری
@@ -376,7 +377,13 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		        COALESCE((SELECT mav.value_total FROM moving_average_values mav
 		                   WHERE mav.product_id = p.id), 0),
 		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
-		                   WHERE cl.product_id = p.id), 0)
+		                   WHERE cl.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(ns.provisional_total - COALESCE((
+		                    SELECT SUM(ss.provisional_total) FROM shortfall_settlements ss
+		                     WHERE ss.shortfall_id = ns.id
+		                ), 0))
+		                    FROM negative_stock_shortfalls ns
+		                   WHERE ns.product_id = p.id AND ns.status IN ('pending', 'partial')), 0)
 		   FROM products p
 		   LEFT JOIN contacts sup ON sup.id = COALESCE(
 		        p.default_supplier_id,
@@ -397,20 +404,21 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		row       StockRow
 		method    string
 		avgValue  int64
-		fifoValue int64
+		fifoValue       int64
+		provisionalValue int64
 	}
 	var raw []rawRow
 	for rows.Next() {
 		var r StockRow
 		var method string
-		var avgValue, fifoValue int64
+		var avgValue, fifoValue, provisionalValue int64
 		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
 			&r.QuarantineQuantity, &r.ScrapQuantity, &r.PhysicalQuantity,
-			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue); err != nil {
+			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue, &provisionalValue); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
 		}
-		raw = append(raw, rawRow{row: r, method: method, avgValue: avgValue, fifoValue: fifoValue})
+		raw = append(raw, rawRow{row: r, method: method, avgValue: avgValue, fifoValue: fifoValue, provisionalValue: provisionalValue})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -421,10 +429,14 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	out := make([]StockRow, 0, len(raw))
 	for _, rr := range raw {
 		// ارزش از همان کوئری اصلی خوانده می‌شود (بدون N+1)
+		baseValue := rr.avgValue
 		if rr.method == "fifo" {
-			rr.row.Value = rr.fifoValue
-		} else {
-			rr.row.Value = rr.avgValue
+			baseValue = rr.fifoValue
+		}
+		var err error
+		rr.row.Value, err = money.AddInt64(baseValue, -rr.provisionalValue)
+		if err != nil {
+			return nil, fmt.Errorf("cannot compute stock value including provisional shortfalls: %w", err)
 		}
 		// «زیر حداقل» یعنی کمتر از حداقل؛ برابر بودن با حداقل هشدار نیست
 		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
