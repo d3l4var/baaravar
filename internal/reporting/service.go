@@ -401,9 +401,9 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	// محاسبه می‌شود. با تک‌اتصال SQLite، اجرای کوئری داخل حلقه روی Cursor باز
 	// باعث بن‌بست می‌شود.
 	type rawRow struct {
-		row       StockRow
-		method    string
-		avgValue  int64
+		row              StockRow
+		method           string
+		avgValue         int64
 		fifoValue        int64
 		provisionalValue int64
 	}

@@ -248,7 +248,6 @@ func TestCOST005ReceiptValueOverflowIsRejected(t *testing.T) {
 	}
 }
 
-
 // COST-006: both costing methods keep negative provisional valuation and
 // restore quantity correctly when a receipt is consumed entirely by a shortfall.
 func TestCOST006NegativeStockValueAndExactSettlement(t *testing.T) {
