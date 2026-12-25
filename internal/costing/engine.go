@@ -60,6 +60,7 @@ type Settlement struct {
 type RestoreRequest struct {
 	EventID            string
 	ProductID          string
+	SaleItemID         string
 	FinancialDate      string
 	Quantity           int64
 	Value              int64
@@ -442,9 +443,9 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 	if unitCost == 0 {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO pending_valuations
-			 (id, product_id, source_document_id, source_document_type, quantity, status, created_at)
-			 VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
-			ids.New("pv"), req.ProductID, req.SourceDocumentID, req.SourceDocumentType,
+			 (id, product_id, shortfall_id, source_document_id, source_document_type, quantity, resolved_quantity, status, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 0, 'pending', ?)`,
+			ids.New("pv"), req.ProductID, id, req.SourceDocumentID, req.SourceDocumentType,
 			short, time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return shortfallResult{}, fmt.Errorf("cannot insert pending valuation: %w", err)
@@ -456,7 +457,9 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 // settleShortfalls کسری‌های معلق را با ورود جدید تسویه می‌کند.
 func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, totalValue int64) (Settlement, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, shortfall_quantity, settled_quantity, COALESCE(provisional_unit_cost, 0)
+		`SELECT id, shortfall_quantity, settled_quantity,
+		        COALESCE(returned_quantity, 0), COALESCE(waste_returned_quantity, 0),
+		        COALESCE(settled_returned_quantity, 0), COALESCE(provisional_unit_cost, 0)
 		   FROM negative_stock_shortfalls
 		  WHERE product_id = ? AND status IN ('pending', 'partial')
 		  ORDER BY created_at, id`, r.ProductID)
@@ -464,15 +467,17 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		return Settlement{}, fmt.Errorf("cannot read shortfalls: %w", err)
 	}
 	type sh struct {
-		id       string
-		qty      int64
-		settled  int64
-		provUnit int64
+		id                 string
+		qty, settled       int64
+		returned           int64
+		wasteReturned      int64
+		settledReturned    int64
+		provUnit           int64
 	}
 	var list []sh
 	for rows.Next() {
 		var s sh
-		if err := rows.Scan(&s.id, &s.qty, &s.settled, &s.provUnit); err != nil {
+		if err := rows.Scan(&s.id, &s.qty, &s.settled, &s.returned, &s.wasteReturned, &s.settledReturned, &s.provUnit); err != nil {
 			rows.Close()
 			return Settlement{}, fmt.Errorf("cannot scan shortfall: %w", err)
 		}
@@ -492,7 +497,9 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		if left == 0 {
 			break
 		}
-		remaining := s.qty - s.settled
+		// Returned-to-asset units no longer need a purchase. Waste returns do:
+		// they remain in the outstanding quantity until a receipt settles them.
+		remaining := s.qty - s.settled - s.returned
 		if remaining <= 0 {
 			continue
 		}
@@ -500,7 +507,6 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		if take > remaining {
 			take = remaining
 		}
-		// تخصیص متناسب ارزش کل قلم به مقدار تسویه‌شده (بدون خطای گردکردن)
 		actualTotal, err := money.ProportionalDelta(totalValue, allocatedQuantity, take, r.Quantity)
 		if err != nil {
 			return Settlement{}, err
@@ -517,20 +523,44 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		if err != nil {
 			return Settlement{}, err
 		}
-
 		newSettled, err := money.AddInt64(s.settled, take)
 		if err != nil {
 			return Settlement{}, err
 		}
+		// Settle waste-returned units first and carry them into the settled-return
+		// counter so later returns cannot recover the same unit twice.
+		takeWaste := take
+		if takeWaste > s.wasteReturned {
+			takeWaste = s.wasteReturned
+		}
+		newWasteReturned := s.wasteReturned - takeWaste
+		newSettledReturned, err := money.AddInt64(s.settledReturned, takeWaste)
+		if err != nil {
+			return Settlement{}, err
+		}
+		if newSettledReturned > newSettled {
+			return Settlement{}, fmt.Errorf("settled-returned quantity exceeds settled shortfall %s", s.id)
+		}
 		status := "partial"
-		if newSettled >= s.qty {
+		if newSettled+s.returned >= s.qty {
 			status = "settled"
 		}
-		if _, err := tx.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			`UPDATE negative_stock_shortfalls
-			    SET settled_quantity = ?, status = ?, settled_at = ?
-			  WHERE id = ?`, newSettled, status, now, s.id); err != nil {
+			    SET settled_quantity = ?, settled_returned_quantity = ?,
+			        waste_returned_quantity = ?, status = ?, settled_at = ?
+			  WHERE id = ? AND settled_quantity = ? AND returned_quantity = ?
+			    AND waste_returned_quantity = ? AND settled_returned_quantity = ?`,
+			newSettled, newSettledReturned, newWasteReturned, status, now,
+			s.id, s.settled, s.returned, s.wasteReturned, s.settledReturned)
+		if err != nil {
 			return Settlement{}, fmt.Errorf("cannot update shortfall: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return Settlement{}, fmt.Errorf("shortfall changed during settlement: %s", s.id)
+		}
+		if err := e.updatePendingValuationOnResolution(ctx, tx, s.id, take, "valued"); err != nil {
+			return Settlement{}, err
 		}
 
 		purchaseItem := r.PurchaseItemID
@@ -547,7 +577,6 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		); err != nil {
 			return Settlement{}, fmt.Errorf("cannot insert shortfall settlement: %w", err)
 		}
-
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO cost_revaluations
 			 (id, product_id, business_event_id, revaluation_type, adjustment_amount, reason, created_at)
@@ -557,7 +586,6 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		); err != nil {
 			return Settlement{}, fmt.Errorf("cannot insert cost revaluation: %w", err)
 		}
-
 		out.SettledQuantity, err = money.AddInt64(out.SettledQuantity, take)
 		if err != nil {
 			return Settlement{}, err
@@ -584,28 +612,45 @@ func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) erro
 	if r.Value < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای بازیافتی نمی‌تواند منفی باشد")
 	}
+	resolvedQty, resolvedValue, err := e.resolveShortfallsByReturn(ctx, tx, r.SaleItemID, r.Quantity)
+	if err != nil {
+		return err
+	}
+	if resolvedQty > r.Quantity || resolvedValue > r.Value {
+		return fmt.Errorf("returned shortfall resolution exceeds returned quantity or cost")
+	}
+	stockQty := r.Quantity - resolvedQty
+	stockValue := r.Value - resolvedValue
+	if stockQty == 0 && stockValue != 0 {
+		return fmt.Errorf("returned stock has value without a remaining quantity")
+	}
 	method, err := e.methodOf(ctx, tx, r.ProductID)
 	if err != nil {
 		return err
 	}
 	switch method {
 	case MethodMovingAverage:
-		return e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, r.Value)
+		// Full returned quantity offsets negative stock; only the residual value
+		// is added to the asset valuation.
+		return e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, stockValue)
 	case MethodFIFO:
+		if stockQty == 0 {
+			return nil
+		}
 		var seq int64
 		if err := tx.QueryRowContext(ctx,
 			`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM cost_layers WHERE product_id = ?`,
 			r.ProductID).Scan(&seq); err != nil {
 			return fmt.Errorf("cannot compute layer sequence: %w", err)
 		}
-		unitCost := r.Value / r.Quantity
+		unitCost := stockValue / stockQty
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO cost_layers
 			 (id, product_id, business_event_id, source_document_id, quantity_in, quantity_remaining,
 			  unit_cost, total_cost, remaining_value, layer_date, sequence_no, is_active, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-			ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, r.Quantity, r.Quantity,
-			unitCost, r.Value, r.Value, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
+			ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, stockQty, stockQty,
+			unitCost, stockValue, stockValue, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert return cost layer: %w", err)
 		}
@@ -614,6 +659,159 @@ func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) erro
 		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
 			"روش بهای تمام‌شده نامعتبر است", method)
 	}
+}
+
+// MarkWasteReturned records open shortfall units returned as waste. They remain
+// outstanding for future purchase settlement, but must not be allocated again
+// to another return of the same sale item.
+func (e *Engine) MarkWasteReturned(ctx context.Context, tx *sql.Tx, shortfallID string, quantity int64) error {
+	if quantity <= 0 {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE negative_stock_shortfalls
+		    SET waste_returned_quantity = waste_returned_quantity + ?
+		  WHERE id = ? AND status IN ('pending', 'partial')
+		    AND settled_quantity + returned_quantity + waste_returned_quantity + ? <= shortfall_quantity`,
+		quantity, shortfallID, quantity)
+	if err != nil {
+		return fmt.Errorf("cannot mark waste-returned shortfall: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("waste-return quantity exceeds outstanding shortfall %s", shortfallID)
+	}
+	return nil
+}
+
+// MarkSettledReturned records returns of units already valued by purchase receipts.
+func (e *Engine) MarkSettledReturned(ctx context.Context, tx *sql.Tx, shortfallID string, quantity int64) error {
+	if quantity <= 0 {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE negative_stock_shortfalls
+		    SET settled_returned_quantity = settled_returned_quantity + ?
+		  WHERE id = ? AND settled_returned_quantity + ? <= settled_quantity`,
+		quantity, shortfallID, quantity)
+	if err != nil {
+		return fmt.Errorf("cannot mark settled shortfall returned: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("settled-return quantity exceeds settled shortfall %s", shortfallID)
+	}
+	return nil
+}
+
+func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, saleItemID string, quantity int64) (resolvedQty, resolvedValue int64, err error) {
+	if saleItemID == "" || quantity <= 0 {
+		return 0, 0, nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, shortfall_quantity, settled_quantity, returned_quantity,
+		        waste_returned_quantity, COALESCE(provisional_unit_cost, 0)
+		   FROM negative_stock_shortfalls
+		  WHERE sale_item_id = ? AND status IN ('pending', 'partial')
+		  ORDER BY created_at, id`, saleItemID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("cannot read sale shortfalls for return: %w", err)
+	}
+	type shortfall struct {
+		id string
+		qty, settled, returned, wasteReturned, provUnit int64
+	}
+	var list []shortfall
+	for rows.Next() {
+		var s shortfall
+		if err := rows.Scan(&s.id, &s.qty, &s.settled, &s.returned, &s.wasteReturned, &s.provUnit); err != nil {
+			rows.Close()
+			return 0, 0, fmt.Errorf("cannot scan sale shortfall for return: %w", err)
+		}
+		list = append(list, s)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, 0, err
+	}
+	rows.Close()
+
+	left := quantity
+	now := time.Now().UTC().UnixMilli()
+	for _, s := range list {
+		if left == 0 {
+			break
+		}
+		remaining := s.qty - s.settled - s.returned - s.wasteReturned
+		if remaining <= 0 {
+			continue
+		}
+		take := left
+		if take > remaining {
+			take = remaining
+		}
+		newReturned, err := money.AddInt64(s.returned, take)
+		if err != nil {
+			return 0, 0, err
+		}
+		resolvedTotal, err := money.AddInt64(s.settled, newReturned)
+		if err != nil {
+			return 0, 0, err
+		}
+		status := "partial"
+		if resolvedTotal >= s.qty {
+			status = "settled"
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE negative_stock_shortfalls
+			    SET returned_quantity = ?, status = ?
+			  WHERE id = ? AND settled_quantity = ? AND returned_quantity = ?
+			    AND waste_returned_quantity = ?`,
+			newReturned, status, s.id, s.settled, s.returned, s.wasteReturned)
+		if err != nil {
+			return 0, 0, fmt.Errorf("cannot resolve returned shortfall: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return 0, 0, fmt.Errorf("shortfall changed during return resolution: %s", s.id)
+		}
+		finalStatus := "cancelled"
+		if s.settled > 0 {
+			finalStatus = "valued"
+		}
+		if err := e.updatePendingValuationOnResolution(ctx, tx, s.id, take, finalStatus); err != nil {
+			return 0, 0, err
+		}
+		value, err := money.MulInt64(take, s.provUnit)
+		if err != nil {
+			return 0, 0, err
+		}
+		resolvedQty, err = money.AddInt64(resolvedQty, take)
+		if err != nil {
+			return 0, 0, err
+		}
+		resolvedValue, err = money.AddInt64(resolvedValue, value)
+		if err != nil {
+			return 0, 0, err
+		}
+		left -= take
+	}
+	return resolvedQty, resolvedValue, nil
+}
+
+func (e *Engine) updatePendingValuationOnResolution(ctx context.Context, tx *sql.Tx, shortfallID string, quantity int64, finalStatus string) error {
+	if quantity <= 0 {
+		return nil
+	}
+	now := time.Now().UTC().UnixMilli()
+	_, err := tx.ExecContext(ctx,
+		`UPDATE pending_valuations
+		    SET resolved_quantity = MIN(quantity, resolved_quantity + ?),
+		        status = CASE WHEN resolved_quantity + ? >= quantity THEN ? ELSE status END,
+		        resolved_at = CASE WHEN resolved_quantity + ? >= quantity THEN ? ELSE resolved_at END
+		  WHERE shortfall_id = ? AND status = 'pending'`,
+		quantity, quantity, finalStatus, quantity, now, shortfallID)
+	if err != nil {
+		return fmt.Errorf("cannot update pending valuation resolution: %w", err)
+	}
+	return nil
 }
 
 func (e *Engine) lastKnownUnitCost(ctx context.Context, tx *sql.Tx, productID string) int64 {
@@ -686,12 +884,14 @@ func (e *Engine) StockValue(ctx context.Context, productID string) (qty, value i
 
 func (e *Engine) outstandingShortfall(ctx context.Context, productID string) (quantity, provisionalValue int64, err error) {
 	err = e.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(shortfall_quantity - settled_quantity), 0),
-		       COALESCE(SUM(provisional_total - COALESCE((
-		           SELECT SUM(ss.provisional_total)
-		             FROM shortfall_settlements ss
-		            WHERE ss.shortfall_id = ns.id
-		       ), 0)), 0)
+		SELECT COALESCE(SUM(shortfall_quantity - settled_quantity - returned_quantity), 0),
+		       COALESCE(SUM(provisional_total
+		           - COALESCE((
+		               SELECT SUM(ss.provisional_total)
+		                 FROM shortfall_settlements ss
+		                WHERE ss.shortfall_id = ns.id
+		             ), 0)
+		           - returned_quantity * COALESCE(provisional_unit_cost, 0)), 0)
 		  FROM negative_stock_shortfalls ns
 		 WHERE ns.product_id = ? AND ns.status IN ('pending', 'partial')`, productID).
 		Scan(&quantity, &provisionalValue)
