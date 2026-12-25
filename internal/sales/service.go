@@ -1627,6 +1627,7 @@ func returnedCostShare(ctx context.Context, tx *sql.Tx, comp shortfallCompositio
 		if err != nil {
 			return 0, 0, 0, err
 		}
+	}
 	recovered, err = money.AddInt64(recovered, realCostShare)
 	if err != nil {
 		return 0, 0, 0, err
