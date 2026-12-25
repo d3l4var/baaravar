@@ -190,11 +190,11 @@ func TestCOST004MultipleShortfallsPreserveRoundingRemainder(t *testing.T) {
 	}
 
 	var settlement costing.Settlement
+	settlementEvent := recordEvent(t, db, "purchase.posted:shm4", events.EventTypePurchasePosted, "purchase", "shm4")
 	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
 		var err error
 		settlement, err = e.Receive(context.Background(), tx, costing.Receipt{
-			EventID: recordEvent(t, db, "purchase.posted:shm4", events.EventTypePurchasePosted, "purchase", "shm4"),
-			ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			EventID: settlementEvent, ProductID: productID, FinancialDate: testsupport.FinancialDate,
 			Quantity: 3, TotalValue: 1001, SourceDocumentID: "purchase-2", SourceDocumentType: "purchase",
 		})
 		return err
@@ -227,16 +227,17 @@ func TestCOST005ReceiptValueOverflowIsRejected(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	e := costing.New(db)
 	productID := testsupport.CreateProduct(t, db, "SKU-SH-OVERFLOW", "کالای سرریز", costing.MethodFIFO)
+	overflowEvent := recordEvent(t, db, "purchase.posted:overflow", events.EventTypePurchasePosted, "purchase", "overflow")
+	var receiveErr error
 	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
-		_, err := e.Receive(context.Background(), tx, costing.Receipt{
-			EventID: recordEvent(t, db, "purchase.posted:overflow", events.EventTypePurchasePosted, "purchase", "overflow"),
-			ProductID: productID, FinancialDate: testsupport.FinancialDate,
+		_, receiveErr = e.Receive(context.Background(), tx, costing.Receipt{
+			EventID: overflowEvent, ProductID: productID, FinancialDate: testsupport.FinancialDate,
 			Quantity: int64(^uint64(0) >> 1), UnitCost: 2,
 			SourceDocumentID: "purchase-overflow", SourceDocumentType: "purchase",
 		})
-		if err == nil {
-			t.Fatal("overflowing quantity × unit cost must be rejected")
-		}
 		return nil
 	})
+	if receiveErr == nil {
+		t.Fatal("overflowing quantity × unit cost must be rejected")
+	}
 }

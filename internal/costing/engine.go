@@ -398,7 +398,10 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		if err != nil {
 			return Result{}, err
 		}
-		res.Amount += prov.ProvisionalAmount
+		res.Amount, err = money.AddInt64(res.Amount, prov.ProvisionalAmount)
+		if err != nil {
+			return Result{}, err
+		}
 		res.Provisional = true
 		res.NeedsRevaluation = true
 		res.ProvisionalAmount = prov.ProvisionalAmount
@@ -423,7 +426,10 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 		source = "none"
 		unitCost = 0
 	}
-	total := short * unitCost
+	total, err := money.MulInt64(short, unitCost)
+	if err != nil {
+		return shortfallResult{}, err
+	}
 	id := ids.New("shf")
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO negative_stock_shortfalls
