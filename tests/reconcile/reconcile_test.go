@@ -88,6 +88,13 @@ func TestScenarioR07R08SalesWithTaxAndPartialReceipt(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("cash sale: %v", err)
 			}
+			var cashAfterSale int64
+			if err := db.QueryRowContext(ctx, `SELECT current_balance FROM cash_accounts WHERE id = 'cash-main'`).Scan(&cashAfterSale); err != nil {
+				t.Fatalf("read cash after sale: %v", err)
+			}
+			if cashAfterSale != 32700 {
+				t.Fatalf("cash balance after cash sale = %d, want 32700", cashAfterSale)
+			}
 			testsupport.AssertInvariants(t, db)
 
 			// R08: فروش نسیه ۳ قلم، دریافت جزئی ۲۰٬۰۰۰
@@ -105,8 +112,27 @@ func TestScenarioR07R08SalesWithTaxAndPartialReceipt(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("partial receipt: %v", err)
 			}
+			var receivableBalance, allocatedToSale int64
+			if err := db.QueryRowContext(ctx, `SELECT balance FROM receivables WHERE source_document_id = ?`, sale.SaleID).Scan(&receivableBalance); err != nil {
+				t.Fatalf("read sale receivable: %v", err)
+			}
+			if err := db.QueryRowContext(ctx, `
+				SELECT COALESCE(SUM(ra.allocated_amount),0)
+				  FROM receivable_allocations ra JOIN receivables r ON r.id = ra.receivable_id
+				 WHERE r.source_document_id = ?`, sale.SaleID).Scan(&allocatedToSale); err != nil {
+				t.Fatalf("sum sale receipt allocations: %v", err)
+			}
+			if receivableBalance != sale.Due-20000 || allocatedToSale != 20000 {
+				t.Fatalf("R08 open-item mismatch: balance=%d want=%d allocated=%d want=20000", receivableBalance, sale.Due-20000, allocatedToSale)
+			}
+			var cashAfterReceipt int64
+			if err := db.QueryRowContext(ctx, `SELECT current_balance FROM cash_accounts WHERE id = 'cash-main'`).Scan(&cashAfterReceipt); err != nil {
+				t.Fatalf("read cash after receipt: %v", err)
+			}
+			if cashAfterReceipt != 52700 {
+				t.Fatalf("cash balance after receipt = %d, want 52700", cashAfterReceipt)
+			}
 			testsupport.AssertInvariants(t, db)
-			_ = sale
 		})
 	}
 }
@@ -208,6 +234,13 @@ func TestScenarioPurchaseReturnsPreserveRoundingRemainders(t *testing.T) {
 			}
 			if taxBalance != 0 {
 				t.Fatalf("input-tax control after full return = %d, want 0", taxBalance)
+			}
+			var payableBalance int64
+			if err := db.QueryRowContext(ctx, `SELECT balance FROM payables WHERE source_document_id = ?`, purchase.PurchaseID).Scan(&payableBalance); err != nil {
+				t.Fatalf("read supplier payable after full return: %v", err)
+			}
+			if payableBalance != 0 {
+				t.Fatalf("supplier payable after full return = %d, want 0", payableBalance)
 			}
 		})
 	}
