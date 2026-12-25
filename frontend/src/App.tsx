@@ -44,8 +44,25 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
+function tabFromHash(): Tab {
+  const id = window.location.hash.slice(1)
+  return TABS.some((item) => item.id === id) ? (id as Tab) : 'dashboard'
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>('dashboard')
+  const [tab, setTab] = useState<Tab>(() => tabFromHash())
+
+  useEffect(() => {
+    const syncTab = () => setTab(tabFromHash())
+    window.addEventListener('hashchange', syncTab)
+    return () => window.removeEventListener('hashchange', syncTab)
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'dashboard' && !window.location.hash) return
+    const nextHash = `#${tab}`
+    if (window.location.hash !== nextHash) window.location.hash = tab
+  }, [tab])
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -105,6 +122,7 @@ export default function App() {
             <button
               key={t.id}
               className={t.id === tab ? 'tab active' : 'tab'}
+              aria-current={t.id === tab ? 'page' : undefined}
               onClick={() => setTab(t.id)}
             >
               {t.label}
