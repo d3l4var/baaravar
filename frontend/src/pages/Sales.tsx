@@ -35,6 +35,8 @@ export default function Sales() {
   const [error, setError] = useState<string | null>(null)
   const [lastSale, setLastSale] = useState<SaleResult | null>(null)
   const [busy, setBusy] = useState(false)
+  // Guard synchronously: keyboard shortcuts can fire before React commits busy=true.
+  const finishingRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
@@ -329,7 +331,7 @@ export default function Sales() {
   const priorSettle = Math.max(effectivePaid - total, 0)
 
   async function finish() {
-    if (cart.length === 0) return
+    if (cart.length === 0 || finishingRef.current) return
     // فروش نسیه (مانده > ۰) بدون مشتری ثبت نمی‌شود؛ به‌جای خطای سرور،
     // فرم سریع مشتری باز می‌شود.
     if ((effectivePaid < total || effectivePaid > total) && !customerId) {
@@ -341,6 +343,7 @@ export default function Sales() {
       setQuickOpen(true)
       return
     }
+    finishingRef.current = true
     setBusy(true)
     setError(null)
     setMessage(null)
@@ -378,6 +381,7 @@ export default function Sales() {
         }
       }
     } finally {
+      finishingRef.current = false
       setBusy(false)
     }
   }
