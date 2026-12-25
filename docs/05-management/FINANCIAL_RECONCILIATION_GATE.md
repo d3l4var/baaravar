@@ -126,8 +126,18 @@ The current location-stock test proves quantity separation only. It does not pro
     defective return keeps the value in `loc-quarantine` as an asset; unsellable return writes off
     12000 to 5401, leaves 1301 unchanged, and the wasted unit still settles on later purchase.
   - Purchase/sales return rounding remainders.
-- Still uncovered scenarios from the matrix: R01, R02–R04, R06, R09–R20, R22–R25, the
-  per-location valuation scenarios, and randomized mixed-operation sequences. The cost layers,
+  - R14/R15: customer receipt, cash-to-bank transfer, POS sale, POS settlement with 500 fee —
+    account balances asserted and no artificial income/expense.
+  - R18: expense from cash and cash shortage/overage adjustments (5101, direction and balances).
+  - R19: stocktake with a concurrent sale between snapshot and count (no double count) and a real
+    variance posted once to the same location.
+  - R22: FIFO two-layer consumption, COGS 320, partial returns 213 + 107 restoring the full COGS
+    without losing rounding remainders.
+  - R24: fiscal close, reopen, post after reopen, re-close with invariants after each step.
+  - R25: deterministic randomized mixed sequence (24 operations: purchases, credit/cash sales,
+    sale/purchase returns, receipts) asserting invariants after every step.
+- Still uncovered scenarios from the matrix: R01–R04, R06, R09–R13, R16, R17, R20, R23, the
+  per-location valuation scenarios, and longer randomized sequences. The cost layers,
   moving average, and shortfall tables remain product-scoped (ADR-005 proposed).
 
 ## Evidence required to pass the gate
