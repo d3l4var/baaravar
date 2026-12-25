@@ -1221,7 +1221,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				return fmt.Errorf("cannot update returned quantity: %w", err)
 			}
 			if n, _ := updated.RowsAffected(); n != 1 {
-				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, orig.returned+alreadyReturned)
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, alreadyReturned+ri.Quantity)
 			}
 
 			// Unsellable returns are physically recorded in the waste location,
@@ -1618,10 +1618,15 @@ func returnedCostShare(ctx context.Context, tx *sql.Tx, comp shortfallCompositio
 	if realReturned > realAvailable {
 		realReturned = realAvailable
 	}
-	realCostShare, err := money.ProportionalDelta(realCost, realReturnedBefore, realReturned, realQuantity)
-	if err != nil {
-		return 0, 0, 0, err
-	}
+	var realCostShare int64
+	if realReturned > 0 {
+		if realQuantity <= 0 {
+			return 0, 0, 0, fmt.Errorf("real return quantity exists without real sale quantity for %s", comp.id)
+		}
+		realCostShare, err = money.ProportionalDelta(realCost, realReturnedBefore, realReturned, realQuantity)
+		if err != nil {
+			return 0, 0, 0, err
+		}
 	recovered, err = money.AddInt64(recovered, realCostShare)
 	if err != nil {
 		return 0, 0, 0, err

@@ -74,8 +74,14 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	var provisional int64
 	var count int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(provisional_total), 0), COUNT(*)
-		   FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+		`SELECT COALESCE(SUM(ns.provisional_total
+		       - COALESCE((SELECT SUM(ss.provisional_total) FROM shortfall_settlements ss
+		                    WHERE ss.shortfall_id = ns.id), 0)
+		       - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0)), 0),
+		        COUNT(*)
+		   FROM negative_stock_shortfalls ns
+		  WHERE ns.status IN ('pending', 'partial')
+		    AND ns.shortfall_quantity - ns.settled_quantity - ns.returned_quantity > 0`).
 		Scan(&provisional, &count); err != nil {
 		return PnL{}, fmt.Errorf("cannot compute provisional cost: %w", err)
 	}
@@ -378,10 +384,10 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		                   WHERE mav.product_id = p.id), 0),
 		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
 		                   WHERE cl.product_id = p.id), 0),
-		        COALESCE((SELECT SUM(ns.provisional_total - COALESCE((
-		                    SELECT SUM(ss.provisional_total) FROM shortfall_settlements ss
-		                     WHERE ss.shortfall_id = ns.id
-		                ), 0))
+		        COALESCE((SELECT SUM(ns.provisional_total
+		                    - COALESCE((SELECT SUM(ss.provisional_total) FROM shortfall_settlements ss
+		                                 WHERE ss.shortfall_id = ns.id), 0)
+		                    - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0))
 		                    FROM negative_stock_shortfalls ns
 		                   WHERE ns.product_id = p.id AND ns.status IN ('pending', 'partial')), 0)
 		   FROM products p

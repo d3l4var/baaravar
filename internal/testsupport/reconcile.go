@@ -165,7 +165,7 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		        FROM cost_layers GROUP BY product_id
 		  ) cl ON cl.product_id = p.id
 		  LEFT JOIN (
-		      SELECT product_id, SUM(shortfall_quantity - settled_quantity) AS quantity
+		      SELECT product_id, SUM(shortfall_quantity - settled_quantity - returned_quantity) AS quantity
 		        FROM negative_stock_shortfalls
 		       WHERE status IN ('pending', 'partial')
 		       GROUP BY product_id
