@@ -1152,6 +1152,10 @@ test('چیدمان داشبورد و صندوق فروش در اندازه‌ه�
   }
 
   await page.getByRole('button', { name: 'فروش', exact: true }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن', exact: true }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
   for (const viewport of viewports) {
     await page.setViewportSize(viewport)
     await expect(page.getByRole('heading', { name: /فروش سریع/ })).toBeVisible()
