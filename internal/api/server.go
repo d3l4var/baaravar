@@ -669,15 +669,13 @@ func (s *Server) handleSetCount(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
-	if err := s.take.SetCount(r.Context(), r.PathValue("id"), payload.ProductID, payload.Counted); err != nil {
+	var unitCost *int64
+	if payload.UnitCost != 0 {
+		unitCost = &payload.UnitCost
+	}
+	if err := s.take.SetCountAndUnitCost(r.Context(), r.PathValue("id"), payload.ProductID, payload.Counted, unitCost); err != nil {
 		writeDomainError(w, err)
 		return
-	}
-	if payload.UnitCost > 0 {
-		if err := s.take.SetUnitCost(r.Context(), r.PathValue("id"), payload.ProductID, payload.UnitCost); err != nil {
-			writeDomainError(w, err)
-			return
-		}
 	}
 	d, err := s.take.Detail(r.Context(), r.PathValue("id"))
 	if err != nil {
