@@ -140,7 +140,7 @@ func TestScenarioR21NegativeStockSaleIsRejected(t *testing.T) {
 	testsupport.AssertInvariants(t, db)
 }
 
-// R06/R12 rounding coverage: three one-unit returns must allocate every
+// Partial-return rounding coverage: three one-unit returns must allocate every
 // original integer amount exactly, without losing division remainders.
 func TestScenarioPurchaseReturnsPreserveRoundingRemainders(t *testing.T) {
 	db := testsupport.OpenDB(t)
@@ -155,7 +155,7 @@ func TestScenarioPurchaseReturnsPreserveRoundingRemainders(t *testing.T) {
 	}
 	purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1004}},
+		Items:      []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1004}},
 		LandedCost: 1,
 	})
 	if err != nil {
@@ -219,7 +219,7 @@ func TestScenarioSalesReturnsPreserveRoundingRemainders(t *testing.T) {
 	}
 	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1001}},
+		Items:      []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1001}},
 		LandedCost: 1,
 	}); err != nil {
 		t.Fatalf("purchase: %v", err)
