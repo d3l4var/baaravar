@@ -27,6 +27,7 @@ export default function Sales() {
   const [suggOpen, setSuggOpen] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
   const [selected, setSelected] = useState(-1)
+  const [clearConfirm, setClearConfirm] = useState(false)
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
   const [paid, setPaid] = useState<number | null>(null)
   const [date, setDate] = useState(todayISO())
@@ -152,10 +153,17 @@ export default function Sales() {
       try {
         m = await api.lookup(code)
       } catch {
-        // اگر بارکد نبود، اولین پیشنهاد نام/کد انتخاب می‌شود
-        const list = sugg.length > 0 ? sugg : await api.searchProducts(code)
-        if (!list || list.length === 0) throw new Error('کالایی با این بارکد یا نام یافت نشد')
-        m = list[0]
+        // جست‌وجوی متنی فقط پیشنهاد می‌دهد؛ انتخاب خودکار اولین نتیجه برای فروش ایمن نیست.
+        const list = await api.searchProducts(code)
+        if (!Array.isArray(list) || list.length === 0) {
+          throw new Error('کالایی با این بارکد یا نام یافت نشد')
+        }
+        setBarcode(code)
+        setSugg(list)
+        setSuggOpen(true)
+        setError(null)
+        setMessage('تطبیق دقیق پیدا نشد؛ برای افزودن کالا یکی از پیشنهادها را انتخاب کنید.')
+        return
       }
       await addByMatch(m)
     } catch (err) {
@@ -251,6 +259,14 @@ export default function Sales() {
     setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
 
+  function clearCart() {
+    setCart([])
+    setSelected(-1)
+    setPaid(null)
+    setClearConfirm(false)
+    setMessage('سبد فروش پاک شد')
+  }
+
   function adjustQty(index: number, delta: number) {
     setCart((prev) =>
       prev.map((l, i) =>
@@ -259,7 +275,7 @@ export default function Sales() {
     )
   }
 
-  // میان‌برهای صندوق: F2 اسکن، F9 ثبت، Esc پاک‌سازی، +/- مقدار، Delete حذف
+  // میان‌برهای صندوق: F2 اسکن، F9 ثبت، Esc بستن حالت‌های فرعی، +/- مقدار، Delete حذف
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const el = e.target as HTMLElement | null
@@ -278,16 +294,11 @@ export default function Sales() {
         return
       }
       if (e.key === 'Escape') {
-        if (inField) {
-          ;(el as HTMLInputElement).blur()
-          return
-        }
         e.preventDefault()
-        if (cart.length > 0) {
-          setCart([])
-          setSelected(-1)
-          setMessage('سبد پاک شد')
-        }
+        if (inField) (el as HTMLInputElement).blur()
+        setSuggOpen(false)
+        setQuickOpen(false)
+        setClearConfirm(false)
         return
       }
       if (inField) return
@@ -427,7 +438,26 @@ export default function Sales() {
       </section>
 
       <section className="panel">
-        <h2>اقلام فاکتور</h2>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2>اقلام فاکتور</h2>
+          {cart.length > 0 && (
+            clearConfirm ? (
+              <div className="row">
+                <span className="warn">پاک‌کردن همهٔ اقلام؟</span>
+                <button type="button" className="ghost" onClick={() => setClearConfirm(false)}>
+                  انصراف
+                </button>
+                <button type="button" className="primary" onClick={clearCart}>
+                  تأیید پاک‌سازی
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="ghost" onClick={() => setClearConfirm(true)}>
+                پاک کردن سبد
+              </button>
+            )
+          )}
+        </div>
         {cart.length === 0 ? (
           <p className="muted">فاکتور خالی است.</p>
         ) : (
