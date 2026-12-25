@@ -50,8 +50,7 @@ func TestSettingsServiceGuardForInstallationID(t *testing.T) {
 		t.Fatal("expected seeded settings in list")
 	}
 
-	// رگرسیون: تنظیمات سیستمیِ قابل‌ویرایش محصول همچنان از سرویس قابل تغییرند
-	// (تفاوت آگاهانه با قاعدهٔ عام §6 سند مشخصات؛ در توضیح PR ثبت شده است).
+	// استثناهای مصوب §6 (فهرست صریح UI/backup) همچنان قابل تغییرند.
 	if err := svc.Set(ctx, "ui", "calendar", "gregorian"); err != nil {
 		t.Fatalf("ui/calendar must stay editable: %v", err)
 	}
@@ -60,5 +59,30 @@ func TestSettingsServiceGuardForInstallationID(t *testing.T) {
 	}
 	if err := svc.Set(ctx, "backup", "interval_hours", "12"); err != nil {
 		t.Fatalf("backup/interval_hours must stay editable: %v", err)
+	}
+	if err := svc.Set(ctx, "ui", "language", "en"); err != nil {
+		t.Fatalf("ui/language must stay editable: %v", err)
+	}
+
+	// قاعدهٔ عام §6: هر ردیف سیستمی خارج از فهرست استثناها باید رد شود.
+	// general/currency در seed سیستمی است و نباید قابل تغییر باشد.
+	if err := svc.Set(ctx, "general", "currency", "USD"); err == nil {
+		t.Fatal("system key outside the exception list must be rejected (general/currency)")
+	}
+	var cur string
+	if err := db.QueryRow(`SELECT value FROM settings WHERE category='general' AND key='currency'`).Scan(&cur); err != nil {
+		t.Fatalf("read currency: %v", err)
+	}
+	if cur != "RIAL" {
+		t.Fatalf("protected system key changed: %q", cur)
+	}
+	// کلید سیستمی ناشناختهٔ آینده پیش‌فرض محافظت‌شده است.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO settings (id, category, key, value, value_type, description, is_system, created_at, updated_at)
+		 VALUES ('set-future', 'general', 'future_flag', 'x', 'text', 'آزمون', 1, 1, 1)`); err != nil {
+		t.Fatalf("seed future system key: %v", err)
+	}
+	if err := svc.Set(ctx, "general", "future_flag", "y"); err == nil {
+		t.Fatal("unknown system key must be protected by the generic rule")
 	}
 }
