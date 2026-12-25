@@ -21,6 +21,8 @@ type InvariantReport struct {
 	TrialCredit          int64
 	CashMismatches       int
 	CashLedgerMismatches int
+	ReceivableMismatches int
+	PayableMismatches    int
 	ChequeMismatches     int
 	StockQuantityDrift   int
 	StockValue           int64
@@ -35,6 +37,7 @@ type InvariantReport struct {
 //   - هر سند حسابداری قطعی متوازن است و سند غیرقطعی (draft) باقی نمانده است.
 //   - جمع بدهکار و بستانکار تراز آزمایشی برابر است.
 //   - مانده هر حساب صندوق/بانک با گردش تراکنش‌ها و با حساب دفتر کل تطبیق دارد.
+//   - ماندهٔ دریافتنی/پرداختنی با تخصیص‌های نقدی و اثر برگشت‌های ثبت‌شده در کنترل دفتر کل تطبیق دارد.
 //   - تخصیص چک‌ها با مطالبات/پرداختنی‌ها/پیش‌پرداخت‌ها هم‌خوان است.
 //   - ماندهٔ هر (کالا، محل) برابر جمع تغییرناپذیر حرکات انبار است.
 //   - ارزش انبار (StockOnHand؛ سطح محصول) برابر مانده بدهکار حساب ۱۳۰۱ است.
@@ -81,6 +84,48 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	}
 	if rep.CashLedgerMismatches, err = cash.CheckLedgerReconciliation(ctx, db); err != nil {
 		t.Fatalf("cash ledger reconciliation: %v", err)
+	}
+
+	// Open-item allocated_amount includes cash allocations plus the portion of
+	// posted returns applied to the control account. Recompute both sides from
+	// their independent allocation rows and return journal lines.
+	if err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM receivables r
+		 WHERE r.allocated_amount <>
+		       COALESCE((SELECT SUM(ra.allocated_amount)
+		                   FROM receivable_allocations ra
+		                   JOIN cash_transactions ct ON ct.id = ra.cash_transaction_id
+		                  WHERE ra.receivable_id = r.id AND ct.status = 'posted'), 0)
+		     + COALESCE((SELECT SUM(jl.credit - jl.debit)
+		                   FROM sales_returns sr
+		                   JOIN journal_entries je
+		                     ON je.source_document_id = sr.id
+		                    AND je.source_document_type = 'sale'
+		                    AND je.status IN ('posted', 'reversed')
+		                   JOIN journal_lines jl
+		                     ON jl.journal_entry_id = je.id AND jl.account_code = '1201'
+		                  WHERE sr.original_sale_id = r.source_document_id), 0)`).Scan(&rep.ReceivableMismatches); err != nil {
+		t.Fatalf("receivable allocation reconciliation: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM payables p
+		 WHERE p.allocated_amount <>
+		       COALESCE((SELECT SUM(pa.allocated_amount)
+		                   FROM payable_allocations pa
+		                   JOIN cash_transactions ct ON ct.id = pa.cash_transaction_id
+		                  WHERE pa.payable_id = p.id AND ct.status = 'posted'), 0)
+		     + COALESCE((SELECT SUM(jl.debit - jl.credit)
+		                   FROM purchase_returns pr
+		                   JOIN journal_entries je
+		                     ON je.source_document_id = pr.id
+		                    AND je.source_document_type = 'purchase'
+		                    AND je.status IN ('posted', 'reversed')
+		                   JOIN journal_lines jl
+		                     ON jl.journal_entry_id = je.id AND jl.account_code = '2101'
+		                  WHERE pr.original_purchase_id = p.source_document_id), 0)`).Scan(&rep.PayableMismatches); err != nil {
+		t.Fatalf("payable allocation reconciliation: %v", err)
 	}
 	if rep.ChequeMismatches, err = cheques.CheckAllocationConsistency(ctx, db); err != nil {
 		t.Fatalf("cheque allocation consistency: %v", err)
@@ -132,6 +177,13 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	}
 	if rep.CashLedgerMismatches != 0 {
 		t.Fatalf("cash ledger mismatches: %d", rep.CashLedgerMismatches)
+	}
+
+	if rep.ReceivableMismatches != 0 {
+		t.Fatalf("receivable subledger/control-account mismatches: %d", rep.ReceivableMismatches)
+	}
+	if rep.PayableMismatches != 0 {
+		t.Fatalf("payable subledger/control-account mismatches: %d", rep.PayableMismatches)
 	}
 	if rep.ChequeMismatches != 0 {
 		t.Fatalf("cheque allocation mismatches: %d", rep.ChequeMismatches)
