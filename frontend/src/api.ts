@@ -462,11 +462,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAccessToken()
   const res = await fetch(path, {
     signal: controller.signal,
+    ...init,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
     },
-    ...init,
   }).finally(() => clearTimeout(timer))
   if (res.status === 401) {
     window.dispatchEvent(new Event('baravar:unauthorized'))
@@ -745,6 +746,19 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
   settings: () => request<Setting[]>('/api/settings'),
+  createJournalEntry: (payload: {
+    financialDate: string
+    description: string
+    lines: { accountCode: string; debit: number; credit: number }[]
+  }) =>
+    request<{ entryId: string; documentNo: string; totalDebit: number; totalCredit: number }>(
+      '/api/journal-entries',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': window.crypto.randomUUID() },
+        body: JSON.stringify(payload),
+      },
+    ),
   updateSetting: (payload: { category: string; key: string; value: string }) =>
     request<{ category: string; key: string; value: string }>('/api/settings', {
       method: 'PUT',

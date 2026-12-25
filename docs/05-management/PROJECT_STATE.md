@@ -19,8 +19,9 @@
 | شاخص | وضعیت شاخهٔ اصلاحات |
 |------|----------------------|
 | مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
-| Migrationها | ۶۷ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0072 است، اما شماره‌ها پیوسته نیستند |
+| Migrationها | ۶۸ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0072 است، اما شماره‌ها پیوسته نیستند |
 | Migrationهای 0051–0054 | پورت P0-0046..0049 (ایندکس‌های عملکردی، denormalize خطوط دفتر کل، ایندکس‌های پوشا، ایندکس قیمت واحد)؛ موتور حسابداری `financial_date`/`source_event_type` را روی خطوط دفتر کل می‌نویسد |
+| Migration 0060 | پورت P0-0057: سند اصلاحی دستی (`journal.adjustment`، سند مبدأ `journal_entry`)؛ سرویس `internal/journal` با idempotency، محدودیت حساب‌های زیردفتر و audit؛ API و پنل گزارش‌ها |
 | Migration 0057 | پورت P0-0056: تنظیم `ui/currency_display` (ریال/تومان)؛ نمایش مبالغ در UI با `rial()` و `setCurrencyDisplay`؛ استثنای فهرست‌شده در `editableSystemKeys` با اعتبارسنجی rial/toman |
 | Migration 0056 | پورت P0-0055: ستون `products.reorder_point`؛ آستانهٔ مؤثر هشدار/پیشنهاد = نقطهٔ سفارش (اگر >۰) وگرنه `min_stock`؛ سرویس محصول/گزارش/API و فیلد UI محصولات |
 | Migration 0055 | پورت P0-0052 + بخشی از P0-0051: ستون `purchase_return_items.return_tax`، تابع SQLite `baravar_mul_div_floor` در آداپتور، بازسازی دقیق مالیات برگشت خرید و فروش؛ `purchasing.Return` سهم مالیات هر قلم را ذخیره می‌کند |

@@ -2380,3 +2380,26 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   تنظیمات و بازگشت به ریال). محلی روی دادهٔ تازه: **۵۱/۵۱** Playwright سبز (۵۳.۳ ثانیه).
 - `go test ./... -count=1` = **EXIT=0**؛ fresh migrate **۶۷ فایل** و health-check سالم؛
   `go vet`/`gofmt` تمیز.
+
+---
+
+## دور هشتاد‌وچهارم — پورت P0-0057: سند اصلاحی دستی (۲۰۲۶-۱۲-۲۵)
+
+- **`migrations/0060_p0_manual_journal.sql`** (SQL عیناً از P0-0057): نوع رویداد
+  `journal.adjustment` در `accounting_event_types` و بازسازی `business_events` با
+  `journal_entry` در انواع سند مبدأ.
+- **`internal/core/idempotency`** (پورت مستقیم P0): `Key/Hash/Replay/Begin/Complete` روی
+  جدول موجود `operation_idempotency`.
+- **`internal/journal`**: `Create` — اعتبارسنجی سند متوازن (حداقل دو خط، هر خط فقط
+  بدهکار یا بستانکار)، دورهٔ باز، رد حساب‌های دارای زیردفتر/پروژکشن (۱۳۰۱، ۱۲۰۱، ۲۱۰۱،
+  ۱۲۰۲، ۲۱۰۲، ۱۴۰۱، ۲۳۰۰ و کدهای صندوق)، ثبت رویداد + `PostLines` + `audit_logs`،
+  بازپخش ایدمپوتنس؛ آزمون‌های P0 (`service_test.go`) عیناً منتقل و سبز.
+- **`internal/core/events`**: `EventTypeJournalAdjustment` با اثر `journal_entry`.
+- **API**: `POST /api/journal-entries` با هدر اجباری `Idempotency-Key`.
+- **UI**: پنل «سند اصلاحی دستی» در `Reports.tsx` (تاریخ شمسی، شرح، خطوط پویا، جمع
+  بدهکار/بستانکار، خطای عدم توازن سمت کلاینت) و `api.createJournalEntry` (ادغام هدرها
+  در `request()` اصلاح شد تا هدر `Idempotency-Key` با Authorization تداخل نکند).
+- **E2E**: «ثبت سند اصلاحی دستی متوازن از گزارش‌ها» — محلی روی دادهٔ تازه **۵۲/۵۲**
+  سبز (۵۶.۱ ثانیه).
+- `go test ./... -count=1` = **EXIT=0** (۲۹ بسته)؛ fresh migrate **۶۸ فایل** و
+  health-check سالم؛ CI روی `9372104` (run 51791925249) کامل success.
