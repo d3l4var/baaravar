@@ -926,9 +926,28 @@ export const api = {
     request<void>(`/api/purchases/${purchaseId}`, { method: 'DELETE' }),
 }
 
+// واحد نمایش مبالغ در رابط کاربری. ذخیره‌سازی همیشه ریال است؛ این فقط
+// قالب‌بندی نمایش را عوض می‌کند (تنظیم ui/currency_display، پورت P0-0056).
+let currencyDisplay: 'rial' | 'toman' = 'rial'
+
+export function setCurrencyDisplay(mode: string): void {
+  currencyDisplay = mode === 'toman' ? 'toman' : 'rial'
+}
+
+export function getCurrencyDisplay(): 'rial' | 'toman' {
+  return currencyDisplay
+}
+
 export function rial(value: number): string {
   const sign = value < 0 ? '-' : ''
-  const digits = Math.abs(value).toString()
+  const abs = Math.abs(value)
+  if (currencyDisplay === 'toman') {
+    const whole = Math.floor(abs / 10)
+    const frac = abs % 10
+    const grouped = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
+    return `${sign}${grouped}${frac ? `.${frac}` : ''} تومان`
+  }
+  const digits = abs.toString()
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
   return `${sign}${grouped} ریال`
 }

@@ -2361,3 +2361,22 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   همهٔ **۵۰/۵۰** آزمون Playwright روی پایگاه تازه سبز شد؛ CI خود دمو را از سورس
   اجرا می‌کند و این مشکل را ندارد (درس: پس از تغییر موتور/اسکیما باینری دموی محلی بازساخته شود).
 - `go test ./... -count=1` = **EXIT=0**؛ fresh migrate **۶۶ فایل** و health-check سالم.
+
+---
+
+## دور هشتاد‌وسوم — پورت P0-0056 (واحد نمایش مبالغ ریال/تومان) (۲۰۲۶-۱۲-۲۵)
+
+- **`migrations/0057_p0_currency_display_setting.sql`** (SQL عیناً از P0-0056):
+  ردیف `ui/currency_display` با مقدار پیش‌فرض `rial`.
+- **Backend**: `internal/settings/service.go` کلید `ui/currency_display` را به فهرست
+  مصوب `editableSystemKeys` افزود (هم‌راستا با `ui/calendar` و `ui/language`) و مقدار را
+  به `rial|toman` محدود کرد؛ `general/currency` و سایر کلیدهای سیستمی قفل می‌مانند.
+  آزمون `TestCurrencyDisplaySettingEditableAndValidated`.
+- **Frontend**: `api.ts` (`currencyDisplay`، `setCurrencyDisplay/getCurrencyDisplay` و
+  شاخهٔ تومان در `rial()` با تقسیم بر ۱۰ و نمایش یک رقم اعشار در صورت باقی‌مانده)،
+  `App.tsx` خواندن تنظیم در mount و رندر مجدد، `Settings.tsx` برچسب + `select`
+  «واحد نمایش مبالغ» و اعمال فوری پس از ذخیره.
+- **E2E**: آزمون «نمایش مبالغ به تومان با تنظیم واحد نمایش» (کارت‌های داشبورد، انتخاب
+  تنظیمات و بازگشت به ریال). محلی روی دادهٔ تازه: **۵۱/۵۱** Playwright سبز (۵۳.۳ ثانیه).
+- `go test ./... -count=1` = **EXIT=0**؛ fresh migrate **۶۷ فایل** و health-check سالم؛
+  `go vet`/`gofmt` تمیز.

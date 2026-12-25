@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { setAccessToken } from './api'
+import { api, setAccessToken, setCurrencyDisplay } from './api'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
 import Invoices from './pages/Invoices'
@@ -45,6 +45,23 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 export default function App() {
+  const [, setCurrencyTick] = useState(0)
+
+  // واحد نمایش مبالغ از تنظیمات خوانده می‌شود (ذخیره‌سازی همیشه ریال است)
+  useEffect(() => {
+    api
+      .settings()
+      .then((list) => {
+        const row = (Array.isArray(list) ? list : []).find(
+          (s) => s.category === 'ui' && s.key === 'currency_display',
+        )
+        setCurrencyDisplay(row?.value === 'toman' ? 'toman' : 'rial')
+        // برای اعمال فوری روی رندر بعدی
+        setCurrencyTick((v) => v + 1)
+      })
+      .catch(() => undefined)
+  }, [])
+
   const [tab, setTab] = useState<Tab>('dashboard')
   // کد دسترسی فقط وقتی لازم می‌شود که سرور با --host غیرمحلی و توکن اجرا شده باشد
   const [needToken, setNeedToken] = useState(false)

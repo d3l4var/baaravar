@@ -99,7 +99,8 @@ superseded items are not ported because this branch already has an equivalent:
 | 0053_purchase_return_landed_cost | **0050** | ported: `purchase_return_items.landed_cost_reversed`, `purchasing.Return` adds the proportional landed share to `return_total` and supplier debt (via cumulative `proportionalShare`), so no artificial 6001 variance remains |
 | 0054_account_6001_expense | — | superseded by branch 0068 (same idempotent UPDATE) |
 | 0055_reorder_point | **0056** | ported (`migrations/0056_p0_reorder_point.sql`): `products.reorder_point`; effective threshold = reorder_point when > 0 else min_stock in StockOnHand/LowStock/PurchaseSuggestions; products create/list/detail/update + API payloads + Products UI field; `tests/reconcile/reorder_point_test.go` |
-| 0056_currency_display_setting … 0060_sales_return_base_quantity | 0050+ | pending; note `return_quantity_base`/`purchase_return_items.return_quantity_base` already exist from branch 0048, so P0-0060 reduces to a backfill check |
+| 0056_currency_display_setting | **0057** | ported (`migrations/0057_p0_currency_display_setting.sql`): `ui/currency_display` setting; UI display switches between rial/toman (`api.ts` `rial()` + `setCurrencyDisplay`, App reads setting, Settings select + save applies immediately), settings service allowlists `ui/currency_display` with rial/toman validation; test `TestCurrencyDisplaySettingEditableAndValidated` + Playwright «نمایش مبالغ به تومان» |
+| 0057_manual_journal … 0060_sales_return_base_quantity | 0050+ | pending; note `return_quantity_base`/`purchase_return_items.return_quantity_base` already exist from branch 0048, so P0-0060 reduces to a backfill check |
 
 Ported migrations keep P0's SQL verbatim except header/renumbering comments; since none of these
 files has ever run on a user database, the slots are free to assign out of P0 order as long as
