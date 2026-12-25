@@ -2200,3 +2200,21 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   ۱۳۰۱=۱۰۰ با کسری موقت مکان‌محور. آزمون همچنین نبود ستون `stock_location_id` در
   `cost_layers`/`moving_average_values` را ادعا می‌کند تا پس از تغییر اسکیما صریحاً بشکند.
 - سند دروازه و ADR-005 به‌روز شدند (وضعیت: fixtureها کامل، پیاده‌سازی شروع نشده).
+
+---
+
+## دور هفتاد‌وپنجم — طرح پیاده‌سازی ADR-005 و آزمون‌های test-first با برچسب (۲۰۲۶-۱۲-۲۵)
+
+- **`docs/05-management/ADR005_IMPLEMENTATION_PLAN.md`**: نقشهٔ چهارفازی — migration
+  0070 با جدول‌های `valuation_*` دارای `stock_location_id`، بازسازی زمانی قطعی از
+  `stock_movements` با بازبینی مجموع در برابر جدول‌های قدیم و ۱۳۰۱ و rollback در صورت
+  ابهام؛ تغییر امضاهای `internal/costing` به مکان اجباری؛ مسیردهی برگشت/ضایعات/انتقال/
+  انبارگردانی؛ گزارش‌گیری مکان‌محور (۱۳۰۱ = main + quarantine)؛ و جایگزینی tripwire با
+  ادعاهای ADR.
+- **`tests/reconcile/location_spec_test.go`** با `//go:build locationaware`: دو آزمون
+  test-first که امروز با پیام‌های روشن شکست می‌خورند:
+  ۱) نبود `stock_location_id` در جدول‌های ارزش‌گذاری؛
+  ۲) مصرف ارزش قرنطینه توسط فروش loc-main (COGS=۱۰۰ به جای کسری موقت).
+  اجرا: `go test -tags locationaware ./tests/reconcile/ -run TestSpecADR005 -count=1`.
+  مجموعهٔ پیش‌فرض CI بدون برچسب دست‌نخورده و `go vet` تمیز است.
+- سند دروازه به‌روز شد.

@@ -179,6 +179,10 @@ The current location-stock test proves quantity separation only. It does not pro
   consume quarantine value: 1301 must stay 100 with a location-scoped shortfall. The test also
   asserts that `cost_layers` / `moving_average_values` have no `stock_location_id` column, so it
   fails loudly once the schema changes and must be replaced by the per-location assertions.
+- Test-first spec for ADR-005 lives in `tests/reconcile/location_spec_test.go` behind the
+  `locationaware` build tag (`go test -tags locationaware ./tests/reconcile/ -run TestSpecADR005`);
+  both specs currently fail as intended (missing `stock_location_id`; COGS 100 from quarantine)
+  and the phased implementation steps are in `ADR005_IMPLEMENTATION_PLAN.md`.
 - Still uncovered: implementing the ADR-005 location-aware valuation and its per-location
   reconciliation (quarantine/waste value separated from product-wide totals), and longer
   randomized sequences. The cost layers, moving average, and shortfall tables remain
