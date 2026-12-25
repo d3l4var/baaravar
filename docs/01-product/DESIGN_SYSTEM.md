@@ -35,7 +35,7 @@ All controls in the same row must share a common baseline and height. Labels ali
 - Minimum interactive target: 44 × 44 CSS px. Increase to 48 px for primary high-frequency actions where space allows.
 - Do not rely on hover for any action or information.
 - Keep primary actions in predictable locations; destructive actions require explicit confirmation and visual separation.
-- At narrow widths, reflow multi-column forms into one column and convert dense tables to an intentional compact/scrollable representation rather than clipping columns.
+- At the supported minimum width (1024 CSS px), reflow constrained multi-column forms deliberately and keep dense tables inside their own scrollable region rather than clipping columns. Viewports below 1024 px are out of scope.
 - Avoid page-level horizontal overflow. Local horizontal scrolling is allowed only for genuinely tabular data.
 - "No-scroll" is a goal for frequent point-of-sale tasks on supported desktop/tablet viewport sizes, not a promise for every screen height or every data state. Long lists and reports may scroll within their content region.
 
@@ -85,8 +85,8 @@ Status colors are semantic and must always be paired with text or an icon; never
 - Toast: transient confirmation only; never the sole record of a financial result or validation error.
 
 ## Layout and alignment
-- Use a 12-column desktop grid with consistent gutters; use 8 columns for tablet and 4 for mobile.
-- Establish a shared page header pattern: title and contextual description on the inline-start; primary actions on the opposite side; wrap deliberately on mobile.
+- Use a 12-column desktop grid with consistent gutters; use an 8-column grid for large landscape tablets and compact laptops (1024–1279 px). Phone layouts are not part of this product.
+- Establish a shared page header pattern: title and contextual description on the inline-start; primary actions on the opposite side; preserve hierarchy at the 1024 px minimum supported width.
 - Cards in a row align top edges and use consistent padding. KPI cards share label, value, and supporting-metadata positions.
 - Form labels, controls, validation messages, and helper text follow a single vertical rhythm.
 - Align monetary values to the inline-end and use tabular numerals. Always show the currency unit where ambiguity is possible.
@@ -119,7 +119,7 @@ The theme toggle changes semantic token values only. It must not change componen
 7. No hover-only affordances; error, empty, loading, disabled and destructive states are defined.
 8. RTL text and embedded LTR identifiers render without bidi layout defects.
 9. POS scan, ambiguous search, cart clearing, quantity editing and settlement are covered by interaction tests.
-10. Responsive screenshots are reviewed at desktop, tablet and narrow mobile breakpoints; visual regression diffs are reviewed rather than blindly accepted.
+10. Responsive screenshots are reviewed at 1366×768, 1280×720, 1024×768 and 1024×600; visual regression diffs are reviewed rather than blindly accepted.
 
 ## Implementation sequence
 1. Tokens and theme provider.
