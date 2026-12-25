@@ -101,12 +101,12 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		                  WHERE ra.receivable_id = r.id AND ct.status = 'posted'), 0)
 		     + COALESCE((SELECT SUM(jl.credit - jl.debit)
 		                   FROM sales_returns sr
-		                   JOIN journal_entries je
-		                     ON je.source_document_id = sr.id
-		                    AND je.source_document_type = 'sale'
-		                    AND je.status IN ('posted', 'reversed')
 		                   JOIN journal_lines jl
-		                     ON jl.journal_entry_id = je.id AND jl.account_code = '1201'
+		                     ON jl.source_document_id = sr.id
+		                    AND jl.source_document_type = 'sale'
+		                    AND jl.account_code = '1201'
+		                   JOIN journal_entries je
+		                     ON je.id = jl.journal_entry_id AND je.status = 'posted'
 		                  WHERE sr.original_sale_id = r.source_document_id), 0)`).Scan(&rep.ReceivableMismatches); err != nil {
 		t.Fatalf("receivable allocation reconciliation: %v", err)
 	}
@@ -120,12 +120,12 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		                  WHERE pa.payable_id = p.id AND ct.status = 'posted'), 0)
 		     + COALESCE((SELECT SUM(jl.debit - jl.credit)
 		                   FROM purchase_returns pr
-		                   JOIN journal_entries je
-		                     ON je.source_document_id = pr.id
-		                    AND je.source_document_type = 'purchase'
-		                    AND je.status IN ('posted', 'reversed')
 		                   JOIN journal_lines jl
-		                     ON jl.journal_entry_id = je.id AND jl.account_code = '2101'
+		                     ON jl.source_document_id = pr.id
+		                    AND jl.source_document_type = 'purchase'
+		                    AND jl.account_code = '2101'
+		                   JOIN journal_entries je
+		                     ON je.id = jl.journal_entry_id AND je.status = 'posted'
 		                  WHERE pr.original_purchase_id = p.source_document_id), 0)`).Scan(&rep.PayableMismatches); err != nil {
 		t.Fatalf("payable allocation reconciliation: %v", err)
 	}
@@ -156,7 +156,9 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		  LEFT JOIN moving_average_values mav ON mav.product_id = p.id
 		  LEFT JOIN (
 		      SELECT product_id, SUM(quantity_balance) AS quantity
-		        FROM stock_balances GROUP BY product_id
+		        FROM stock_balances
+		       WHERE location_id <> 'loc-waste'
+		       GROUP BY product_id
 		  ) sb ON sb.product_id = p.id
 		  LEFT JOIN (
 		      SELECT product_id, SUM(quantity_remaining) AS quantity
