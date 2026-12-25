@@ -319,13 +319,20 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
+			// سهم مالیات ورودی این قلم برای ممیزی و بازگشت‌پذیری ذخیره می‌شود
+			// (Migration 0055 / P0-0051)؛ همان الگوریتم تجمعی مالیات فروش.
+			taxShareForItem, err := money.ProportionalDelta(lineTax, returned, ri.Quantity, quantity)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO purchase_return_items
 				 (id, purchase_return_id, original_purchase_item_id, product_id,
-				  return_quantity, return_quantity_base, return_amount, landed_cost_reversed, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				  return_quantity, return_quantity_base, return_amount, landed_cost_reversed,
+				  return_tax, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ids.New("pri"), returnID, ri.PurchaseItemID, productID,
-				ri.Quantity, returnBaseQuantity, returnAmount, landedShare, now); err != nil {
+				ri.Quantity, returnBaseQuantity, returnAmount, landedShare, taxShareForItem, now); err != nil {
 				return fmt.Errorf("cannot insert purchase return item: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx,
@@ -342,12 +349,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    "loc-main",
 				QuantityDelta: -returnBaseQuantity,
 			})
-			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی
-			taxShare, err := money.ProportionalDelta(lineTax, returned, ri.Quantity, quantity)
-			if err != nil {
-				return err
-			}
-			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
+			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShareForItem)
 			if err != nil {
 				return err
 			}

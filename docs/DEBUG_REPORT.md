@@ -2319,3 +2319,22 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
 - جدول Port ledger در `CRITICAL_INTEGRITY_REMEDIATION_PLAN.md` و `PROJECT_STATE`
   (۶۴ فایل migration) به‌روز شد؛ fresh migrate ۶۴ فایل و health-check بدون هشدار؛
   `go test ./... -count=1` = **EXIT=0**.
+
+---
+
+## دور هشتاد‌ویکم — پورت P0-0052 (بازسازی دقیق مالیات برگشت) + بخش مالیات P0-0051 (۲۰۲۶-۱۲-۲۵)
+
+- **`adapters/database/sqlite/integer_math.go`** (عیناً از P0): تابع قطعی
+  `baravar_mul_div_floor` با `math/big` برای `floor(a*b/c)` بدون سرریز میانی؛ آزمون
+  `TestBaravarMulDivFloorExact` (از جمله حاصل‌ضرب میانی ۹e۲۴ و ورودی نامعتبر).
+- **`migrations/0055_p0_exact_return_tax_backfill.sql`**: ستون
+  `purchase_return_items.return_tax` (بخش لازم P0-0051) + بازسازی دقیق مالیات برگشت
+  خرید و فروش با تابع بالا و ترتیب قطعی `document_no` (بدنهٔ SQL عیناً از P0-0052).
+- **`internal/purchasing/service.go`**: `Return` سهم مالیات هر قلم برگشت را با همان
+  الگوریتم تجمعی فروش (`money.ProportionalDelta`) ذخیره می‌کند و همان مقدار را در جمع
+  مالیات برمی‌گرداند (یک منبع حقیقت).
+- **آزمون `TestPurchaseReturnTaxStoredPerItemAndReversed`**: خرید ۳×۱۰۰٬۰۰۰ + ۹٪
+  (جمع ۳۲۷٬۰۰۰)، سه برگشت یک‌واحدی هر کدام `return_tax=9000`، جمع ۲۷٬۰۰۰، خالص
+  برگشت ۳۰۰٬۰۰۰، پایان ۲۲۰۰=۰ و ۱۳۰۱=۰، با `AssertInvariants` هر گام.
+- عیب‌یابی کامل: `go vet`/`gofmt` تمیز؛ `go test ./... -count=1` = **EXIT=0** (۲۸
+  بسته)؛ fresh migrate **۶۵ فایل** و health-check بدون هشدار.

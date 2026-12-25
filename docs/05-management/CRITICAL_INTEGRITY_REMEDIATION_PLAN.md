@@ -94,7 +94,8 @@ superseded items are not ported because this branch already has an equivalent:
 | 0048_journal_cover_indexes | **0053** | ported verbatim (`migrations/0053_p0_journal_cover_indexes.sql`): covering indexes replace the 0051/0052 helper indexes |
 | 0049_product_price_unit_index | **0054** | ported verbatim (`migrations/0054_p0_product_price_unit_index.sql`): `idx_product_prices_unit` |
 | 0050_sales_return_tax | **0049** | ported: `sales_return_items.return_tax`, historical backfill, `sales.Return` writes the per-line share, `SalesByProduct`/`ProfitByCategory`/`MonthlySales` revenue excludes tax (sale `line_tax` and return `return_tax`) |
-| 0051_invoice_discount, 0052_exact_return_tax_backfill | 0051+ | pending |
+| 0051_invoice_discount | **0055 (partial)** | `purchase_return_items.return_tax` ported in 0055 (purchasing.Return stores the per-item share); the invoice-level discount / `tax_input` part is still pending |
+| 0052_exact_return_tax_backfill | **0055** | ported verbatim (`migrations/0055_p0_exact_return_tax_backfill.sql`) with the SQLite scalar function `baravar_mul_div_floor` registered in `adapters/database/sqlite/integer_math.go`; backfills both purchase and sales return tax exactly |
 | 0053_purchase_return_landed_cost | **0050** | ported: `purchase_return_items.landed_cost_reversed`, `purchasing.Return` adds the proportional landed share to `return_total` and supplier debt (via cumulative `proportionalShare`), so no artificial 6001 variance remains |
 | 0054_account_6001_expense | — | superseded by branch 0068 (same idempotent UPDATE) |
 | 0055_reorder_point … 0060_sales_return_base_quantity | 0050+ | pending; note `return_quantity_base`/`purchase_return_items.return_quantity_base` already exist from branch 0048, so P0-0060 reduces to a backfill check |
