@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   api,
   rial,
+  type CashAccount,
   type PurchaseDetail,
   type PurchaseListItem,
   type SaleListItem,
@@ -68,6 +69,8 @@ export default function Invoices() {
   const [returnError, setReturnError] = useState<string | null>(null)
   const [returnInfo, setReturnInfo] = useState<string | null>(null)
   const [returnBusy, setReturnBusy] = useState(false)
+  const [refundAccount, setRefundAccount] = useState('')
+  const [accounts, setAccounts] = useState<CashAccount[]>([])
 
   function load(nextKind: Kind, q: string, drafts: boolean) {
     setLoading(true)
@@ -136,6 +139,13 @@ export default function Invoices() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind])
 
+  useEffect(() => {
+    api
+      .cashAccounts()
+      .then((list) => setAccounts(Array.isArray(list) ? list : []))
+      .catch(() => undefined)
+  }, [])
+
   async function openDetail(row: Row) {
     try {
       if (kind === 'sales') {
@@ -199,6 +209,7 @@ export default function Invoices() {
     setReturnItem(item)
     setReturnQty('1')
     setReturnQuality('sellable')
+    setRefundAccount('')
     setReturnError(null)
     setReturnInfo(null)
   }
@@ -218,6 +229,7 @@ export default function Invoices() {
       if (kind === 'sales') {
         const res = await api.saleReturn(expandedId, {
           financialDate: detail.financialDate,
+          cashAccountId: refundAccount || undefined,
           items: [{ saleItemId: returnItem.key, quantity: qty, qualityStatus: returnQuality }],
         })
         setReturnInfo(`برگشت ${res.documentNo} ثبت شد`)
@@ -474,17 +486,37 @@ export default function Invoices() {
                                     />
                                   </label>
                                   {kind === 'sales' && (
-                                    <label>
-                                      وضعیت کالای برگشتی
-                                      <select
-                                        value={returnQuality}
-                                        onChange={(e) => setReturnQuality(e.target.value)}
-                                      >
-                                        <option value="sellable">قابل فروش</option>
-                                        <option value="defective">معیوب (قرنطینه)</option>
-                                        <option value="unsellable">ضایعات</option>
-                                      </select>
-                                    </label>
+                                    <>
+                                      <label>
+                                        وضعیت کالای برگشتی
+                                        <select
+                                          data-testid="return-quality"
+                                          value={returnQuality}
+                                          onChange={(e) => setReturnQuality(e.target.value)}
+                                        >
+                                          <option value="sellable">قابل فروش</option>
+                                          <option value="defective">معیوب (قرنطینه)</option>
+                                          <option value="unsellable">ضایعات</option>
+                                        </select>
+                                      </label>
+                                      <label>
+                                        حساب بازپرداخت (در صورت تسویهٔ قبلی)
+                                        <select
+                                          data-testid="refund-account"
+                                          value={refundAccount}
+                                          onChange={(e) => setRefundAccount(e.target.value)}
+                                        >
+                                          <option value="">بدون بازپرداخت نقدی (کسر از بدهی مشتری)</option>
+                                          {accounts
+                                            .filter((a) => a.isActive)
+                                            .map((a) => (
+                                              <option key={a.id} value={a.id}>
+                                                {a.name}
+                                              </option>
+                                            ))}
+                                        </select>
+                                      </label>
+                                    </>
                                   )}
                                   <button
                                     className="primary"

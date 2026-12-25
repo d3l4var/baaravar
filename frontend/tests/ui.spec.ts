@@ -1032,11 +1032,20 @@ test('برگشت از فروش: ثبت برگشت جزئی از فاکتور ق�
   const box = page.locator('div.no-print', { hasText: 'باقی‌مانده قابل برگشت' })
   await expect(box).toBeVisible()
   await box.locator('input[type="number"]').fill('1')
-  await box.locator('select').selectOption('sellable')
+  await box.locator('[data-testid="return-quality"]').selectOption('sellable')
   await box.getByRole('button', { name: 'ثبت برگشت' }).click()
 
-  // پیام موفقیت با شماره سند برگشت (SR-YYYY-NNNNNN)
+  // اگر مطالبه قبلاً تسویه شده باشد، سرور حساب بازپرداخت می‌خواهد؛ حساب اول را
+  // انتخاب می‌کنیم و دوباره ثبت می‌کنیم.
   const ok = page.locator('.inline-detail .alert.ok')
+  const needAccount = await page
+    .locator('.inline-detail .alert.error')
+    .isVisible({ timeout: 1500 })
+    .catch(() => false)
+  if (needAccount) {
+    await box.locator('[data-testid="refund-account"]').selectOption({ index: 1 })
+    await box.getByRole('button', { name: 'ثبت برگشت' }).click()
+  }
   await expect(ok).toBeVisible()
   await expect(ok).toContainText('ثبت شد')
   await expect(ok).toContainText(/SR-\d{4}-\d+/)
@@ -1044,4 +1053,37 @@ test('برگشت از فروش: ثبت برگشت جزئی از فاکتور ق�
   // ستون «برگشتی» قلم باید عدد برگشت‌خورده را نشان دهد
   const returnedCells = page.locator('.inline-detail table.inner tbody tr td:nth-child(8)')
   await expect(returnedCells.filter({ hasText: '1' }).first()).toBeVisible()
+})
+
+test('برگشت از خرید: ثبت برگشت جزئی از فاکتور خرید قطعی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  await page.getByRole('button', { name: 'فاکتورهای خرید' }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  const rows = page.locator('table > tbody > tr.clickable')
+  const count = await rows.count()
+  let found = false
+  for (let i = 0; i < count && !found; i++) {
+    await rows.nth(i).click()
+    await expect(page.locator('.inline-detail table.inner tbody tr').first()).toBeVisible()
+    const returnButton = page.locator('.inline-detail table.inner button', { hasText: 'برگشت' })
+    if ((await returnButton.count()) > 0) {
+      await returnButton.first().click()
+      found = true
+      break
+    }
+    await rows.nth(i).click()
+  }
+  expect(found, 'فاکتور خرید با قلم قابل برگشت باید در داده نمایشی باشد').toBe(true)
+
+  const box = page.locator('div.no-print', { hasText: 'باقی‌مانده قابل برگشت' })
+  await expect(box).toBeVisible()
+  await box.locator('input[type="number"]').fill('1')
+  await box.getByRole('button', { name: 'ثبت برگشت' }).click()
+
+  const ok = page.locator('.inline-detail .alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('ثبت شد')
+  await expect(ok).toContainText(/PR-\d{4}-\d+/)
 })

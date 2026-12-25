@@ -171,9 +171,18 @@ The current location-stock test proves quantity separation only. It does not pro
   number; the new test «برگشت از فروش: ثبت برگشت جزئی از فاکتور قطعی» runs in the suite
   (49/49 passing locally against fresh demo data). Cashier, payment, cheque, stocktake and
   return flows are therefore all covered by Playwright.
-- Still uncovered: per-location valuation reconciliation (quarantine/waste value separated from
-  product-wide totals — ADR-005 proposal) and longer randomized sequences. The cost layers,
-  moving average, and shortfall tables remain product-scoped.
+- Location valuation gap is now captured by an executable tripwire
+  (`TestADR005LocationValuationGapTripwire` in `tests/reconcile/location_gap_test.go`): FIFO,
+  purchase 2x100, sell 1, defective return to quarantine, sell 1 (loc-main now zero), then sell 1
+  more from empty loc-main — the pooled model consumes the quarantine valuation: COGS 100,
+  1301 = 0, loc-main = -1, loc-quarantine = 1. ADR-005 requires the sale from loc-main never to
+  consume quarantine value: 1301 must stay 100 with a location-scoped shortfall. The test also
+  asserts that `cost_layers` / `moving_average_values` have no `stock_location_id` column, so it
+  fails loudly once the schema changes and must be replaced by the per-location assertions.
+- Still uncovered: implementing the ADR-005 location-aware valuation and its per-location
+  reconciliation (quarantine/waste value separated from product-wide totals), and longer
+  randomized sequences. The cost layers, moving average, and shortfall tables remain
+  product-scoped.
 
 ## Evidence required to pass the gate
 
