@@ -291,6 +291,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 				EventID:            ev.EventID,
 				ProductID:          productID,
+				LocationID:         costing.LocationMain,
 				FinancialDate:      req.FinancialDate,
 				Quantity:           returnBaseQuantity,
 				SourceDocumentID:   returnID,
@@ -1116,6 +1117,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, purchaseID, idemp
 		settlement, err := s.cost.Receive(ctx, tx, costing.Receipt{
 			EventID:            ev.EventID,
 			ProductID:          it.product,
+			LocationID:         costing.LocationMain,
 			FinancialDate:      date,
 			Quantity:           it.quantityBase,
 			UnitCost:           it.unitCost,

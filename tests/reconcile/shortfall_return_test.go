@@ -118,7 +118,7 @@ func (f *shortfallFixture) shortfallState() (status string, qty, settled, return
 		`SELECT status, shortfall_quantity, settled_quantity, COALESCE(returned_quantity,0),
 		        COALESCE(waste_returned_quantity,0), COALESCE(settled_returned_quantity,0),
 		        COALESCE(provisional_total, 0)
-		   FROM negative_stock_shortfalls WHERE product_id = ?`, f.productID).
+		   FROM valuation_shortfalls WHERE product_id = ?`, f.productID).
 		Scan(&status, &qty, &settled, &returned, &wasteReturned, &settledReturned, &provisionalTotal); err != nil {
 		f.t.Fatalf("read shortfall: %v", err)
 	}

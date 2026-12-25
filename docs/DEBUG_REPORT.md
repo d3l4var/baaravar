@@ -2240,3 +2240,26 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   مقدار کل ۲۰۰، جدول‌های قدیمی دست‌نخورده)، `TestLocationBackfillRefusesAmbiguousMovingAverage`
   (هیچ ردیفی نوشته نمی‌شود)، `TestLocationBackfillRefusesSecondRun`.
 - بسته‌های costing، sqlite، upgrade، reconcile و review سبز؛ fresh migrate ۵۸ فایل.
+
+---
+
+## دور هفتاد‌وهفتم — فاز ۲ ADR-005: موتور بهای تمام‌شدهٔ مکان‌محور (۲۰۲۶-۱۲-۲۵)
+
+- **`internal/costing/engine.go`** بازنویسی شد تا فقط با جدول‌های `valuation_*` کار کند:
+  `LocationID` در `Receipt`/`IssueRequest`/`RestoreRequest` اجباری است
+  (`requireLocation`)؛ خروج از `loc-quarantine` رد می‌شود؛ میانگین موزون و ترتیب لایه‌های
+  FIFO (و تخصیص‌ها با تریگر برابری مکان) به تفکیک «کالا + مکان» هستند؛ کسری/تسویه/معلق/
+  باز ارزش‌یابی مکان‌دار و تسویه فقط در همان مکان؛ `lastKnownUnitCost` ابتدا همان مکان و
+  بعد کل مکان‌ها؛ `StockValue` مجموع مکان‌ها و `LocationStockValue` برای یک مکان؛
+  `resolveShortfallsByReturn` کسریِ همان قلم فروش را می‌یابد (فقط یک کسری در loc-main).
+- **`migrations/0071_valuation_shortfall_return_columns.sql`**: ستون‌های برگشت کسری در
+  `valuation_shortfalls`.
+- **فراخوان‌ها**: فروش (خروج از `loc-main`، برگشت به مقصد کیفیت)، خرید (ورود/برگشت در
+  `loc-main`)، تعدیل انبار (همان مکان حرکت). گزارش‌ها (`reporting`, `products`)،
+  `closing`، health-check و هارنس تطبیق به جدول‌های `valuation_*` منتقل شدند.
+- **آزمون‌ها**: `TestADR005LocationValuationEnforced` (لایهٔ قرنطینه دست‌نخورده ۱۰۰؛ فروش
+  سوم از loc-main خالی موقت با کسری loc-main؛ `LocationStockValue(quarantine)=1/100`)،
+  `TestADR005IssueFromQuarantineRejected`، به‌روزرسانی آزمون‌های backfill برای حالت legacy؛
+  tripwire و فایل spec با برچسب حذف شدند چون رفتار مطلوب اکنون قرارداد پیش‌فرض است.
+- کل مجموعه `go test ./... -count=1`: **EXIT=0** (۲۸ بسته)، fresh migrate ۵۹ فایل و
+  health-check بدون هشدار.

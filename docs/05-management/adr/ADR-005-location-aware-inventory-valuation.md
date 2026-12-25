@@ -1,8 +1,8 @@
 # ADR-005: Location-Aware Inventory Valuation
 
-- Status: **proposed — reconciliation fixtures complete (R01–R25); gap captured by
-  `TestADR005LocationValuationGapTripwire`; Phase 1 (location-aware valuation tables +
-  deterministic backfill) implemented behind the legacy schema; Phases 2–4 pending**
+- Status: **implemented for valuation (Phases 1–2): location-aware `valuation_*` tables and
+  engine; Phases 3–4 pending (per-location reporting/reconciliation, transfers, dual-method
+  matrix)**
 - Date: 2026-12-25
 - Scope: inventory valuation, costing, returns, transfers, stocktake, and GL account 1301
 - Decision owner: product owner; this ADR records the engineering proposal, not approval to release it.
@@ -87,10 +87,7 @@ No new product capability, no UI expansion, no release, and no operational-data 
 
 - R01–R25 automated scenarios exist under `tests/reconcile` and pass with `AssertInvariants`
   after each step (product-wide; FIFO-specific: R05, R21, R22 and the shortfall-return suite).
-- `TestADR005LocationValuationGapTripwire` (`tests/reconcile/location_gap_test.go`) reproduces
-  the location-valuation gap numerically: pooled FIFO consumes quarantine valuation for a sale
-  from an empty loc-main (COGS 100, 1301 = 0, loc-main = -1, loc-quarantine = 1), whereas this
-  ADR requires 1301 = 100 with a location-scoped shortfall. It also asserts the valuation
-  tables have no `stock_location_id` column yet, so it fails once the location-aware schema is
-  introduced and must then be replaced by the per-location assertions of the test-first
-  sequence.
+- The gap that the former tripwire reproduced (pooled FIFO consuming quarantine valuation for a
+  sale from an empty loc-main) is closed by Phase 2: `TestADR005LocationValuationEnforced`
+  asserts the per-location contract instead (quarantine layer untouched at 100, provisional
+  shortfall recorded at loc-main, `LocationStockValue(quarantine)` = 1/100).

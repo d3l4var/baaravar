@@ -30,30 +30,21 @@ func columnExists(t *testing.T, db *sql.DB, table, column string) bool {
 	return false
 }
 
-// TestADR005LocationValuationGapTripwire سند اجرایی شکاف ADR-005 است: مقدار
-// فیزیکی هر مکان درست است، اما ارزش‌گذاری محصول‌محور است؛ فروش از loc-main وقتی
-// موجودی همان مکان صفر است، ارزش قرنطینه را مصرف می‌کند و به جای ثبت کسری موقت
-// مکان‌محور، دارایی قرنطینه را از ۱۳۰۱ خارج می‌کند.
+// TestADR005LocationValuationEnforced پیاده‌سازی ADR-005 را اثبات می‌کند:
+// جدول‌های ارزش‌گذاری مکان‌دارند؛ فروش loc-main هرگز ارزش قرنطینه را مصرف
+// نمی‌کند و کسری موقت فقط برای همان مکان (loc-main) ثبت می‌شود.
 //
-// سناریو (FIFO): خرید ۲×۱۰۰، فروش ۱، برگشت ۱ معیوب (قرنطینه)، فروش ۱، سپس فروش ۱
-// دیگر از loc-main در حالی که loc-main صفر و loc-quarantine یک واحد است.
-// رفتار فعلی (سبد محصول‌محور): موجودی قرنطینه به فروش loc-main می‌رود →
-// COGS=100، ۱۳۰۱=۰ و loc-main=-1.
-// انتظار ADR-005: فروش loc-main نباید هرگز ارزش قرنطینه را مصرف کند → کسری موقت
-// مکان‌محور برای loc-main، ۱۳۰۱=۱۰۰ (فقط قرنطینه) و COGS بدون بهای قطعی.
-//
-// این آزمون tripwire است: با پیاده‌سازی مکان‌محور، این اعداد تغییر می‌کنند و آزمون
-// باید با ادعاهای تفکیک‌شدهٔ ADR-005 جایگزین شود.
-func TestADR005LocationValuationGapTripwire(t *testing.T) {
+// سناریو (FIFO): خرید ۲×۱۰۰، فروش ۱، برگشت ۱ معیوب (قرنطینه)، فروش ۱
+// (loc-main صفر می‌شود)، سپس فروش ۱ از loc-main خالی.
+func TestADR005LocationValuationEnforced(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	ctx := context.Background()
 
-	// شکاف ساختاری: جدول‌های ارزش‌گذاری ستون مکان ندارند.
-	if columnExists(t, db, "cost_layers", "stock_location_id") {
-		t.Fatal("cost_layers.stock_location_id اضافه شده است؛ آزمون‌های مکان‌محور ADR-005 را جایگزین کنید")
-	}
-	if columnExists(t, db, "moving_average_values", "stock_location_id") {
-		t.Fatal("moving_average_values.stock_location_id اضافه شده است؛ آزمون‌های مکان‌محور ADR-005 را جایگزین کنید")
+	for _, table := range []string{"valuation_layers", "valuation_allocations", "valuation_averages",
+		"valuation_shortfalls", "valuation_settlements", "valuation_pending", "valuation_revaluations"} {
+		if !columnExists(t, db, table, "stock_location_id") {
+			t.Fatalf("%s.stock_location_id must exist under ADR-005", table)
+		}
 	}
 
 	productID := testsupport.CreateProduct(t, db, "SKU-REC-ADR005", "کالای ADR-005", costing.MethodFIFO)
@@ -90,15 +81,18 @@ func TestADR005LocationValuationGapTripwire(t *testing.T) {
 	if ret.RecoveredCost != 100 {
 		t.Fatalf("recovered cost = %d, want 100", ret.RecoveredCost)
 	}
+	layerLocs := sumByLocation(t, db, "valuation_layers", "quantity_remaining")
+	if layerLocs["loc-main"] != 1 || layerLocs["loc-quarantine"] != 1 {
+		t.Fatalf("layers per location after defective return = %v, want main 1 / quarantine 1", layerLocs)
+	}
 	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
 		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 200}},
 	}); err != nil {
-		t.Fatalf("second sale (main goes to zero, quarantine still holds one): %v", err)
+		t.Fatalf("second sale: %v", err)
 	}
 	testsupport.AssertInvariants(t, db)
 
-	// فروش سوم از loc-main با موجودی صفرِ همان مکان و یک واحد در قرنطینه.
 	thirdSale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 		CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
 		Items: []sales.Item{{ProductID: productID, Quantity: 1, UnitPrice: 200}},
@@ -106,22 +100,49 @@ func TestADR005LocationValuationGapTripwire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("third sale from empty loc-main: %v", err)
 	}
-	if thirdSale.Cost != 100 {
-		t.Fatalf("current pooled cost consuming quarantine = %d, want 100 (ADR-005 forbids consuming quarantine valuation)", thirdSale.Cost)
-	}
-	if got := glNetOf(t, db, "1301"); got != 0 {
-		t.Fatalf("1301 under pooled valuation = %d, want 0 (quarantine asset drained) — ADR-005 requires 100 retained", got)
+	if !thirdSale.Provisional {
+		t.Fatalf("third sale must be provisional (location-scoped shortfall), got cost=%d", thirdSale.Cost)
 	}
 
-	var mainQty, quarantineQty int64
-	if err := db.QueryRow(`SELECT COALESCE(quantity_balance,0) FROM stock_balances WHERE product_id = ? AND stock_location_id = 'loc-main'`, productID).Scan(&mainQty); err != nil {
-		t.Fatalf("main qty: %v", err)
+	remaining := sumByLocation(t, db, "valuation_layers", "remaining_value")
+	if remaining["loc-main"] != 0 || remaining["loc-quarantine"] != 100 {
+		t.Fatalf("layer values per location = %v, want main 0 / quarantine 100", remaining)
 	}
-	if err := db.QueryRow(`SELECT COALESCE(quantity_balance,0) FROM stock_balances WHERE product_id = ? AND stock_location_id = 'loc-quarantine'`, productID).Scan(&quarantineQty); err != nil {
-		t.Fatalf("quarantine qty: %v", err)
+	var shortfallLoc string
+	var shortfallQty int64
+	if err := db.QueryRow(`SELECT stock_location_id, shortfall_quantity FROM valuation_shortfalls WHERE product_id = ?`,
+		productID).Scan(&shortfallLoc, &shortfallQty); err != nil {
+		t.Fatalf("load shortfall: %v", err)
 	}
-	if mainQty != -1 || quarantineQty != 1 {
-		t.Fatalf("physical qty main/quarantine = %d/%d, want -1/1", mainQty, quarantineQty)
+	if shortfallLoc != "loc-main" || shortfallQty != 1 {
+		t.Fatalf("shortfall at %s qty %d, want loc-main qty 1", shortfallLoc, shortfallQty)
+	}
+	qQty, qValue, err := costing.New(db).LocationStockValue(ctx, productID, "loc-quarantine")
+	if err != nil {
+		t.Fatalf("quarantine location value: %v", err)
+	}
+	if qQty != 1 || qValue != 100 {
+		t.Fatalf("quarantine location stock value = %d/%d, want 1/100", qQty, qValue)
 	}
 	testsupport.AssertInvariants(t, db)
+}
+
+// فروش مستقیم از loc-quarantine در سطح موتور رد می‌شود (ADR-005).
+func TestADR005IssueFromQuarantineRejected(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-REC-ADR005-Q", "کالای قرنطینه", costing.MethodMovingAverage)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = costing.New(db).Issue(ctx, tx, costing.IssueRequest{
+		EventID: "ev-test", ProductID: productID, LocationID: costing.LocationQuarantine,
+		FinancialDate: testsupport.FinancialDate, Quantity: 1,
+		SourceDocumentID: "doc", SourceDocumentType: "sale",
+	})
+	if err == nil {
+		t.Fatal("issue from loc-quarantine must be rejected")
+	}
 }

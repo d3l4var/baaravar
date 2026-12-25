@@ -772,6 +772,7 @@ func (s *Service) postDraftTx(ctx context.Context, tx *sql.Tx, saleID, idempoten
 		costRes, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 			EventID:            ev.EventID,
 			ProductID:          it.productID,
+			LocationID:         costing.LocationMain,
 			FinancialDate:      date,
 			Quantity:           it.quantityBase,
 			SourceDocumentID:   saleID,
@@ -1235,6 +1236,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				if err := s.cost.Restore(ctx, tx, costing.RestoreRequest{
 					EventID:            ev.EventID,
 					ProductID:          orig.productID,
+					LocationID:         dest,
 					SaleItemID:         orig.id,
 					FinancialDate:      req.FinancialDate,
 					Quantity:           returnBaseQuantity,
@@ -1465,7 +1467,7 @@ func loadShortfallComposition(ctx context.Context, tx *sql.Tx, saleItemID string
 		`SELECT id, shortfall_quantity, settled_quantity, returned_quantity,
 		        waste_returned_quantity, settled_returned_quantity,
 		        COALESCE(provisional_unit_cost, 0)
-		   FROM negative_stock_shortfalls
+		   FROM valuation_shortfalls
 		  WHERE sale_item_id = ? ORDER BY created_at, id LIMIT 2`, saleItemID)
 	if err != nil {
 		return shortfallComposition{}, fmt.Errorf("cannot load sale-item shortfall composition: %w", err)
@@ -1498,7 +1500,7 @@ func settledActualCost(ctx context.Context, tx *sql.Tx, shortfallID string, star
 	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT settled_quantity, actual_total
-		   FROM shortfall_settlements
+		   FROM valuation_settlements
 		  WHERE shortfall_id = ?
 		  ORDER BY settled_at, id`, shortfallID)
 	if err != nil {

@@ -262,9 +262,9 @@ func handleHealthCheck() {
 
 	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند
 	var pendingShortfalls, pendingValuations int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+	if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_shortfalls WHERE status IN ('pending', 'partial')`).
 		Scan(&pendingShortfalls); err == nil {
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pending_valuations WHERE status = 'pending'`).
+		if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_pending WHERE status = 'pending'`).
 			Scan(&pendingValuations); err == nil {
 			if pendingShortfalls == 0 && pendingValuations == 0 {
 				fmt.Println("  ✓ ارزش‌گذاری معلق: ندارد")

@@ -17,7 +17,7 @@
   empty loc-main) yields COGS 100, 1301 = 0, loc-main = -1, loc-quarantine = 1; ADR-005
   requires 1301 = 100 with a location-scoped shortfall and no consumption of quarantine value.
 
-## Phase 1 — Schema and historical migration
+## Phase 1 — Schema and historical migration (✅ done)
 
 1. Migration `0070_location_aware_valuation.sql` (slot after 0069):
    - `valuation_layers(id, product_id, stock_location_id, business_event_id,
@@ -51,7 +51,7 @@
 3. Upgrade coverage: extend `tests/upgrade` fixtures (states 22, 30, 38, 41, 44, 46, 57) with
    databases containing quarantine/waste history, and add refusal tests for ambiguous histories.
 
-## Phase 2 — Engine and caller changes
+## Phase 2 — Engine and caller changes (✅ done: valuation tables only, explicit LocationID, quarantine issue denied)
 
 1. `internal/costing`: every request type carries `LocationID` (validated against
    `stock_locations`; no silent default). Issue from `loc-quarantine` or `loc-waste` is rejected

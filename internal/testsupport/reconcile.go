@@ -159,7 +159,10 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	if err := db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		  FROM products p
-		  LEFT JOIN moving_average_values mav ON mav.product_id = p.id
+		  LEFT JOIN (
+		      SELECT product_id, SUM(quantity_total) AS quantity
+		        FROM valuation_averages GROUP BY product_id
+		  ) mav ON mav.product_id = p.id
 		  LEFT JOIN (
 		      SELECT product_id, SUM(quantity_balance) AS quantity
 		        FROM stock_balances
@@ -168,16 +171,16 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		  ) sb ON sb.product_id = p.id
 		  LEFT JOIN (
 		      SELECT product_id, SUM(quantity_remaining) AS quantity
-		        FROM cost_layers GROUP BY product_id
+		        FROM valuation_layers GROUP BY product_id
 		  ) cl ON cl.product_id = p.id
 		  LEFT JOIN (
 		      SELECT product_id, SUM(shortfall_quantity - settled_quantity - returned_quantity) AS quantity
-		        FROM negative_stock_shortfalls
+		        FROM valuation_shortfalls
 		       WHERE status IN ('pending', 'partial')
 		       GROUP BY product_id
 		  ) ns ON ns.product_id = p.id
 		 WHERE (p.cost_method = 'moving_average'
-		        AND COALESCE(mav.quantity_total, 0) <> COALESCE(sb.quantity, 0))
+		        AND COALESCE(mav.quantity, 0) <> COALESCE(sb.quantity, 0))
 		    OR (p.cost_method = 'fifo'
 		        AND COALESCE(cl.quantity, 0) - COALESCE(ns.quantity, 0) <> COALESCE(sb.quantity, 0))`).Scan(&rep.CostingQuantityMismatches); err != nil {
 		t.Fatalf("costing quantity reconciliation: %v", err)

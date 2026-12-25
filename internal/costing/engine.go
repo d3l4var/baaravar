@@ -1,9 +1,13 @@
-// Package costing — موتور بهای تمام‌شده (میانگین موزون متحرک و FIFO)
+// Package costing — موتور بهای تمام‌شده مکان‌محور (میانگین موزون متحرک و FIFO)
 //
-// قواعد کلیدی (ACCOUNTING_RULES §8):
-//   - مرجع اصلی میانگین موزون، «مقدار موجودی» و «ارزش موجودی» است؛ نرخ مشتق می‌شود.
-//   - در FIFO، ارزش باقی‌مانده هر لایه پس از هر تخصیص ذخیره می‌شود.
-//   - کسری موجودی با ارزش‌گذاری موقت ثبت می‌شود و با ورود بعدی تسویه می‌گردد.
+// قواعد کلیدی (ACCOUNTING_RULES §8، ADR-005):
+//   - هر عملیات ارزش‌گذاری به یک مکان صریح (stock_location_id) نیاز دارد؛
+//     جدول‌های valuation_* مکان‌محور هستند (Migration 0070/0071).
+//   - مرجع میانگین موزون، مقدار و ارزش هر (کالا، مکان) است؛ نرخ مشتق می‌شود.
+//   - در FIFO، لایه‌ها و تخصیص‌ها مکان‌دارند و شمارهٔ ترتیب هر (کالا، مکان) جداست.
+//   - فروش از loc-main مصرف می‌کند و هرگز ارزش قرنطینه یا ضایعات را نمی‌گیرد؛
+//     خروج از loc-quarantine مجاز نیست.
+//   - کسری موجودی برای (کالا، مکان) ثبت و با ورود همان مکان تسویه می‌شود.
 package costing
 
 import (
@@ -23,6 +27,13 @@ const (
 	MethodFIFO          = "fifo"
 )
 
+// مکان‌های استاندارد
+const (
+	LocationMain       = "loc-main"
+	LocationQuarantine = "loc-quarantine"
+	LocationWaste      = "loc-waste"
+)
+
 // Result نتیجه محاسبه بهای تمام‌شده یک خروج
 type Result struct {
 	Amount            int64  // بهای تمام‌شده ثبت‌شده (شامل بخش موقت)
@@ -33,16 +44,14 @@ type Result struct {
 	ShortfallID       string // شناسه کسری ثبت‌شده (در صورت وجود)
 }
 
-// Receipt ورود کالا (خرید یا اصلاح افزایشی)
+// Receipt ورود کالا (خرید یا اصلاح افزایشی) به یک مکان
 type Receipt struct {
-	EventID       string
-	ProductID     string
-	FinancialDate string
-	Quantity      int64
-	UnitCost      int64
-	// TotalValue ارزش کل قلم (پس از تخفیف سطر). اگر صفر باشد از
-	// Quantity × UnitCost محاسبه می‌شود. استفاده از ارزش کل، خطای گردکردن
-	// بهای واحد را حذف می‌کند و مانده حساب موجودی را با ارزش انبار برابر نگه می‌دارد.
+	EventID            string
+	ProductID          string
+	LocationID         string
+	FinancialDate      string
+	Quantity           int64
+	UnitCost           int64
 	TotalValue         int64
 	SourceDocumentID   string
 	SourceDocumentType string
@@ -56,10 +65,11 @@ type Settlement struct {
 	Adjustment      int64 // تعدیل بهای تمام‌شده (مثبت = افزایش بهای فروش‌رفته)
 }
 
-// RestoreRequest ورود کالای برگشتی با بهای بازیافتی
+// RestoreRequest ورود کالای برگشتی با بهای بازیافتی به یک مکان
 type RestoreRequest struct {
 	EventID            string
 	ProductID          string
+	LocationID         string
 	SaleItemID         string
 	FinancialDate      string
 	Quantity           int64
@@ -68,10 +78,11 @@ type RestoreRequest struct {
 	SourceDocumentType string
 }
 
-// IssueRequest درخواست محاسبه بهای خروج کالا
+// IssueRequest درخواست محاسبه بهای خروج کالا از یک مکان
 type IssueRequest struct {
 	EventID            string
 	ProductID          string
+	LocationID         string
 	FinancialDate      string
 	Quantity           int64
 	SourceDocumentID   string
@@ -87,8 +98,26 @@ type Engine struct {
 // New ایجاد موتور
 func New(db *sql.DB) *Engine { return &Engine{db: db} }
 
-// Receive ورود کالا را ثبت می‌کند: ابتدا کسری‌های معلق تسویه می‌شوند،
-// سپس باقی مقدار به لایه/میانگین اضافه می‌گردد.
+// requireLocation وجود مکان را بررسی می‌کند؛ مکان خالی مجاز نیست (ADR-005).
+func requireLocation(ctx context.Context, tx *sql.Tx, locationID string) error {
+	if locationID == "" {
+		return domainerrors.New(domainerrors.CodeValidationFailed,
+			"مکان ارزش‌گذاری باید مشخص باشد")
+	}
+	var exists int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM stock_locations WHERE id = ?`, locationID).Scan(&exists)
+	if err != nil {
+		return fmt.Errorf("cannot validate stock location: %w", err)
+	}
+	if exists == 0 {
+		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"مکان انبار یافت نشد", locationID)
+	}
+	return nil
+}
+
+// Receive ورود کالا را ثبت می‌کند: ابتدا کسری‌های همان مکان تسویه می‌شوند،
+// سپس باقی مقدار به لایه/میانگین همان مکان اضافه می‌گردد.
 func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement, error) {
 	if r.Quantity <= 0 {
 		return Settlement{}, domainerrors.New(domainerrors.CodeValidationFailed,
@@ -97,6 +126,9 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 	if r.UnitCost < 0 || r.TotalValue < 0 {
 		return Settlement{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"بهای واحد و ارزش کل نمی‌توانند منفی باشند")
+	}
+	if err := requireLocation(ctx, tx, r.LocationID); err != nil {
+		return Settlement{}, err
 	}
 	totalValue := r.TotalValue
 	if totalValue == 0 {
@@ -124,9 +156,7 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 
 	switch method {
 	case MethodMovingAverage:
-		// مقدار کامل رسید باید به مقدار میانگین افزوده شود، حتی اگر تمام
-		// رسید صرف تسویه کسری شده باشد؛ فقط ارزشِ بخش باقی‌مانده وارد موجودی می‌شود.
-		if err := e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, remainingValue); err != nil {
+		if err := e.addToMovingAverage(ctx, tx, r.ProductID, r.LocationID, r.Quantity, remainingValue); err != nil {
 			return Settlement{}, err
 		}
 	case MethodFIFO:
@@ -142,11 +172,18 @@ func (e *Engine) Receive(ctx context.Context, tx *sql.Tx, r Receipt) (Settlement
 	return settlement, nil
 }
 
-// Issue بهای تمام‌شده خروج کالا را محاسبه و تخصیص‌ها را ثبت می‌کند.
+// Issue بهای تمام‌شده خروج کالا را از مکان اعلام‌شده محاسبه و تخصیص‌ها را ثبت می‌کند.
 func (e *Engine) Issue(ctx context.Context, tx *sql.Tx, req IssueRequest) (Result, error) {
 	if req.Quantity <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مقدار خروج کالا باید مثبت باشد")
+	}
+	if err := requireLocation(ctx, tx, req.LocationID); err != nil {
+		return Result{}, err
+	}
+	if req.LocationID == LocationQuarantine {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"خروج کالا از مکان قرنطینه مجاز نیست؛ قرنطینه فقط با انتقال/تعیین وضعیت جابه‌جا می‌شود")
 	}
 	method, err := e.methodOf(ctx, tx, req.ProductID)
 	if err != nil {
@@ -170,13 +207,14 @@ func (e *Engine) Issue(ctx context.Context, tx *sql.Tx, req IssueRequest) (Resul
 	return res, nil
 }
 
-// --- میانگین موزون متحرک ---
+// --- میانگین موزون متحرک (به تفکیک کالا + مکان) ---
 
-func (e *Engine) addToMovingAverage(ctx context.Context, tx *sql.Tx, productID string, qtyDelta, valueDelta int64) error {
+func (e *Engine) addToMovingAverage(ctx context.Context, tx *sql.Tx, productID, locationID string, qtyDelta, valueDelta int64) error {
 	var q, v int64
 	err := tx.QueryRowContext(ctx,
-		`SELECT quantity_total, value_total FROM moving_average_values WHERE product_id = ?`,
-		productID).Scan(&q, &v)
+		`SELECT quantity_total, value_total FROM valuation_averages
+		  WHERE product_id = ? AND stock_location_id = ?`,
+		productID, locationID).Scan(&q, &v)
 	if err != nil && err != sql.ErrNoRows {
 		return fmt.Errorf("cannot read moving average: %w", err)
 	}
@@ -189,17 +227,16 @@ func (e *Engine) addToMovingAverage(ctx context.Context, tx *sql.Tx, productID s
 		return err
 	}
 	if q < 0 {
-		// کسری تسویه‌نشده باقی نمانده باشد؛ اگر ماند، ارزش منفی معنا ندارد.
 		v = 0
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO moving_average_values (product_id, quantity_total, value_total, updated_at)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(product_id) DO UPDATE SET
+		`INSERT INTO valuation_averages (product_id, stock_location_id, quantity_total, value_total, updated_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(product_id, stock_location_id) DO UPDATE SET
 		   quantity_total = excluded.quantity_total,
 		   value_total = excluded.value_total,
 		   updated_at = excluded.updated_at`,
-		productID, q, v, time.Now().UTC().UnixMilli(),
+		productID, locationID, q, v, time.Now().UTC().UnixMilli(),
 	); err != nil {
 		return fmt.Errorf("cannot upsert moving average: %w", err)
 	}
@@ -209,8 +246,9 @@ func (e *Engine) addToMovingAverage(ctx context.Context, tx *sql.Tx, productID s
 func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRequest) (Result, error) {
 	var q, v int64
 	err := tx.QueryRowContext(ctx,
-		`SELECT quantity_total, value_total FROM moving_average_values WHERE product_id = ?`,
-		req.ProductID).Scan(&q, &v)
+		`SELECT quantity_total, value_total FROM valuation_averages
+		  WHERE product_id = ? AND stock_location_id = ?`,
+		req.ProductID, req.LocationID).Scan(&q, &v)
 	if err != nil && err != sql.ErrNoRows {
 		return Result{}, fmt.Errorf("cannot read moving average: %w", err)
 	}
@@ -224,8 +262,7 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 		real = available
 	}
 
-	// نرخ موقت باید از وضعیت «پیش از خروج» گرفته شود؛ پس از به‌روزرسانی،
-	// موجودی منفی و ارزش صفر می‌شود و نرخ معتبر از دست می‌رود.
+	// نرخ موقت باید از وضعیت «پیش از خروج» همان مکان گرفته شود.
 	var lastUnit int64
 	if q > 0 && v > 0 {
 		lastUnit = v / q
@@ -249,13 +286,13 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 		newVal = 0
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO moving_average_values (product_id, quantity_total, value_total, updated_at)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(product_id) DO UPDATE SET
+		`INSERT INTO valuation_averages (product_id, stock_location_id, quantity_total, value_total, updated_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(product_id, stock_location_id) DO UPDATE SET
 		   quantity_total = excluded.quantity_total,
 		   value_total = excluded.value_total,
 		   updated_at = excluded.updated_at`,
-		req.ProductID, newQty, newVal, time.Now().UTC().UnixMilli(),
+		req.ProductID, req.LocationID, newQty, newVal, time.Now().UTC().UnixMilli(),
 	); err != nil {
 		return Result{}, fmt.Errorf("cannot update moving average: %w", err)
 	}
@@ -279,13 +316,14 @@ func (e *Engine) issueMovingAverage(ctx context.Context, tx *sql.Tx, req IssueRe
 	return res, nil
 }
 
-// --- FIFO ---
+// --- FIFO (به تفکیک کالا + مکان) ---
 
 func (e *Engine) addLayer(ctx context.Context, tx *sql.Tx, r Receipt, qty, value int64) error {
 	var seq int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM cost_layers WHERE product_id = ?`,
-		r.ProductID).Scan(&seq); err != nil {
+		`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM valuation_layers
+		  WHERE product_id = ? AND stock_location_id = ?`,
+		r.ProductID, r.LocationID).Scan(&seq); err != nil {
 		return fmt.Errorf("cannot compute layer sequence: %w", err)
 	}
 	unitCost := int64(0)
@@ -293,11 +331,12 @@ func (e *Engine) addLayer(ctx context.Context, tx *sql.Tx, r Receipt, qty, value
 		unitCost = value / qty
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO cost_layers
-		 (id, product_id, business_event_id, source_document_id, quantity_in, quantity_remaining,
-		  unit_cost, total_cost, remaining_value, layer_date, sequence_no, is_active, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-		ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, qty, qty,
+		`INSERT INTO valuation_layers
+		 (id, product_id, stock_location_id, business_event_id, source_document_id, legacy_layer_id,
+		  quantity_in, quantity_remaining, unit_cost, total_cost, remaining_value, layer_date,
+		  sequence_no, is_active, created_at)
+		 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		ids.New("vly"), r.ProductID, r.LocationID, r.EventID, r.SourceDocumentID, qty, qty,
 		unitCost, value, value, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
 	); err != nil {
 		return fmt.Errorf("cannot insert cost layer: %w", err)
@@ -307,9 +346,9 @@ func (e *Engine) addLayer(ctx context.Context, tx *sql.Tx, r Receipt, qty, value
 
 func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (Result, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, quantity_remaining, unit_cost, remaining_value FROM cost_layers
-		  WHERE product_id = ? AND quantity_remaining > 0
-		  ORDER BY layer_date, sequence_no`, req.ProductID)
+		`SELECT id, quantity_remaining, unit_cost, remaining_value FROM valuation_layers
+		  WHERE product_id = ? AND stock_location_id = ? AND quantity_remaining > 0
+		  ORDER BY layer_date, sequence_no`, req.ProductID, req.LocationID)
 	if err != nil {
 		return Result{}, fmt.Errorf("cannot read cost layers: %w", err)
 	}
@@ -347,9 +386,6 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 		if take > l.remaining {
 			take = l.remaining
 		}
-		// تخصیص ارزش باید متناسب با ارزش باقی‌مانده لایه باشد؛ ضرب بهای واحد
-		// گردشده در مقدار، در مصرف کامل لایه چند ریال باقی می‌گذاشت و ارزش
-		// انبار را از دفتر کل جدا می‌کرد.
 		allocCost := l.value
 		if take < l.remaining {
 			c, err := money.MulDiv(l.value, take, l.remaining)
@@ -358,19 +394,19 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 			}
 			allocCost = c
 		}
-		// ابتدا تخصیص ثبت می‌شود (Trigger باقی‌مانده لایه را کنترل می‌کند)، سپس لایه کاهش می‌یابد.
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO cost_allocations
-			 (id, cost_layer_id, business_event_id, source_document_id, source_document_type,
-			  product_id, quantity_allocated, unit_cost, total_cost, allocation_date, is_provisional, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-			ids.New("ca"), l.id, req.EventID, req.SourceDocumentID, req.SourceDocumentType,
+			`INSERT INTO valuation_allocations
+			 (id, layer_id, stock_location_id, business_event_id, source_document_id, source_document_type,
+			  product_id, quantity_allocated, unit_cost, total_cost, allocation_date, is_provisional,
+			  legacy_allocation_id, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)`,
+			ids.New("vla"), l.id, req.LocationID, req.EventID, req.SourceDocumentID, req.SourceDocumentType,
 			req.ProductID, take, l.unitCost, allocCost, req.FinancialDate, time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return Result{}, fmt.Errorf("cannot insert cost allocation: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE cost_layers
+			`UPDATE valuation_layers
 			    SET quantity_remaining = quantity_remaining - ?,
 			        remaining_value = remaining_value - ?,
 			        is_active = CASE WHEN quantity_remaining - ? = 0 THEN 0 ELSE is_active END
@@ -390,7 +426,7 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 	res := Result{Amount: cost}
 	if need > 0 {
 		if lastCost == 0 {
-			lastCost = e.lastKnownUnitCost(ctx, tx, req.ProductID)
+			lastCost = e.lastKnownUnitCost(ctx, tx, req.ProductID, req.LocationID)
 		}
 		res.ShortfallID, res.ProvisionalAmount = "", 0
 		prov, err := e.recordShortfallWithCost(ctx, tx, req, need, lastCost)
@@ -409,16 +445,14 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 	return res, nil
 }
 
-// --- کسری موجودی ---
+// --- کسری موجودی (به تفکیک کالا + مکان) ---
 
 type shortfallResult struct {
 	ShortfallID       string
 	ProvisionalAmount int64
 }
 
-// recordShortfallWithCost کسری موجودی را با نرخ موقت ثبت می‌کند.
-// اگر هیچ نرخ معتبری موجود نباشد، وضعیت pending و منبع none ثبت می‌شود
-// و عدد صفر به‌عنوان بهای واقعی جا زده نمی‌شود (ACCOUNTING_RULES §7.3).
+// recordShortfallWithCost کسری موجودی همان مکان را با نرخ موقت ثبت می‌کند.
 func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req IssueRequest, short, unitCost int64) (shortfallResult, error) {
 	source := "last_cost"
 	if unitCost <= 0 {
@@ -430,23 +464,27 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 		return shortfallResult{}, err
 	}
 	id := ids.New("shf")
+	now := time.Now().UTC().UnixMilli()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO negative_stock_shortfalls
-		 (id, product_id, business_event_id, sale_item_id, shortfall_quantity,
-		  provisional_unit_cost, provisional_total, provisional_source, settled_quantity, status, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', ?)`,
-		id, req.ProductID, req.EventID, nullString(req.SaleItemID), short,
-		unitCost, total, source, time.Now().UTC().UnixMilli(),
+		`INSERT INTO valuation_shortfalls
+		 (id, legacy_shortfall_id, product_id, stock_location_id, business_event_id, sale_item_id,
+		  shortfall_quantity, provisional_unit_cost, provisional_total, provisional_source,
+		  settled_quantity, status, created_at, settled_at,
+		  returned_quantity, waste_returned_quantity, settled_returned_quantity)
+		 VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', ?, NULL, 0, 0, 0)`,
+		id, req.ProductID, req.LocationID, req.EventID, nullString(req.SaleItemID), short,
+		unitCost, total, source, now,
 	); err != nil {
 		return shortfallResult{}, fmt.Errorf("cannot insert shortfall: %w", err)
 	}
 	if unitCost == 0 {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO pending_valuations
-			 (id, product_id, shortfall_id, source_document_id, source_document_type, quantity, resolved_quantity, status, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 0, 'pending', ?)`,
-			ids.New("pv"), req.ProductID, id, req.SourceDocumentID, req.SourceDocumentType,
-			short, time.Now().UTC().UnixMilli(),
+			`INSERT INTO valuation_pending
+			 (id, legacy_pending_id, product_id, stock_location_id, shortfall_id, source_document_id,
+			  source_document_type, quantity, resolved_quantity, status, created_at, resolved_at)
+			 VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 0, 'pending', ?, NULL)`,
+			ids.New("pv"), req.ProductID, req.LocationID, id, req.SourceDocumentID, req.SourceDocumentType,
+			short, now,
 		); err != nil {
 			return shortfallResult{}, fmt.Errorf("cannot insert pending valuation: %w", err)
 		}
@@ -454,15 +492,15 @@ func (e *Engine) recordShortfallWithCost(ctx context.Context, tx *sql.Tx, req Is
 	return shortfallResult{ShortfallID: id, ProvisionalAmount: total}, nil
 }
 
-// settleShortfalls کسری‌های معلق را با ورود جدید تسویه می‌کند.
+// settleShortfalls کسری‌های معلق همان مکان را با ورود جدید تسویه می‌کند.
 func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, totalValue int64) (Settlement, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, shortfall_quantity, settled_quantity,
 		        COALESCE(returned_quantity, 0), COALESCE(waste_returned_quantity, 0),
 		        COALESCE(settled_returned_quantity, 0), COALESCE(provisional_unit_cost, 0)
-		   FROM negative_stock_shortfalls
-		  WHERE product_id = ? AND status IN ('pending', 'partial')
-		  ORDER BY created_at, id`, r.ProductID)
+		   FROM valuation_shortfalls
+		  WHERE product_id = ? AND stock_location_id = ? AND status IN ('pending', 'partial')
+		  ORDER BY created_at, id`, r.ProductID, r.LocationID)
 	if err != nil {
 		return Settlement{}, fmt.Errorf("cannot read shortfalls: %w", err)
 	}
@@ -497,8 +535,6 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		if left == 0 {
 			break
 		}
-		// Returned-to-asset units no longer need a purchase. Waste returns do:
-		// they remain in the outstanding quantity until a receipt settles them.
 		remaining := s.qty - s.settled - s.returned
 		if remaining <= 0 {
 			continue
@@ -527,8 +563,6 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		if err != nil {
 			return Settlement{}, err
 		}
-		// Settle waste-returned units first and carry them into the settled-return
-		// counter so later returns cannot recover the same unit twice.
 		takeWaste := take
 		if takeWaste > s.wasteReturned {
 			takeWaste = s.wasteReturned
@@ -546,7 +580,7 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 			status = "settled"
 		}
 		res, err := tx.ExecContext(ctx,
-			`UPDATE negative_stock_shortfalls
+			`UPDATE valuation_shortfalls
 			    SET settled_quantity = ?, settled_returned_quantity = ?,
 			        waste_returned_quantity = ?, status = ?, settled_at = ?
 			  WHERE id = ? AND settled_quantity = ? AND returned_quantity = ?
@@ -568,20 +602,21 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 			purchaseItem = r.SourceDocumentID
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO shortfall_settlements
-			 (id, shortfall_id, purchase_item_id, settled_quantity, actual_unit_cost,
-			  actual_total, provisional_total, adjustment_amount, settled_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			ids.New("shs"), s.id, purchaseItem, take, r.UnitCost,
+			`INSERT INTO valuation_settlements
+			 (id, legacy_settlement_id, shortfall_id, stock_location_id, purchase_item_id,
+			  settled_quantity, actual_unit_cost, actual_total, provisional_total, adjustment_amount, settled_at)
+			 VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			ids.New("shs"), s.id, r.LocationID, purchaseItem, take, r.UnitCost,
 			actualTotal, provisionalPortion, adjustment, now,
 		); err != nil {
 			return Settlement{}, fmt.Errorf("cannot insert shortfall settlement: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO cost_revaluations
-			 (id, product_id, business_event_id, revaluation_type, adjustment_amount, reason, created_at)
-			 VALUES (?, ?, ?, 'shortfall_settlement', ?, ?, ?)`,
-			ids.New("crv"), r.ProductID, r.EventID, adjustment,
+			`INSERT INTO valuation_revaluations
+			 (id, legacy_revaluation_id, product_id, stock_location_id, business_event_id,
+			  revaluation_type, adjustment_amount, reason, created_at)
+			 VALUES (?, NULL, ?, ?, ?, 'shortfall_settlement', ?, ?, ?)`,
+			ids.New("crv"), r.ProductID, r.LocationID, r.EventID, adjustment,
 			"تسویه کسری موجودی با ورود خرید", now,
 		); err != nil {
 			return Settlement{}, fmt.Errorf("cannot insert cost revaluation: %w", err)
@@ -603,14 +638,16 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 	return out, nil
 }
 
-// Restore ورود کالای برگشتی را ثبت می‌کند (بدون تسویه کسری).
-// بهای بازیافتی از فروش اصلی می‌آید و نباید با نرخ خرید جدید جایگزین شود.
+// Restore ورود کالای برگشتی با بهای بازیافتی را به مکان مقصد ثبت می‌کند.
 func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) error {
 	if r.Quantity <= 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار کالای برگشتی باید مثبت باشد")
 	}
 	if r.Value < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای بازیافتی نمی‌تواند منفی باشد")
+	}
+	if err := requireLocation(ctx, tx, r.LocationID); err != nil {
+		return err
 	}
 	resolvedQty, resolvedValue, err := e.resolveShortfallsByReturn(ctx, tx, r.SaleItemID, r.Quantity)
 	if err != nil {
@@ -630,26 +667,26 @@ func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) erro
 	}
 	switch method {
 	case MethodMovingAverage:
-		// Full returned quantity offsets negative stock; only the residual value
-		// is added to the asset valuation.
-		return e.addToMovingAverage(ctx, tx, r.ProductID, r.Quantity, stockValue)
+		return e.addToMovingAverage(ctx, tx, r.ProductID, r.LocationID, r.Quantity, stockValue)
 	case MethodFIFO:
 		if stockQty == 0 {
 			return nil
 		}
 		var seq int64
 		if err := tx.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM cost_layers WHERE product_id = ?`,
-			r.ProductID).Scan(&seq); err != nil {
+			`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM valuation_layers
+			  WHERE product_id = ? AND stock_location_id = ?`,
+			r.ProductID, r.LocationID).Scan(&seq); err != nil {
 			return fmt.Errorf("cannot compute layer sequence: %w", err)
 		}
 		unitCost := stockValue / stockQty
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO cost_layers
-			 (id, product_id, business_event_id, source_document_id, quantity_in, quantity_remaining,
-			  unit_cost, total_cost, remaining_value, layer_date, sequence_no, is_active, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-			ids.New("cl"), r.ProductID, r.EventID, r.SourceDocumentID, stockQty, stockQty,
+			`INSERT INTO valuation_layers
+			 (id, product_id, stock_location_id, business_event_id, source_document_id, legacy_layer_id,
+			  quantity_in, quantity_remaining, unit_cost, total_cost, remaining_value, layer_date,
+			  sequence_no, is_active, created_at)
+			 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+			ids.New("vly"), r.ProductID, r.LocationID, r.EventID, r.SourceDocumentID, stockQty, stockQty,
 			unitCost, stockValue, stockValue, r.FinancialDate, seq, time.Now().UTC().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("cannot insert return cost layer: %w", err)
@@ -661,15 +698,13 @@ func (e *Engine) Restore(ctx context.Context, tx *sql.Tx, r RestoreRequest) erro
 	}
 }
 
-// MarkWasteReturned records open shortfall units returned as waste. They remain
-// outstanding for future purchase settlement, but must not be allocated again
-// to another return of the same sale item.
+// MarkWasteReturned records open shortfall units returned as waste.
 func (e *Engine) MarkWasteReturned(ctx context.Context, tx *sql.Tx, shortfallID string, quantity int64) error {
 	if quantity <= 0 {
 		return nil
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE negative_stock_shortfalls
+		`UPDATE valuation_shortfalls
 		    SET waste_returned_quantity = waste_returned_quantity + ?
 		  WHERE id = ? AND status IN ('pending', 'partial')
 		    AND settled_quantity + returned_quantity + waste_returned_quantity + ? <= shortfall_quantity`,
@@ -689,7 +724,7 @@ func (e *Engine) MarkSettledReturned(ctx context.Context, tx *sql.Tx, shortfallI
 		return nil
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE negative_stock_shortfalls
+		`UPDATE valuation_shortfalls
 		    SET settled_returned_quantity = settled_returned_quantity + ?
 		  WHERE id = ? AND settled_returned_quantity + ? <= settled_quantity`,
 		quantity, shortfallID, quantity)
@@ -702,6 +737,8 @@ func (e *Engine) MarkSettledReturned(ctx context.Context, tx *sql.Tx, shortfallI
 	return nil
 }
 
+// resolveShortfallsByReturn کسری مربوط به قلم فروش را (در مکان خروج همان فروش)
+// با برگشت تسویه می‌کند؛ هر قلم فروش فقط به یک کسری در loc-main گره می‌خورد.
 func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, saleItemID string, quantity int64) (resolvedQty, resolvedValue int64, err error) {
 	if saleItemID == "" || quantity <= 0 {
 		return 0, 0, nil
@@ -709,7 +746,7 @@ func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, sale
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, shortfall_quantity, settled_quantity, returned_quantity,
 		        waste_returned_quantity, COALESCE(provisional_unit_cost, 0)
-		   FROM negative_stock_shortfalls
+		   FROM valuation_shortfalls
 		  WHERE sale_item_id = ? AND status IN ('pending', 'partial')
 		  ORDER BY created_at, id`, saleItemID)
 	if err != nil {
@@ -760,7 +797,7 @@ func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, sale
 			status = "settled"
 		}
 		res, err := tx.ExecContext(ctx,
-			`UPDATE negative_stock_shortfalls
+			`UPDATE valuation_shortfalls
 			    SET returned_quantity = ?, status = ?
 			  WHERE id = ? AND settled_quantity = ? AND returned_quantity = ?
 			    AND waste_returned_quantity = ?`,
@@ -801,7 +838,7 @@ func (e *Engine) updatePendingValuationOnResolution(ctx context.Context, tx *sql
 	}
 	now := time.Now().UTC().UnixMilli()
 	_, err := tx.ExecContext(ctx,
-		`UPDATE pending_valuations
+		`UPDATE valuation_pending
 		    SET resolved_quantity = MIN(quantity, resolved_quantity + ?),
 		        status = CASE WHEN resolved_quantity + ? >= quantity THEN ? ELSE status END,
 		        resolved_at = CASE WHEN resolved_quantity + ? >= quantity THEN ? ELSE resolved_at END
@@ -813,18 +850,37 @@ func (e *Engine) updatePendingValuationOnResolution(ctx context.Context, tx *sql
 	return nil
 }
 
-func (e *Engine) lastKnownUnitCost(ctx context.Context, tx *sql.Tx, productID string) int64 {
+// lastKnownUnitCost نرخ شناخته‌شدهٔ کالا را ابتدا در همان مکان و سپس در کل
+// مکان‌ها جست‌وجو می‌کند (برای نرخ موقت کسری مکان‌محور).
+func (e *Engine) lastKnownUnitCost(ctx context.Context, tx *sql.Tx, productID, locationID string) int64 {
 	var unit int64
+	if locationID != "" {
+		err := tx.QueryRowContext(ctx,
+			`SELECT unit_cost FROM valuation_layers
+			  WHERE product_id = ? AND stock_location_id = ?
+			  ORDER BY layer_date DESC, sequence_no DESC LIMIT 1`,
+			productID, locationID).Scan(&unit)
+		if err == nil {
+			return unit
+		}
+		var q, v int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT quantity_total, value_total FROM valuation_averages
+			  WHERE product_id = ? AND stock_location_id = ?`,
+			productID, locationID).Scan(&q, &v); err == nil && q > 0 {
+			return v / q
+		}
+	}
 	err := tx.QueryRowContext(ctx,
-		`SELECT unit_cost FROM cost_layers WHERE product_id = ?
+		`SELECT unit_cost FROM valuation_layers WHERE product_id = ?
 		  ORDER BY layer_date DESC, sequence_no DESC LIMIT 1`, productID).Scan(&unit)
 	if err == nil {
 		return unit
 	}
 	var q, v int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT quantity_total, value_total FROM moving_average_values WHERE product_id = ?`,
-		productID).Scan(&q, &v); err == nil && q > 0 {
+		`SELECT COALESCE(SUM(quantity_total), 0), COALESCE(SUM(value_total), 0)
+		   FROM valuation_averages WHERE product_id = ?`, productID).Scan(&q, &v); err == nil && q > 0 {
 		return v / q
 	}
 	return 0
@@ -843,7 +899,8 @@ func (e *Engine) methodOf(ctx context.Context, tx *sql.Tx, productID string) (st
 	return method, nil
 }
 
-// StockValue ارزش فعلی موجودی را با احتساب ارزش موقتِ کسری‌های باز برمی‌گرداند.
+// StockValue ارزش فعلی موجودی کالا در همهٔ مکان‌ها را با احتساب ارزش موقتِ
+// کسری‌های باز برمی‌گرداند (مجموع مکان‌محور = حساب کنترل ۱۳۰۱).
 func (e *Engine) StockValue(ctx context.Context, productID string) (qty, value int64, err error) {
 	method, err := e.methodOfDB(ctx, productID)
 	if err != nil {
@@ -852,11 +909,11 @@ func (e *Engine) StockValue(ctx context.Context, productID string) (qty, value i
 	if method == MethodFIFO {
 		err = e.db.QueryRowContext(ctx,
 			`SELECT COALESCE(SUM(quantity_remaining), 0), COALESCE(SUM(remaining_value), 0)
-			   FROM cost_layers WHERE product_id = ?`, productID).Scan(&qty, &value)
+			   FROM valuation_layers WHERE product_id = ?`, productID).Scan(&qty, &value)
 	} else {
 		err = e.db.QueryRowContext(ctx,
-			`SELECT quantity_total, value_total FROM moving_average_values WHERE product_id = ?`,
-			productID).Scan(&qty, &value)
+			`SELECT COALESCE(SUM(quantity_total), 0), COALESCE(SUM(value_total), 0)
+			   FROM valuation_averages WHERE product_id = ?`, productID).Scan(&qty, &value)
 		if err == sql.ErrNoRows {
 			qty, value, err = 0, 0, nil
 		}
@@ -881,21 +938,80 @@ func (e *Engine) StockValue(ctx context.Context, productID string) (qty, value i
 	return qty, value, nil
 }
 
+// LocationStockValue مقدار و ارزش موجودی یک مکان مشخص را برمی‌گرداند.
+func (e *Engine) LocationStockValue(ctx context.Context, productID, locationID string) (qty, value int64, err error) {
+	method, err := e.methodOfDB(ctx, productID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if method == MethodFIFO {
+		err = e.db.QueryRowContext(ctx,
+			`SELECT COALESCE(SUM(quantity_remaining), 0), COALESCE(SUM(remaining_value), 0)
+			   FROM valuation_layers WHERE product_id = ? AND stock_location_id = ?`,
+			productID, locationID).Scan(&qty, &value)
+	} else {
+		err = e.db.QueryRowContext(ctx,
+			`SELECT COALESCE(quantity_total, 0), COALESCE(value_total, 0)
+			   FROM valuation_averages WHERE product_id = ? AND stock_location_id = ?`,
+			productID, locationID).Scan(&qty, &value)
+		if err == sql.ErrNoRows {
+			qty, value, err = 0, 0, nil
+		}
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("cannot compute location stock value: %w", err)
+	}
+	shortQty, provisionalValue, err := e.outstandingShortfallAt(ctx, productID, locationID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if method == MethodFIFO {
+		qty, err = money.AddInt64(qty, -shortQty)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	value, err = money.AddInt64(value, -provisionalValue)
+	if err != nil {
+		return 0, 0, err
+	}
+	return qty, value, nil
+}
+
 func (e *Engine) outstandingShortfall(ctx context.Context, productID string) (quantity, provisionalValue int64, err error) {
 	err = e.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(shortfall_quantity - settled_quantity - returned_quantity), 0),
 		       COALESCE(SUM(provisional_total
 		           - COALESCE((
-		               SELECT SUM(ss.provisional_total)
-		                 FROM shortfall_settlements ss
-		                WHERE ss.shortfall_id = ns.id
+		               SELECT SUM(vs.provisional_total)
+		                 FROM valuation_settlements vs
+		                WHERE vs.shortfall_id = ns.id
 		             ), 0)
 		           - returned_quantity * COALESCE(provisional_unit_cost, 0)), 0)
-		  FROM negative_stock_shortfalls ns
+		  FROM valuation_shortfalls ns
 		 WHERE ns.product_id = ? AND ns.status IN ('pending', 'partial')`, productID).
 		Scan(&quantity, &provisionalValue)
 	if err != nil {
 		return 0, 0, fmt.Errorf("cannot compute outstanding shortfall valuation: %w", err)
+	}
+	return quantity, provisionalValue, nil
+}
+
+func (e *Engine) outstandingShortfallAt(ctx context.Context, productID, locationID string) (quantity, provisionalValue int64, err error) {
+	err = e.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(shortfall_quantity - settled_quantity - returned_quantity), 0),
+		       COALESCE(SUM(provisional_total
+		           - COALESCE((
+		               SELECT SUM(vs.provisional_total)
+		                 FROM valuation_settlements vs
+		                WHERE vs.shortfall_id = ns.id
+		             ), 0)
+		           - returned_quantity * COALESCE(provisional_unit_cost, 0)), 0)
+		  FROM valuation_shortfalls ns
+		 WHERE ns.product_id = ? AND ns.stock_location_id = ? AND ns.status IN ('pending', 'partial')`,
+		productID, locationID).Scan(&quantity, &provisionalValue)
+	if err != nil {
+		return 0, 0, fmt.Errorf("cannot compute location shortfall valuation: %w", err)
 	}
 	return quantity, provisionalValue, nil
 }

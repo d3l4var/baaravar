@@ -184,6 +184,7 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 		if _, err := s.cost.Receive(ctx, tx, costing.Receipt{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
+			LocationID:         location,
 			FinancialDate:      req.FinancialDate,
 			Quantity:           req.Quantity,
 			UnitCost:           req.UnitCost,
@@ -197,6 +198,7 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 		issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
+			LocationID:         location,
 			FinancialDate:      req.FinancialDate,
 			Quantity:           req.Quantity,
 			SourceDocumentID:   stockDocID,

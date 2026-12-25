@@ -46,7 +46,8 @@ func seedStock(t *testing.T, db *sql.DB, productID string, qty, unitCost int64, 
 	}
 	if _, err := costing.New(db).Receive(ctx, tx, costing.Receipt{
 		EventID: ev.EventID, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-		Quantity: qty, UnitCost: unitCost, SourceDocumentID: docID, SourceDocumentType: "purchase",
+		LocationID: costing.LocationMain,
+		Quantity:   qty, UnitCost: unitCost, SourceDocumentID: docID, SourceDocumentType: "purchase",
 	}); err != nil {
 		t.Fatalf("cannot receive cost: %v", err)
 	}

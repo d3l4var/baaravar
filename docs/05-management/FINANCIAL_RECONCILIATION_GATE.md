@@ -179,10 +179,19 @@ The current location-stock test proves quantity separation only. It does not pro
   consume quarantine value: 1301 must stay 100 with a location-scoped shortfall. The test also
   asserts that `cost_layers` / `moving_average_values` have no `stock_location_id` column, so it
   fails loudly once the schema changes and must be replaced by the per-location assertions.
-- Test-first spec for ADR-005 lives in `tests/reconcile/location_spec_test.go` behind the
-  `locationaware` build tag (`go test -tags locationaware ./tests/reconcile/ -run TestSpecADR005`);
-  both specs currently fail as intended (missing `stock_location_id`; COGS 100 from quarantine)
-  and the phased implementation steps are in `ADR005_IMPLEMENTATION_PLAN.md`.
+- ADR-005 Phase 2 is implemented: `internal/costing` now reads and writes the location-aware
+  `valuation_*` tables only — every `Receipt`/`IssueRequest`/`RestoreRequest` requires an
+  explicit `LocationID`, issue from `loc-quarantine` is rejected, FIFO layer sequences and
+  moving averages are per `(product, location)`, shortfalls/settlements/revaluations are
+  location-scoped, and callers pass `loc-main` (sales, purchases, adjustments) or the return
+  destination by quality. Evidence: `TestADR005LocationValuationEnforced` (quarantine layer
+  stays 100 and untouched; the third sale from empty loc-main is provisional with a
+  `loc-main` shortfall; `LocationStockValue(quarantine)` = 1/100) and
+  `TestADR005IssueFromQuarantineRejected`. The old tripwire and the `locationaware` spec file
+  were removed because the desired behaviour is now the default contract.
+- Backfill (`costing.BackfillLocationValuation`) remains for upgrading pre-0070 databases;
+  tests: `TestLocationBackfillRefusedWhenValuationAlreadyPopulated`,
+  `TestLocationBackfillRefusesAmbiguousLegacyMovingAverage`.
 - ADR-005 Phase 1 is implemented: migration 0070 creates the location-aware `valuation_*`
   tables (legacy tables untouched); `costing.BackfillLocationValuation` (and CLI
   `scripts/backfill-location-valuation`) maps every legacy layer to the location of its
@@ -192,9 +201,10 @@ The current location-stock test proves quantity separation only. It does not pro
   (1,999,424 = 1,999,424 on the demo database) and rolls back on any ambiguity.
   Tests: `TestLocationBackfillFIFOAssignsLocations`, `TestLocationBackfillRefusesAmbiguousMovingAverage`,
   `TestLocationBackfillRefusesSecondRun`.
-- Still uncovered: Phase 2–4 of ADR-005 (engine/callers with mandatory location, per-location
-  reporting, replacing the tripwire with per-location assertions) and per-location
-  reconciliation in `testsupport` (quarantine/waste value separated from product-wide totals), and longer
+- Still uncovered: ADR-005 Phases 3–4 (per-location value reporting in `StockOnHand`, a
+  per-location value reconciliation in `testsupport` that compares each location's valuation
+  with the physical stock, a stock-transfer document with value transfer, and running R01–R25
+  under both costing methods) (quarantine/waste value separated from product-wide totals), and longer
   randomized sequences. The cost layers, moving average, and shortfall tables remain
   product-scoped.
 

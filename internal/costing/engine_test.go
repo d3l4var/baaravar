@@ -38,7 +38,8 @@ func receive(t *testing.T, db *sql.DB, e *costing.Engine, ev, productID string, 
 		var err error
 		s, err = e.Receive(context.Background(), tx, costing.Receipt{
 			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-			Quantity: qty, UnitCost: unitCost, SourceDocumentID: "purchase-1", SourceDocumentType: "purchase",
+			LocationID: costing.LocationMain,
+			Quantity:   qty, UnitCost: unitCost, SourceDocumentID: "purchase-1", SourceDocumentType: "purchase",
 		})
 		return err
 	})
@@ -52,7 +53,8 @@ func issue(t *testing.T, db *sql.DB, e *costing.Engine, ev, productID string, qt
 		var err error
 		r, err = e.Issue(context.Background(), tx, costing.IssueRequest{
 			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-			Quantity: qty, SourceDocumentID: "sale-1", SourceDocumentType: "sale",
+			LocationID: costing.LocationMain,
+			Quantity:   qty, SourceDocumentID: "sale-1", SourceDocumentType: "sale",
 		})
 		return err
 	})
@@ -116,7 +118,7 @@ func TestCOST002FIFO(t *testing.T) {
 	}
 
 	var allocations int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM cost_allocations WHERE product_id = ?`, productID).Scan(&allocations); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_allocations WHERE product_id = ?`, productID).Scan(&allocations); err != nil {
 		t.Fatalf("cannot count allocations: %v", err)
 	}
 	if allocations != 2 {
@@ -149,7 +151,7 @@ func TestCOST003ShortfallSettlement(t *testing.T) {
 
 	var status string
 	var shortQty int64
-	if err := db.QueryRow(`SELECT status, shortfall_quantity FROM negative_stock_shortfalls WHERE id = ?`, res.ShortfallID).
+	if err := db.QueryRow(`SELECT status, shortfall_quantity FROM valuation_shortfalls WHERE id = ?`, res.ShortfallID).
 		Scan(&status, &shortQty); err != nil {
 		t.Fatalf("cannot read shortfall: %v", err)
 	}
@@ -165,7 +167,7 @@ func TestCOST003ShortfallSettlement(t *testing.T) {
 		t.Fatalf("expected adjustment 20000 (180000 actual - 160000 provisional), got %d", settlement.Adjustment)
 	}
 
-	if err := db.QueryRow(`SELECT status FROM negative_stock_shortfalls WHERE id = ?`, res.ShortfallID).Scan(&status); err != nil {
+	if err := db.QueryRow(`SELECT status FROM valuation_shortfalls WHERE id = ?`, res.ShortfallID).Scan(&status); err != nil {
 		t.Fatalf("cannot read shortfall status: %v", err)
 	}
 	if status != "settled" {
@@ -201,7 +203,8 @@ func TestCOST004MultipleShortfallsPreserveRoundingRemainder(t *testing.T) {
 		var err error
 		settlement, err = e.Receive(context.Background(), tx, costing.Receipt{
 			EventID: settlementEvent, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-			Quantity: 3, TotalValue: 1001, SourceDocumentID: "purchase-2", SourceDocumentType: "purchase",
+			LocationID: costing.LocationMain,
+			Quantity:   3, TotalValue: 1001, SourceDocumentID: "purchase-2", SourceDocumentType: "purchase",
 		})
 		return err
 	})
@@ -212,8 +215,8 @@ func TestCOST004MultipleShortfallsPreserveRoundingRemainder(t *testing.T) {
 	var actual, provisional, adjustment int64
 	if err := db.QueryRow(`
 		SELECT COALESCE(SUM(ss.actual_total),0), COALESCE(SUM(ss.provisional_total),0), COALESCE(SUM(ss.adjustment_amount),0)
-		  FROM shortfall_settlements ss
-		  JOIN negative_stock_shortfalls ns ON ns.id = ss.shortfall_id
+		  FROM valuation_settlements ss
+		  JOIN valuation_shortfalls ns ON ns.id = ss.shortfall_id
 		 WHERE ns.product_id = ?`, productID).Scan(&actual, &provisional, &adjustment); err != nil {
 		t.Fatalf("read shortfall settlements: %v", err)
 	}
@@ -238,7 +241,8 @@ func TestCOST005ReceiptValueOverflowIsRejected(t *testing.T) {
 	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
 		_, receiveErr = e.Receive(context.Background(), tx, costing.Receipt{
 			EventID: overflowEvent, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-			Quantity: int64(^uint64(0) >> 1), UnitCost: 2,
+			LocationID: costing.LocationMain,
+			Quantity:   int64(^uint64(0) >> 1), UnitCost: 2,
 			SourceDocumentID: "purchase-overflow", SourceDocumentType: "purchase",
 		})
 		return nil

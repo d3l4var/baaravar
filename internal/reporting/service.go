@@ -75,11 +75,11 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	var count int
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(ns.provisional_total
-		       - COALESCE((SELECT SUM(ss.provisional_total) FROM shortfall_settlements ss
+		       - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
 		                    WHERE ss.shortfall_id = ns.id), 0)
 		       - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0)), 0),
 		        COUNT(*)
-		   FROM negative_stock_shortfalls ns
+		   FROM valuation_shortfalls ns
 		  WHERE ns.status IN ('pending', 'partial')
 		    AND ns.shortfall_quantity - ns.settled_quantity - ns.returned_quantity > 0`).
 		Scan(&provisional, &count); err != nil {
@@ -380,15 +380,15 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
 		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
 		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), ''),
-		        COALESCE((SELECT mav.value_total FROM moving_average_values mav
+		        COALESCE((SELECT SUM(mav.value_total) FROM valuation_averages mav
 		                   WHERE mav.product_id = p.id), 0),
-		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM valuation_layers cl
 		                   WHERE cl.product_id = p.id), 0),
 		        COALESCE((SELECT SUM(ns.provisional_total
-		                    - COALESCE((SELECT SUM(ss.provisional_total) FROM shortfall_settlements ss
+		                    - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
 		                                 WHERE ss.shortfall_id = ns.id), 0)
 		                    - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0))
-		                    FROM negative_stock_shortfalls ns
+		                    FROM valuation_shortfalls ns
 		                   WHERE ns.product_id = p.id AND ns.status IN ('pending', 'partial')), 0)
 		   FROM products p
 		   LEFT JOIN contacts sup ON sup.id = COALESCE(
@@ -490,7 +490,7 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.id, p.sku, p.name, p.expiry_date,
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
-		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM valuation_layers cl
 		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0)
 		   FROM products p
 		  WHERE p.expiry_date IS NOT NULL AND p.expiry_date <> ''
@@ -697,7 +697,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		        SELECT product_id,
 		               SUM(CASE WHEN status IN ('pending','partial') THEN 1 ELSE 0 END) AS pending,
 		               SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) AS settled
-		          FROM negative_stock_shortfalls
+		          FROM valuation_shortfalls
 		         GROUP BY product_id
 		   ) sh ON sh.product_id = p.id
 		  WHERE sold.product_id IS NOT NULL OR ret.product_id IS NOT NULL

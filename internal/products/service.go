@@ -435,7 +435,7 @@ func (s *Service) Detail(ctx context.Context, productID string) (Detail, error) 
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id AND sb.stock_location_id = 'loc-quarantine'), 0),
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id AND sb.stock_location_id = 'loc-waste'), 0),
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
-		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM valuation_layers cl
 		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0),
 		        COALESCE(p.expiry_date, ''), p.is_active,
 		        COALESCE((SELECT pu.id FROM product_units pu WHERE pu.product_id = p.id AND pu.is_base = 1 LIMIT 1), '')

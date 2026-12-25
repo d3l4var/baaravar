@@ -184,7 +184,7 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 			}
 			if err := db.QueryRowContext(ctx, `
 				SELECT status, shortfall_quantity, provisional_total
-				  FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
+				  FROM valuation_shortfalls WHERE product_id = ?`, productID).
 				Scan(&shortfallStatus, &shortfallQty, &provisionalValue); err != nil {
 				t.Fatalf("read negative stock shortfall: %v", err)
 			}
@@ -221,7 +221,7 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 			}
 			var settledQty int64
 			if err := db.QueryRowContext(ctx, `
-				SELECT status, settled_quantity FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
+				SELECT status, settled_quantity FROM valuation_shortfalls WHERE product_id = ?`, productID).
 				Scan(&shortfallStatus, &settledQty); err != nil {
 				t.Fatalf("read partially settled shortfall: %v", err)
 			}
@@ -250,7 +250,7 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 				t.Fatalf("second shortfall revaluation adjustment = %d, want 1000", secondSettlement.CostAdjustment)
 			}
 			if err := db.QueryRowContext(ctx, `
-				SELECT status, settled_quantity FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
+				SELECT status, settled_quantity FROM valuation_shortfalls WHERE product_id = ?`, productID).
 				Scan(&shortfallStatus, &settledQty); err != nil {
 				t.Fatalf("read fully settled shortfall: %v", err)
 			}
