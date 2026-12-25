@@ -40,10 +40,11 @@ func TestStocktakePostingDoesNotDoubleCountMovementsAroundPhysicalCount(t *testi
 		t.Fatalf("post sale before count: %v", err)
 	}
 
-	// The physical count sees eight units. SetCount captures the movement
-	// sequence at the moment the count is entered.
-	if err := takeSvc.SetCount(ctx, take.Header.ID, productID, 8); err != nil {
-		t.Fatalf("set physical count: %v", err)
+	// The physical count sees eight units. Count and its valuation input
+	// must be committed together at the same movement boundary.
+	unitCost := int64(1000)
+	if err := takeSvc.SetCountAndUnitCost(ctx, take.Header.ID, productID, 8, &unitCost); err != nil {
+		t.Fatalf("set physical count and unit cost: %v", err)
 	}
 
 	// A further sale after the physical count must remain in stock after the
@@ -84,7 +85,7 @@ func TestStocktakePostingDoesNotDoubleCountMovementsAroundPhysicalCount(t *testi
 		take.Header.ID, productID).Scan(&storedUnitCost); err != nil {
 		t.Fatalf("read posted stocktake unit cost: %v", err)
 	}
-	if storedUnitCost != 0 {
-		t.Fatalf("posted stocktake unit cost changed to %d", storedUnitCost)
+	if storedUnitCost != 1000 {
+		t.Fatalf("posted stocktake unit cost changed to %d, want 1000", storedUnitCost)
 	}
 }
