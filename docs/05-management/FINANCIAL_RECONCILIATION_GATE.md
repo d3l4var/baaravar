@@ -155,9 +155,20 @@ The current location-stock test proves quantity separation only. It does not pro
     (loc-waste, 5401 write-off) — quantities 1/1/1, 1301 = 2000, 5401 = 1000.
   - R06: purchase in an alternate unit (1 pack = 12 pieces) with 9% tax, then return one pack:
     total 261600, return net 120000, 2101 -130800, input VAT 2200 10800.
-- Still uncovered scenarios from the matrix: R01, R02, R12, the per-location valuation
-  scenarios, and longer randomized sequences. The cost layers,
-  moving average, and shortfall tables remain product-scoped (ADR-005 proposed).
+  - R01: opening inventory 10x1200 — 1301 12000, opening capital 3001 -12000, no revenue,
+    StockOnHand 10/12000, balance sheet balanced.
+  - R02: purchase channels cash/POS/bank each debit only their own cash account by 10000; a
+    credit purchase changes no cash account and leaves 2101 -10000.
+  - R12: cash (POS) sale 4x2000, partial return of 2 refunds 4000 from the same POS and
+    recovers 2000 cost; remaining return refunds the rest, 5001 nets to 0 and remaining sold
+    quantity is 0.
+- All R01–R25 scenarios now have an automated reconciliation test; FIFO-specific scenarios are
+  R05, R21, R22 and the shortfall-return suite, while other scenarios run with the default
+  moving-average method.
+- Still uncovered: per-location valuation reconciliation (quarantine/waste value separated from
+  product-wide totals — ADR-005 proposal), longer randomized sequences, and Playwright E2E for
+  every critical flow. The cost layers, moving average, and shortfall tables remain
+  product-scoped.
 
 ## Evidence required to pass the gate
 
