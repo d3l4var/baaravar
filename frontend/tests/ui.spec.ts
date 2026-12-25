@@ -1065,3 +1065,47 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
   // سند تعدیل در گزارش تراکنش‌ها دیده می‌شود
   await expect(page.locator('tbody tr', { hasText: name })).toContainText('تعدیل')
 })
+
+
+test('تم روشن و تیره انتخاب کاربر را حفظ می‌کند', async ({ page }) => {
+  await page.goto('/')
+  const root = page.locator('html')
+  const toggle = page.getByRole('button', { name: 'فعال‌سازی تم روشن' })
+
+  await expect(root).toHaveAttribute('data-theme', 'dark')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await toggle.click()
+
+  await expect(root).toHaveAttribute('data-theme', 'light')
+  await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toHaveAttribute('aria-pressed', 'false')
+
+  await page.reload()
+  await expect(root).toHaveAttribute('data-theme', 'light')
+  await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toBeVisible()
+})
+
+test('کنترل‌های متنی هندسهٔ مشترک دارند و چک‌باکس به اندازهٔ ورودی کشیده نمی‌شود', async ({ page }) => {
+  await page.goto('/')
+  const geometry = await page.evaluate(() => {
+    const textInput = document.createElement('input')
+    textInput.type = 'text'
+    document.body.appendChild(textInput)
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    document.body.appendChild(checkbox)
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    const result = {
+      textInputHeight: getComputedStyle(textInput).height,
+      buttonHeight: getComputedStyle(button).height,
+      checkboxMinHeight: getComputedStyle(checkbox).minHeight,
+    }
+    textInput.remove()
+    checkbox.remove()
+    button.remove()
+    return result
+  })
+  expect(geometry.textInputHeight).toBe('44px')
+  expect(geometry.buttonHeight).toBe('44px')
+  expect(geometry.checkboxMinHeight).not.toBe('44px')
+})
