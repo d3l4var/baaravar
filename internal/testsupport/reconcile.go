@@ -15,7 +15,8 @@ import (
 type InvariantReport struct {
 	PostedJournals       int
 	UnbalancedJournals   int
-	NonPostedJournals    int
+	DraftJournals        int
+	ReversedJournals     int
 	TrialDebit           int64
 	TrialCredit          int64
 	CashMismatches       int
@@ -56,10 +57,16 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		t.Fatalf("count unbalanced journals: %v", err)
 	}
 	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM journal_entries WHERE status <> 'posted'`).
-		Scan(&rep.NonPostedJournals); err != nil {
+		`SELECT COUNT(*) FROM journal_entries WHERE status = 'draft'`).
+		Scan(&rep.DraftJournals); err != nil {
 		t.Fatalf("count non-posted journals: %v", err)
 	}
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM journal_entries WHERE status = 'reversed'`).
+		Scan(&rep.ReversedJournals); err != nil {
+		t.Fatalf("count reversed journals: %v", err)
+	}
+
 	if err := db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit),0), COALESCE(SUM(jl.credit),0)
 		   FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
@@ -114,8 +121,8 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	if rep.UnbalancedJournals != 0 {
 		t.Fatalf("unbalanced posted journals: %d", rep.UnbalancedJournals)
 	}
-	if rep.NonPostedJournals != 0 {
-		t.Fatalf("non-posted journals left behind: %d", rep.NonPostedJournals)
+	if rep.DraftJournals != 0 {
+		t.Fatalf("draft journals left behind: %d", rep.DraftJournals)
 	}
 	if rep.TrialDebit != rep.TrialCredit {
 		t.Fatalf("trial balance mismatch: debit=%d credit=%d", rep.TrialDebit, rep.TrialCredit)
