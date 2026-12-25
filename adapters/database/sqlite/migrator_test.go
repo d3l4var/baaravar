@@ -108,7 +108,6 @@ func TestChecksumDriftDetected(t *testing.T) {
 	}
 }
 
-
 // An applied migration disappearing from the directory must not be silently
 // accepted; otherwise the database can be mistaken for a complete schema.
 func TestUpFailsWhenAppliedMigrationIsMissing(t *testing.T) {
