@@ -1109,3 +1109,21 @@ test('کنترل‌های متنی هندسهٔ مشترک دارند و چک‌
   expect(geometry.buttonHeight).toBe('44px')
   expect(geometry.checkboxMinHeight).not.toBe('44px')
 })
+
+
+test('صفحه از URL باز می‌شود و پیمایش مرورگر وضعیت ناوبری را بازیابی می‌کند', async ({ page }) => {
+  await page.goto('/#products')
+  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: /فهرست کالاها/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'فروش' }).click()
+  await expect(page).toHaveURL(/#sales$/)
+  await expect(page.getByRole('button', { name: 'فروش' })).toHaveAttribute('aria-current', 'page')
+
+  await page.goBack()
+  await expect(page).toHaveURL(/#products$/)
+  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+})
