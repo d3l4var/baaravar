@@ -467,12 +467,12 @@ func (e *Engine) settleShortfalls(ctx context.Context, tx *sql.Tx, r Receipt, to
 		return Settlement{}, fmt.Errorf("cannot read shortfalls: %w", err)
 	}
 	type sh struct {
-		id                 string
-		qty, settled       int64
-		returned           int64
-		wasteReturned      int64
-		settledReturned    int64
-		provUnit           int64
+		id              string
+		qty, settled    int64
+		returned        int64
+		wasteReturned   int64
+		settledReturned int64
+		provUnit        int64
 	}
 	var list []sh
 	for rows.Next() {
@@ -716,7 +716,7 @@ func (e *Engine) resolveShortfallsByReturn(ctx context.Context, tx *sql.Tx, sale
 		return 0, 0, fmt.Errorf("cannot read sale shortfalls for return: %w", err)
 	}
 	type shortfall struct {
-		id string
+		id                                              string
 		qty, settled, returned, wasteReturned, provUnit int64
 	}
 	var list []shortfall
