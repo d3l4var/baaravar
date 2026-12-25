@@ -142,5 +142,6 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	if rep.StockValue != rep.InventoryGL {
 		t.Fatalf("inventory value Σ=%d must equal GL 1301=%d", rep.StockValue, rep.InventoryGL)
 	}
+	t.Logf("financial invariants: %+v", rep)
 	return rep
 }
