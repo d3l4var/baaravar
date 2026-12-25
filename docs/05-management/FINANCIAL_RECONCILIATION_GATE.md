@@ -258,10 +258,18 @@ The current location-stock test proves quantity separation only. It does not pro
   damage/out/in at `loc-waste` rejected) in `tests/reconcile/location_stocktake_test.go`,
   both under moving average and FIFO. UI: stocktake table shows the location column and
   sends `locationId` per row.
-- Still uncovered: historical-upgrade fixtures that carry quarantine/waste history through
-  the 0070 backfill (upgrade suite covers schema snapshots and row integrity), and physical
-  acceptance (restore, USB scanner, low-spec device). The valuation layer, average, shortfall
-  and stocktake tables are location-scoped since 0070/0071/0073.
+- Legacy backfill with quarantine history: `TestLocationBackfillWithQuarantineHistory`
+  (`tests/reconcile/location_backfill_test.go`) seeds a pre-0070 style database (legacy
+  `cost_layers`/`cost_allocations`, immutable movements: purchase 10@1000 main, sale 3 main,
+  defective return 2 quarantine) and asserts `costing.BackfillLocationValuation` maps the two
+  layers to two locations (main 7/7000, quarantine 2/2000, allocation to main), writes the
+  `location_valuation_migration_report` row, refuses a second run, and that a per-location
+  stocktake afterwards snapshots main=7 / quarantine=2. The schema-snapshot upgrade path
+  (22/30/38/41/44/46 → current) is covered by `tests/upgrade`.
+- Still uncovered: physical acceptance (restore after power loss, USB scanner, low-spec
+  device, real Windows desktop) and the 1000-product scale acceptance scenario (R-12). The
+  valuation layer, average, shortfall and stocktake tables are location-scoped since
+  0070/0071/0073.
 
 ## Evidence required to pass the gate
 
