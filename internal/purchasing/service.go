@@ -307,14 +307,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if netLineTotal < 0 {
 				netLineTotal = 0
 			}
-			returnAmount, err := money.MulDiv(netLineTotal, ri.Quantity, quantity)
+			returnAmount, err := money.ProportionalDelta(netLineTotal, returned, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
 			// سهم هزینهٔ جانبی این برگشت: هزینهٔ جانبی در جمع فاکتور و بدهی
 			// تأمین‌کننده منظور شده، پس برگشت باید همان سهم را هم از بدهی کم
 			// کند (وگرنه زیان ساختگی ۶۰۰۱ می‌ماند؛ Migration 0050 / P0-0053).
-			landedShare, err := proportionalShare(landedAllocated, returned, ri.Quantity, quantity)
+			landedShare, err := money.ProportionalDelta(landedAllocated, returned, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
@@ -342,11 +342,14 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				QuantityDelta: -returnBaseQuantity,
 			})
 			// سهم مالیات ورودی این قلم به نسبت مقدار برگشتی
-			taxShare, err := money.MulDiv(lineTax, ri.Quantity, quantity)
+			taxShare, err := money.ProportionalDelta(lineTax, returned, ri.Quantity, quantity)
 			if err != nil {
 				return err
 			}
-			returnTaxTotal += taxShare
+			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
+			if err != nil {
+				return err
+			}
 			// مبلغ فاکتور برگشتی = خالص کالا + سهم هزینهٔ جانبی
 			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
 			if err != nil {
@@ -356,7 +359,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
-			removedTotal += issue.Amount
+			removedTotal, err = money.AddInt64(removedTotal, issue.Amount)
+			if err != nil {
+				return err
+			}
 		}
 
 		if _, err := s.inv.PostDocument(ctx, tx, inventory.Document{
@@ -380,7 +386,10 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		// پیش‌پرداخت نزد تأمین‌کننده (۱۴۰۱) ثبت می‌شود. مالیات ورودی (۲۲۰۰)
 		// نیز به همان نسبت معکوس می‌شود تا دارایی موهومی روی دفتر نماند.
 		returnTax := returnTaxTotal
-		returnGross := returnTotal + returnTax
+		returnGross, err := money.AddInt64(returnTotal, returnTax)
+		if err != nil {
+			return err
+		}
 
 		applied := int64(0)
 		if dueTotal > 0 {
@@ -1355,28 +1364,6 @@ func yearOf(date string) string {
 		return date[:4]
 	}
 	return date
-}
-
-// proportionalShare سهم تجمعی این برگشت از یک مبلغ کل را بدون خطای گردکردن
-// برمی‌گرداند: سهم تا مقدار برگشت‌شدهٔ جدید منهای سهم تا مقدار قبلی.
-func proportionalShare(total, alreadyReturned, returning, quantity int64) (int64, error) {
-	if quantity <= 0 {
-		return 0, domainerrors.New(domainerrors.CodeValidationFailed, "مقدار قلم نامعتبر است")
-	}
-	newReturned, err := money.AddInt64(alreadyReturned, returning)
-	if err != nil {
-		return 0, domainerrors.New(domainerrors.CodeValidationFailed,
-			"مقدار تجمعی برگشت از محدوده مجاز بیشتر است")
-	}
-	upTo, err := money.MulDiv(total, newReturned, quantity)
-	if err != nil {
-		return 0, err
-	}
-	before, err := money.MulDiv(total, alreadyReturned, quantity)
-	if err != nil {
-		return 0, err
-	}
-	return upTo - before, nil
 }
 
 func nullString(s string) any {

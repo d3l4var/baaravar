@@ -93,3 +93,25 @@ func TestAddInt64Overflow(t *testing.T) {
 		t.Fatal("expected underflow error on add")
 	}
 }
+
+
+func TestProportionalDeltaPreservesRoundingRemainder(t *testing.T) {
+	var allocated int64
+	for i := 0; i < 3; i++ {
+		share, err := money.ProportionalDelta(1001, allocated, 1, 3)
+		if err != nil {
+			t.Fatalf("allocation %d: %v", i+1, err)
+		}
+		want := []int64{333, 334, 334}[i]
+		if share != want {
+			t.Fatalf("allocation %d = %d, want %d", i+1, share, want)
+		}
+		allocated++
+	}
+}
+
+func TestProportionalDeltaRejectsOverAllocation(t *testing.T) {
+	if _, err := money.ProportionalDelta(100, 2, 2, 3); err == nil {
+		t.Fatal("allocation beyond denominator must fail")
+	}
+}

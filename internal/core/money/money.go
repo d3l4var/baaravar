@@ -167,3 +167,29 @@ func MulDiv(a, b, c int64) (int64, error) {
 	}
 	return r.Int64(), nil
 }
+
+
+// ProportionalDelta allocates the incremental share of total for a quantity
+// interval. Using cumulative boundaries makes the sum of all partial
+// allocations equal total, including any integer-division remainder.
+func ProportionalDelta(total, alreadyAllocated, allocating, denominator int64) (int64, error) {
+	if total < 0 || denominator <= 0 || alreadyAllocated < 0 || allocating < 0 {
+		return 0, fmt.Errorf("money: invalid proportional allocation")
+	}
+	newAllocated, err := AddInt64(alreadyAllocated, allocating)
+	if err != nil {
+		return 0, err
+	}
+	if newAllocated > denominator {
+		return 0, fmt.Errorf("money: proportional allocation exceeds denominator")
+	}
+	upTo, err := MulDiv(total, newAllocated, denominator)
+	if err != nil {
+		return 0, err
+	}
+	before, err := MulDiv(total, alreadyAllocated, denominator)
+	if err != nil {
+		return 0, err
+	}
+	return upTo - before, nil
+}

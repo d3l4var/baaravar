@@ -139,3 +139,133 @@ func TestScenarioR21NegativeStockSaleIsRejected(t *testing.T) {
 	}
 	testsupport.AssertInvariants(t, db)
 }
+
+
+// R06/R12 rounding coverage: three one-unit returns must allocate every
+// original integer amount exactly, without losing division remainders.
+func TestScenarioPurchaseReturnsPreserveRoundingRemainders(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-REC-ROUND-PUR", "کالای برگشت خرید", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده گردکردن")
+	if _, err := db.ExecContext(ctx, `UPDATE settings SET value = '1' WHERE category = 'tax' AND key = 'enabled'`); err != nil {
+		t.Fatalf("enable tax: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE settings SET value = '900' WHERE category = 'tax' AND key = 'rate_bp'`); err != nil {
+		t.Fatalf("set tax rate: %v", err)
+	}
+	purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1004}},
+		LandedCost: 1,
+	})
+	if err != nil {
+		t.Fatalf("purchase: %v", err)
+	}
+	var itemID string
+	var lineTotal, lineTax, landed int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT id, line_total, line_tax, landed_cost_allocated FROM purchase_items WHERE purchase_id = ?`,
+		purchase.PurchaseID).Scan(&itemID, &lineTotal, &lineTax, &landed); err != nil {
+		t.Fatalf("load purchase line: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := purchasing.New(db).Return(ctx, purchasing.ReturnRequest{
+			PurchaseID: purchase.PurchaseID, FinancialDate: testsupport.FinancialDate,
+			Items: []purchasing.ReturnItem{{PurchaseItemID: itemID, Quantity: 1}},
+		}); err != nil {
+			t.Fatalf("purchase return %d: %v", i+1, err)
+		}
+		testsupport.AssertInvariants(t, db)
+	}
+	var returnedNet, returnedLanded, returnedGross int64
+	if err := db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(return_amount),0), COALESCE(SUM(landed_cost_reversed),0)
+		  FROM purchase_return_items WHERE original_purchase_item_id = ?`, itemID).
+		Scan(&returnedNet, &returnedLanded); err != nil {
+		t.Fatalf("sum purchase return allocations: %v", err)
+	}
+	if err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(return_total),0) FROM purchase_returns WHERE original_purchase_id = ?`,
+		purchase.PurchaseID).Scan(&returnedGross); err != nil {
+		t.Fatalf("sum purchase return totals: %v", err)
+	}
+	if returnedNet != lineTotal-lineTax || returnedLanded != landed || returnedGross != lineTotal-lineTax+landed {
+		t.Fatalf("purchase return allocation mismatch: net=%d want=%d landed=%d want=%d gross=%d want=%d",
+			returnedNet, lineTotal-lineTax, returnedLanded, landed, returnedGross, lineTotal-lineTax+landed)
+	}
+	var taxBalance int64
+	if err := db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(jl.debit-jl.credit),0)
+		  FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
+		 WHERE jl.account_code = '2200' AND je.status = 'posted'`).Scan(&taxBalance); err != nil {
+		t.Fatalf("read input-tax control: %v", err)
+	}
+	if taxBalance != 0 {
+		t.Fatalf("input-tax control after full return = %d, want 0", taxBalance)
+	}
+}
+
+func TestScenarioSalesReturnsPreserveRoundingRemainders(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-REC-ROUND-SALE", "کالای برگشت فروش", costing.MethodMovingAverage)
+	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده فروش")
+	customerID := testsupport.CreateCustomer(t, db, "مشتری گردکردن")
+	if _, err := db.ExecContext(ctx, `UPDATE settings SET value = '1' WHERE category = 'tax' AND key = 'enabled'`); err != nil {
+		t.Fatalf("enable tax: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE settings SET value = '900' WHERE category = 'tax' AND key = 'rate_bp'`); err != nil {
+		t.Fatalf("set tax rate: %v", err)
+	}
+	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
+		Items: []purchasing.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1001}},
+		LandedCost: 1,
+	}); err != nil {
+		t.Fatalf("purchase: %v", err)
+	}
+	sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+		CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
+		Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 1004}},
+	})
+	if err != nil {
+		t.Fatalf("credit sale: %v", err)
+	}
+	var itemID string
+	var lineTotal, lineTax, costAmount int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT id, line_total, line_tax, cost_amount FROM sale_items WHERE sale_id = ?`, sale.SaleID).
+		Scan(&itemID, &lineTotal, &lineTax, &costAmount); err != nil {
+		t.Fatalf("load sale line: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := sales.New(db).Return(ctx, sales.ReturnRequest{
+			SaleID: sale.SaleID, FinancialDate: testsupport.FinancialDate,
+			Items: []sales.ReturnItem{{SaleItemID: itemID, Quantity: 1, QualityStatus: "sellable"}},
+		}); err != nil {
+			t.Fatalf("sales return %d: %v", i+1, err)
+		}
+		testsupport.AssertInvariants(t, db)
+	}
+	var returnedGross, returnedTax, returnedCost int64
+	if err := db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(return_amount),0), COALESCE(SUM(return_tax),0), COALESCE(SUM(recovered_cost),0)
+		  FROM sales_return_items WHERE original_sale_item_id = ?`, itemID).
+		Scan(&returnedGross, &returnedTax, &returnedCost); err != nil {
+		t.Fatalf("sum sales return allocations: %v", err)
+	}
+	if returnedGross != lineTotal || returnedTax != lineTax || returnedCost != costAmount {
+		t.Fatalf("sales return allocation mismatch: gross=%d want=%d tax=%d want=%d cost=%d want=%d",
+			returnedGross, lineTotal, returnedTax, lineTax, returnedCost, costAmount)
+	}
+	var receivableBalance int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(balance),0) FROM receivables WHERE contact_id = ?`, customerID).
+		Scan(&receivableBalance); err != nil {
+		t.Fatalf("read customer receivable: %v", err)
+	}
+	if receivableBalance != 0 {
+		t.Fatalf("customer receivable after full return = %d, want 0", receivableBalance)
+	}
+}

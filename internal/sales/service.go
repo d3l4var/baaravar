@@ -1136,6 +1136,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		var returnTotal, recoveredTotal, returnTaxTotal int64
 		var inventoryRecoveredCost, scrapWriteOffCost int64
 		stockLines := make([]inventory.Line, 0, len(req.Items))
+		returnedInRequest := make(map[string]int64, len(req.Items))
 		for _, ri := range req.Items {
 			orig := byID[ri.SaleItemID]
 			dest, err := destinationLocation(ri.QualityStatus)
@@ -1152,17 +1153,21 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 					"مقدار برگشت به واحد پایه قابل تبدیل دقیق نیست")
 			}
 			returnBaseQuantity := baseNumerator / orig.quantity
-			returnAmount, err := money.MulDiv(orig.lineTotal, ri.Quantity, orig.quantity)
+			alreadyReturned, err := money.AddInt64(orig.returned, returnedInRequest[ri.SaleItemID])
 			if err != nil {
 				return err
 			}
-			recoveredCost, err := money.MulDiv(orig.costAmount, ri.Quantity, orig.quantity)
+			returnAmount, err := money.ProportionalDelta(orig.lineTotal, alreadyReturned, ri.Quantity, orig.quantity)
+			if err != nil {
+				return err
+			}
+			recoveredCost, err := money.ProportionalDelta(orig.costAmount, alreadyReturned, ri.Quantity, orig.quantity)
 			if err != nil {
 				return err
 			}
 			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی (لازم برای درآمد
 			// بدون مالیات در گزارش‌ها، Migration 0049)
-			taxShare, err := money.MulDiv(orig.lineTax, ri.Quantity, orig.quantity)
+			taxShare, err := money.ProportionalDelta(orig.lineTax, alreadyReturned, ri.Quantity, orig.quantity)
 			if err != nil {
 				return err
 			}
@@ -1217,9 +1222,20 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				LocationID:    dest,
 				QuantityDelta: returnBaseQuantity,
 			})
-			// سهم مالیات خروجی این قلم قبلاً برای درج قلم محاسبه شده است
-			returnTaxTotal += taxShare
-			returnTotal += returnAmount
+			// Keep partial returns cumulative so integer-division remainders are
+			// allocated exactly once across repeated returns of the same sale line.
+			returnedInRequest[ri.SaleItemID], err = money.AddInt64(returnedInRequest[ri.SaleItemID], ri.Quantity)
+			if err != nil {
+				return err
+			}
+			returnTaxTotal, err = money.AddInt64(returnTaxTotal, taxShare)
+			if err != nil {
+				return err
+			}
+			returnTotal, err = money.AddInt64(returnTotal, returnAmount)
+			if err != nil {
+				return err
+			}
 			recoveredTotal, err = money.AddInt64(recoveredTotal, recoveredCost)
 			if err != nil {
 				return err
