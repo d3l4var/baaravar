@@ -145,8 +145,18 @@ The current location-stock test proves quantity separation only. It does not pro
   - R23: idempotent retries — sales and purchases replay the same document id for a repeated
     IdempotencyKey with one stock/financial effect (purchases now store create_idempotency_key and
     create_request_hash, migration 0069; a key with different content is rejected).
-- Still uncovered scenarios from the matrix: R01–R04, R06, R09–R13, the
-  per-location valuation scenarios, and longer randomized sequences. The cost layers,
+  - R03/R04: purchase partial payment then explicit payable settlement; payment without open
+    payable becomes supplier prepayment 1401 with no negative payable.
+  - R09/R10: a sale with PaidTotal beyond its own total settles the customer's prior receivable;
+    customer overpayment allocates the open receivable and books the excess as prepayment 2300.
+  - R11: credit sale return before settlement reduces the receivable; after settlement the return
+    requires an explicit refund account and pays cash out.
+  - R13: sale returns to sellable (loc-main), defective (loc-quarantine, asset) and unsellable
+    (loc-waste, 5401 write-off) — quantities 1/1/1, 1301 = 2000, 5401 = 1000.
+  - R06: purchase in an alternate unit (1 pack = 12 pieces) with 9% tax, then return one pack:
+    total 261600, return net 120000, 2101 -130800, input VAT 2200 10800.
+- Still uncovered scenarios from the matrix: R01, R02, R12, the per-location valuation
+  scenarios, and longer randomized sequences. The cost layers,
   moving average, and shortfall tables remain product-scoped (ADR-005 proposed).
 
 ## Evidence required to pass the gate
