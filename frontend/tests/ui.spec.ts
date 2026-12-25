@@ -629,14 +629,19 @@ test('میان‌برهای کیبورد صندوق', async ({ page }) => {
   await page.keyboard.press('Delete')
   await expect(page.locator('table tbody tr')).toHaveCount(0)
 
-  // Esc سبد را پاک می‌کند
+  // Esc فقط حالت‌های فرعی را می‌بندد و سبد را حفظ می‌کند
   await barcode.fill('6260102345674')
   await barcode.press('Enter')
   await expect(page.locator('table tbody tr').first()).toBeVisible()
   await page.locator('body').click({ position: { x: 5, y: 5 } })
   await page.keyboard.press('Escape')
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+
+  // پاک‌سازی کامل فقط با اقدام صریح و تأیید انجام می‌شود
+  await page.getByRole('button', { name: 'پاک کردن سبد' }).click()
+  await page.getByRole('button', { name: 'تأیید پاک‌سازی' }).click()
   await expect(page.locator('table tbody tr')).toHaveCount(0)
-  await expect(page.locator('.alert.ok')).toContainText('سبد پاک شد')
+  await expect(page.locator('.alert.ok')).toContainText('سبد فروش پاک شد')
 })
 
 test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی', async ({ page }) => {
