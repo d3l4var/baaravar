@@ -163,10 +163,10 @@ func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
 				t.Fatalf("initial purchase: %v", err)
 			}
 
-			// فروش دو واحد با موجودی یک واحد باید یک کسری با بهای موقت معتبر بسازد.
+			// فروش سه واحد با موجودی یک واحد باید یک کسری با بهای موقت معتبر بسازد.
 			sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
 				CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
-				Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 15000}},
+				Items: []sales.Item{{ProductID: productID, Quantity: 3, UnitPrice: 15000}},
 			})
 			if err != nil {
 				t.Fatalf("provisional negative-stock sale: %v", err)
