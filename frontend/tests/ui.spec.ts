@@ -97,6 +97,59 @@ test('اسکن بارکد کالا را به سبد فروش اضافه می‌�
   await expect(page.locator('.totals')).toContainText('ریال')
   await expect(page.locator('.alert.error')).toHaveCount(0)
 })
+  
+test('جست‌وجوی متنی در فروش بدون انتخاب صریح، کالا را به سبد اضافه نمی‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('شکر فله')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.getByRole('listbox', { name: 'پیشنهاد کالا' })).toBeVisible()
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
+test('بارکد ناشناخته در فروش هیچ کالایی را خودکار اضافه نمی‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('999999999999999999')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.locator('.alert.error')).toContainText('کالایی با این بارکد یا نام یافت نشد')
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
+test('Escape سبد فروش را پاک نمی‌کند و پاک‌سازی نیازمند تأیید است', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'پاک کردن سبد' }).click()
+  await expect(page.getByRole('button', { name: 'تأیید پاک‌سازی' })).toBeVisible()
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+  await page.getByRole('button', { name: 'تأیید پاک‌سازی' }).click()
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
+test('جست‌وجوی متنی در خرید بدون انتخاب صریح، کالا را به سبد اضافه نمی‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'خرید' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('شکر فله')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.getByRole('listbox', { name: 'پیشنهاد کالا' })).toBeVisible()
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
 
 test('جریان کامل فروش: اسکن، ثبت فاکتور و دیده‌شدن در فهرست', async ({ page }) => {
   await page.goto('/')
