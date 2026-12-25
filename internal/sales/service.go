@@ -1164,9 +1164,33 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			if err != nil {
 				return err
 			}
-			recoveredCost, err := money.ProportionalDelta(orig.costAmount, alreadyReturned, ri.Quantity, orig.quantity)
+			prevBaseNumerator, err := money.MulInt64(orig.quantityBase, alreadyReturned)
 			if err != nil {
 				return err
+			}
+			if prevBaseNumerator%orig.quantity != 0 {
+				return domainerrors.New(domainerrors.CodeValidationFailed,
+					"مقدار برگشتی قبلی به واحد پایه قابل تبدیل دقیق نیست")
+			}
+			prevBase := prevBaseNumerator / orig.quantity
+			composition, err := loadShortfallComposition(ctx, tx, orig.id)
+			if err != nil {
+				return err
+			}
+			recoveredCost, openReturned, settledReturned, err := returnedCostShare(
+				ctx, tx, composition, orig.costAmount, orig.quantityBase, prevBase, returnBaseQuantity)
+			if err != nil {
+				return err
+			}
+			if composition.found && settledReturned > 0 {
+				if err := s.cost.MarkSettledReturned(ctx, tx, composition.id, settledReturned); err != nil {
+					return err
+				}
+			}
+			if dest == "loc-waste" && composition.found && openReturned > 0 {
+				if err := s.cost.MarkWasteReturned(ctx, tx, composition.id, openReturned); err != nil {
+					return err
+				}
 			}
 			// سهم مالیات خروجی این قلم به نسبت مقدار برگشتی (لازم برای درآمد
 			// بدون مالیات در گزارش‌ها، Migration 0049)
@@ -1186,13 +1210,18 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			); err != nil {
 				return fmt.Errorf("cannot insert sales return item: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx,
+			updated, err := tx.ExecContext(ctx,
 				`UPDATE sale_items
 			    SET returned_quantity = returned_quantity + ?,
 			        returned_quantity_base = returned_quantity_base + ?
-			  WHERE id = ?`,
-				ri.Quantity, returnBaseQuantity, orig.id); err != nil {
+			  WHERE id = ? AND returned_quantity + ? <= quantity
+			    AND returned_quantity_base + ? <= quantity_base`,
+				ri.Quantity, returnBaseQuantity, orig.id, ri.Quantity, returnBaseQuantity)
+			if err != nil {
 				return fmt.Errorf("cannot update returned quantity: %w", err)
+			}
+			if n, _ := updated.RowsAffected(); n != 1 {
+				return domainerrors.ErrReturnExceedsOriginal(orig.id, orig.quantity, orig.returned+alreadyReturned)
 			}
 
 			// Unsellable returns are physically recorded in the waste location,
@@ -1206,6 +1235,7 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 				if err := s.cost.Restore(ctx, tx, costing.RestoreRequest{
 					EventID:            ev.EventID,
 					ProductID:          orig.productID,
+					SaleItemID:         orig.id,
 					FinancialDate:      req.FinancialDate,
 					Quantity:           returnBaseQuantity,
 					Value:              recoveredCost,
@@ -1422,6 +1452,187 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 
 // applyReturnToReceivable مانده مطالبه فاکتور را به اندازه مبلغ برگشت کاهش می‌دهد
 // و مقدار واقعاً اعمال‌شده را برمی‌گرداند (مازاد به بستانکاری مشتری می‌رود).
+type shortfallComposition struct {
+	found                        bool
+	id                           string
+	quantity, settled            int64
+	returned, wasteReturned      int64
+	settledReturned, provisional int64
+}
+
+func loadShortfallComposition(ctx context.Context, tx *sql.Tx, saleItemID string) (shortfallComposition, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, shortfall_quantity, settled_quantity, returned_quantity,
+		        waste_returned_quantity, settled_returned_quantity,
+		        COALESCE(provisional_unit_cost, 0)
+		   FROM negative_stock_shortfalls
+		  WHERE sale_item_id = ? ORDER BY created_at, id LIMIT 2`, saleItemID)
+	if err != nil {
+		return shortfallComposition{}, fmt.Errorf("cannot load sale-item shortfall composition: %w", err)
+	}
+	defer rows.Close()
+	var result shortfallComposition
+	if rows.Next() {
+		result.found = true
+		if err := rows.Scan(&result.id, &result.quantity, &result.settled, &result.returned,
+			&result.wasteReturned, &result.settledReturned, &result.provisional); err != nil {
+			return shortfallComposition{}, fmt.Errorf("cannot scan sale-item shortfall composition: %w", err)
+		}
+		if rows.Next() {
+			return shortfallComposition{}, fmt.Errorf("multiple shortfall rows found for sale item %s", saleItemID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return shortfallComposition{}, err
+	}
+	return result, nil
+}
+
+func settledActualCost(ctx context.Context, tx *sql.Tx, shortfallID string, start, quantity int64) (int64, error) {
+	if quantity <= 0 {
+		return 0, nil
+	}
+	end, err := money.AddInt64(start, quantity)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT settled_quantity, actual_total
+		   FROM shortfall_settlements
+		  WHERE shortfall_id = ?
+		  ORDER BY settled_at, id`, shortfallID)
+	if err != nil {
+		return 0, fmt.Errorf("cannot load actual shortfall settlement costs: %w", err)
+	}
+	defer rows.Close()
+	var cursor, total int64
+	for rows.Next() {
+		var segmentQty, segmentTotal int64
+		if err := rows.Scan(&segmentQty, &segmentTotal); err != nil {
+			return 0, fmt.Errorf("cannot scan actual shortfall settlement cost: %w", err)
+		}
+		segmentEnd, err := money.AddInt64(cursor, segmentQty)
+		if err != nil {
+			return 0, err
+		}
+		overlapStart := start
+		if overlapStart < cursor {
+			overlapStart = cursor
+		}
+		overlapEnd := end
+		if overlapEnd > segmentEnd {
+			overlapEnd = segmentEnd
+		}
+		if overlapEnd > overlapStart {
+			share, err := money.ProportionalDelta(segmentTotal, overlapStart-cursor, overlapEnd-overlapStart, segmentQty)
+			if err != nil {
+				return 0, err
+			}
+			total, err = money.AddInt64(total, share)
+			if err != nil {
+				return 0, err
+			}
+		}
+		cursor = segmentEnd
+		if cursor >= end {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if cursor < end {
+		return 0, fmt.Errorf("settled cost range exceeds recorded settlements for shortfall %s", shortfallID)
+	}
+	return total, nil
+}
+
+func returnedCostShare(ctx context.Context, tx *sql.Tx, comp shortfallComposition, costAmount, quantityBase, prevBase, baseQty int64) (recovered, openReturned, settledReturned int64, err error) {
+	if quantityBase <= 0 || baseQty < 0 || prevBase < 0 {
+		return 0, 0, 0, fmt.Errorf("invalid returned base-quantity range")
+	}
+	end, err := money.AddInt64(prevBase, baseQty)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if end > quantityBase {
+		return 0, 0, 0, fmt.Errorf("returned base quantity exceeds original sale item")
+	}
+	if !comp.found {
+		recovered, err = money.ProportionalDelta(costAmount, prevBase, baseQty, quantityBase)
+		return recovered, 0, 0, err
+	}
+	if comp.quantity < 0 || comp.quantity > quantityBase || comp.settled < 0 ||
+		comp.returned < 0 || comp.wasteReturned < 0 || comp.settledReturned < 0 ||
+		comp.settled+comp.returned+comp.wasteReturned > comp.quantity ||
+		comp.settledReturned > comp.settled {
+		return 0, 0, 0, fmt.Errorf("invalid shortfall return composition for %s", comp.id)
+	}
+	provisionalCost, err := money.MulInt64(comp.quantity, comp.provisional)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if provisionalCost > costAmount {
+		return 0, 0, 0, fmt.Errorf("provisional shortfall cost exceeds original sale cost for %s", comp.id)
+	}
+	realCost := costAmount - provisionalCost
+	realQuantity := quantityBase - comp.quantity
+	realReturnedBefore := prevBase - comp.returned - comp.wasteReturned - comp.settledReturned
+	if realReturnedBefore < 0 || realReturnedBefore > realQuantity {
+		return 0, 0, 0, fmt.Errorf("invalid previously returned real quantity for %s", comp.id)
+	}
+
+	remaining := baseQty
+	openAvailable := comp.quantity - comp.settled - comp.returned - comp.wasteReturned
+	openReturned = remaining
+	if openReturned > openAvailable {
+		openReturned = openAvailable
+	}
+	openCost, err := money.MulInt64(openReturned, comp.provisional)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	recovered, err = money.AddInt64(recovered, openCost)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	remaining -= openReturned
+
+	settledAvailable := comp.settled - comp.settledReturned
+	settledReturned = remaining
+	if settledReturned > settledAvailable {
+		settledReturned = settledAvailable
+	}
+	settledCost, err := settledActualCost(ctx, tx, comp.id, comp.settledReturned, settledReturned)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	recovered, err = money.AddInt64(recovered, settledCost)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	remaining -= settledReturned
+
+	realAvailable := realQuantity - realReturnedBefore
+	realReturned := remaining
+	if realReturned > realAvailable {
+		realReturned = realAvailable
+	}
+	realCostShare, err := money.ProportionalDelta(realCost, realReturnedBefore, realReturned, realQuantity)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	recovered, err = money.AddInt64(recovered, realCostShare)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	remaining -= realReturned
+	if remaining != 0 {
+		return 0, 0, 0, fmt.Errorf("return quantity exceeds remaining shortfall and real sale composition for %s", comp.id)
+	}
+	return recovered, openReturned, settledReturned, nil
+}
+
 func (s *Service) applyReturnToReceivable(ctx context.Context, tx *sql.Tx, saleID string, amount int64) (int64, error) {
 	var recvID string
 	var balance int64
