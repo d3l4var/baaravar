@@ -3,6 +3,8 @@ package costing_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,5 +286,64 @@ func TestCOST006NegativeStockValueAndExactSettlement(t *testing.T) {
 				t.Fatalf("fully settled negative stock must return to 0 / 0, got %d / %d", qty, value)
 			}
 		})
+	}
+}
+
+type fixedCostMethodProvider struct {
+	method string
+	err    error
+}
+
+func (p fixedCostMethodProvider) CostMethodTx(ctx context.Context, tx *sql.Tx, productID string) (string, error) {
+	return p.method, p.err
+}
+
+func (p fixedCostMethodProvider) CostMethod(ctx context.Context, productID string) (string, error) {
+	return p.method, p.err
+}
+
+// COST-007: مرز ماژولی H6/B5 — موتور روش بهای تمام‌شده را از Provider تزریقی
+// می‌گیرد (هم در تراکنش و هم در خواندن‌ها)، نه از خواندن مستقیم جدول products.
+func TestCOST007CostMethodProviderInjection(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	ctx := context.Background()
+	productID := testsupport.CreateProduct(t, db, "SKU-COST-007", "کالای Provider", costing.MethodMovingAverage)
+
+	// Provider تزریقی FIFO را برمی‌گرداند در حالی که جدول products میانگین موزون است.
+	engine := costing.NewWithProvider(db, fixedCostMethodProvider{method: costing.MethodFIFO})
+	receive(t, db, engine, recordEvent(t, db, "cost007:recv", events.EventTypePurchasePosted, "purchase", "pur-c007"), productID, 2, 100)
+	res := issue(t, db, engine, recordEvent(t, db, "cost007:issue", events.EventTypeSalePosted, "sale", "sal-c007"), productID, 1)
+	if res.Method != costing.MethodFIFO {
+		t.Fatalf("issue method = %s, want fifo from injected provider", res.Method)
+	}
+	var layers int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_layers WHERE product_id = ?`, productID).Scan(&layers); err != nil {
+		t.Fatalf("count layers: %v", err)
+	}
+	if layers != 1 {
+		t.Fatalf("valuation_layers rows = %d, want 1 (FIFO path via provider)", layers)
+	}
+	qty, value, err := engine.StockValue(ctx, productID)
+	if err != nil {
+		t.Fatalf("stock value: %v", err)
+	}
+	if qty != 1 || value != 100 {
+		t.Fatalf("stock value = %d/%d, want 1/100", qty, value)
+	}
+
+	// خطای Provider باید منتقل شود (fail-closed) و هیچ ردیفی ننویسد.
+	broken := costing.NewWithProvider(db, fixedCostMethodProvider{err: fmt.Errorf("provider unavailable")})
+	ev := recordEvent(t, db, "cost007:broken", events.EventTypePurchasePosted, "purchase", "pur-c007b")
+	var recvErr error
+	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+		_, recvErr = broken.Receive(ctx, tx, costing.Receipt{
+			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			LocationID: costing.LocationMain, Quantity: 1, UnitCost: 100,
+			SourceDocumentID: "pur-c007b", SourceDocumentType: "purchase",
+		})
+		return nil
+	})
+	if recvErr == nil || !strings.Contains(recvErr.Error(), "provider unavailable") {
+		t.Fatalf("expected provider error, got %v", recvErr)
 	}
 }

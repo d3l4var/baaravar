@@ -25,6 +25,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/products"
 )
 
 // Kind نوع تعدیل
@@ -77,7 +78,7 @@ type Service struct {
 
 // New ایجاد سرویس
 func New(db *sql.DB) *Service {
-	return &Service{db: db, inv: inventory.New(), cost: costing.New(db), acc: accounting.New(db)}
+	return &Service{db: db, inv: inventory.New(), cost: costing.NewWithProvider(db, products.NewCostMethodProvider(db)), acc: accounting.New(db)}
 }
 
 func docType(k Kind) (string, error) {

@@ -190,7 +190,7 @@ func checkStockLedgerInvariant(db *sql.DB) {
 	}
 	rows.Close()
 
-	engine := costing.New(db)
+	engine := costing.NewWithProvider(db, products.NewCostMethodProvider(db))
 	var stockValue int64
 	for _, p := range list {
 		_, value, err := engine.StockValue(ctx, p.id)

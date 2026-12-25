@@ -18,6 +18,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/products"
 )
 
 // Request درخواست انتقال موجودی بین دو مکان
@@ -51,7 +52,7 @@ type Service struct {
 
 // New ایجاد سرویس انتقال
 func New(db *sql.DB) *Service {
-	return &Service{db: db, inv: inventory.New(), cost: costing.New(db)}
+	return &Service{db: db, inv: inventory.New(), cost: costing.NewWithProvider(db, products.NewCostMethodProvider(db))}
 }
 
 // Transfer انتقال را در یک تراکنش ثبت می‌کند.

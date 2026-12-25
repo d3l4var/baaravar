@@ -90,13 +90,32 @@ type IssueRequest struct {
 	SaleItemID         string
 }
 
-// Engine موتور بهای تمام‌شده
-type Engine struct {
-	db *sql.DB
+// CostMethodProvider قرارداد خواندن روش بهای تمام‌شدهٔ کالا (یافتهٔ H6/B5):
+// موتور costing نباید جدول products را مستقیم بخواند؛ ماژول products این
+// قرارداد را پیاده می‌کند (products.NewCostMethodProvider) و از مسیر
+// NewWithProvider تزریق می‌شود.
+type CostMethodProvider interface {
+	CostMethodTx(ctx context.Context, tx *sql.Tx, productID string) (string, error)
+	CostMethod(ctx context.Context, productID string) (string, error)
 }
 
-// New ایجاد موتور
-func New(db *sql.DB) *Engine { return &Engine{db: db} }
+// Engine موتور بهای تمام‌شده
+type Engine struct {
+	db      *sql.DB
+	methods CostMethodProvider
+}
+
+// New ایجاد موتور با Provider پیش‌فرض (سازگاری آزمون‌ها و ابزارهای مستقل).
+func New(db *sql.DB) *Engine { return NewWithProvider(db, nil) }
+
+// NewWithProvider ایجاد موتور با تزریق Provider روش بهای تمام‌شده؛ مسیر تولید
+// از products.NewCostMethodProvider استفاده می‌کند تا مرز ماژولی حفظ شود.
+func NewWithProvider(db *sql.DB, provider CostMethodProvider) *Engine {
+	if provider == nil {
+		provider = fallbackCostMethodProvider{db: db}
+	}
+	return &Engine{db: db, methods: provider}
+}
 
 // requireLocation وجود مکان را بررسی می‌کند؛ مکان خالی مجاز نیست (ADR-005).
 func requireLocation(ctx context.Context, tx *sql.Tx, locationID string) error {
@@ -1097,16 +1116,7 @@ func (e *Engine) lastKnownUnitCost(ctx context.Context, tx *sql.Tx, productID, l
 }
 
 func (e *Engine) methodOf(ctx context.Context, tx *sql.Tx, productID string) (string, error) {
-	var method string
-	err := tx.QueryRowContext(ctx, `SELECT cost_method FROM products WHERE id = ?`, productID).Scan(&method)
-	if err == sql.ErrNoRows {
-		return "", domainerrors.NewWithDetail(domainerrors.CodeProductNotFound,
-			"کالا یافت نشد", productID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("cannot read product cost method: %w", err)
-	}
-	return method, nil
+	return e.methods.CostMethodTx(ctx, tx, productID)
 }
 
 // StockValue ارزش فعلی موجودی کالا در همهٔ مکان‌ها را با احتساب ارزش موقتِ
@@ -1227,12 +1237,7 @@ func (e *Engine) outstandingShortfallAt(ctx context.Context, productID, location
 }
 
 func (e *Engine) methodOfDB(ctx context.Context, productID string) (string, error) {
-	var method string
-	err := e.db.QueryRowContext(ctx, `SELECT cost_method FROM products WHERE id = ?`, productID).Scan(&method)
-	if err != nil {
-		return "", fmt.Errorf("cannot read product cost method: %w", err)
-	}
-	return method, nil
+	return e.methods.CostMethod(ctx, productID)
 }
 
 func nullString(s string) any {

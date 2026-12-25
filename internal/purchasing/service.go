@@ -20,6 +20,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/tax"
 )
 
@@ -72,7 +73,7 @@ type Service struct {
 
 // New ایجاد سرویس خرید
 func New(db *sql.DB) *Service {
-	return &Service{db: db, inv: inventory.New(), cost: costing.New(db), acc: accounting.New(db)}
+	return &Service{db: db, inv: inventory.New(), cost: costing.NewWithProvider(db, products.NewCostMethodProvider(db)), acc: accounting.New(db)}
 }
 
 type purchaseTotals struct {
