@@ -7,6 +7,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
@@ -137,37 +138,108 @@ func TestScenarioR07R08SalesWithTaxAndPartialReceipt(t *testing.T) {
 	}
 }
 
-func TestScenarioR21NegativeStockSaleIsRejected(t *testing.T) {
-	db := testsupport.OpenDB(t)
-	ctx := context.Background()
-	productID := testsupport.CreateProduct(t, db, "SKU-REC-R21", "کالای R21", costing.MethodMovingAverage)
-	customerID := testsupport.CreateCustomer(t, db, "مشتری R21")
-	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده R21")
+func TestScenarioR21NegativeStockSaleAndProvisionalSettlement(t *testing.T) {
+	for _, method := range []string{costing.MethodMovingAverage, costing.MethodFIFO} {
+		t.Run(method, func(t *testing.T) {
+			db := testsupport.OpenDB(t)
+			ctx := context.Background()
+			productID := testsupport.CreateProduct(t, db, "SKU-REC-R21-"+method, "کالای R21", method)
+			customerID := testsupport.CreateCustomer(t, db, "مشتری R21")
+			supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده R21")
 
-	// وضعیت فعلی شاخه: فروش بدون موجودی و بدون بهای مبنا با خطای «بهای
-	// تمام‌شده نامشخص» رد می‌شود، پس هیچ اثر مالی/انبار نیمه‌کاره نمی‌ماند.
-	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
-		CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 15000}},
-	}); err == nil {
-		t.Fatal("sale without any cost basis must be rejected until R21 provisional path is implemented")
-	}
-	testsupport.AssertInvariants(t, db)
+			// بدون سابقهٔ خرید، فروش باید رد شود و هیچ اثر نیمه‌کاره‌ای باقی نماند.
+			if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
+				CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
+				Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 15000}},
+			}); err == nil {
+				t.Fatal("sale without any cost basis must be rejected")
+			}
+			testsupport.AssertInvariants(t, db)
 
-	// پس از خرید، فروش همان کالا کامل و متوازن ثبت می‌شود.
-	if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
-		SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
-		Items: []purchasing.Item{{ProductID: productID, Quantity: 2, UnitPrice: 12000}},
-	}); err != nil {
-		t.Fatalf("purchase: %v", err)
+			if _, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+				SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
+				Items: []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 12000}},
+			}); err != nil {
+				t.Fatalf("initial purchase: %v", err)
+			}
+
+			// فروش دو واحد با موجودی یک واحد باید یک کسری با بهای موقت معتبر بسازد.
+			sale, err := sales.New(db).Post(ctx, sales.SaleRequest{
+				CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
+				Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 15000}},
+			})
+			if err != nil {
+				t.Fatalf("provisional negative-stock sale: %v", err)
+			}
+			if !sale.Provisional || sale.Cost != 24000 {
+				t.Fatalf("expected provisional COGS 24000, got %+v", sale)
+			}
+			var costStatus, shortfallStatus string
+			var shortfallQty, provisionalValue int64
+			if err := db.QueryRowContext(ctx, `SELECT cost_status FROM sale_items WHERE sale_id = ?`, sale.SaleID).Scan(&costStatus); err != nil {
+				t.Fatalf("read sale cost status: %v", err)
+			}
+			if costStatus != "provisional" {
+				t.Fatalf("sale cost status = %q, want provisional", costStatus)
+			}
+			if err := db.QueryRowContext(ctx, `
+				SELECT status, shortfall_quantity, provisional_total
+				  FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
+				Scan(&shortfallStatus, &shortfallQty, &provisionalValue); err != nil {
+				t.Fatalf("read negative stock shortfall: %v", err)
+			}
+			if shortfallStatus != "pending" || shortfallQty != 1 || provisionalValue != 12000 {
+				t.Fatalf("shortfall state mismatch: %s / %d / %d", shortfallStatus, shortfallQty, provisionalValue)
+			}
+			stockRows, err := reporting.New(db).StockOnHand(ctx)
+			if err != nil {
+				t.Fatalf("read stock report during negative stock: %v", err)
+			}
+			found := false
+			for _, row := range stockRows {
+				if row.ProductID == productID {
+					found = true
+					if row.Quantity != -1 || row.Value != -12000 {
+						t.Fatalf("negative stock report = quantity %d / value %d, want -1 / -12000", row.Quantity, row.Value)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("negative-stock product missing from stock report")
+			}
+			testsupport.AssertInvariants(t, db)
+
+			purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
+				SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
+				Items: []purchasing.Item{{ProductID: productID, Quantity: 1, UnitPrice: 14000}},
+			})
+			if err != nil {
+				t.Fatalf("purchase to settle shortfall: %v", err)
+			}
+			if purchase.CostAdjustment != 2000 {
+				t.Fatalf("shortfall revaluation adjustment = %d, want 2000", purchase.CostAdjustment)
+			}
+			var settledQty int64
+			if err := db.QueryRowContext(ctx, `
+				SELECT status, settled_quantity FROM negative_stock_shortfalls WHERE product_id = ?`, productID).
+				Scan(&shortfallStatus, &settledQty); err != nil {
+				t.Fatalf("read settled shortfall: %v", err)
+			}
+			if shortfallStatus != "settled" || settledQty != 1 {
+				t.Fatalf("shortfall not fully settled: %s / %d", shortfallStatus, settledQty)
+			}
+			stockRows, err = reporting.New(db).StockOnHand(ctx)
+			if err != nil {
+				t.Fatalf("read stock report after settlement: %v", err)
+			}
+			for _, row := range stockRows {
+				if row.ProductID == productID && (row.Quantity != 0 || row.Value != 0) {
+					t.Fatalf("stock after exact settlement = quantity %d / value %d, want 0 / 0", row.Quantity, row.Value)
+				}
+			}
+			testsupport.AssertInvariants(t, db)
+		})
 	}
-	if _, err := sales.New(db).Post(ctx, sales.SaleRequest{
-		CustomerID: customerID, FinancialDate: testsupport.FinancialDate,
-		Items: []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 15000}},
-	}); err != nil {
-		t.Fatalf("sale after purchase: %v", err)
-	}
-	testsupport.AssertInvariants(t, db)
 }
 
 // Partial-return rounding coverage: three one-unit returns must allocate every
