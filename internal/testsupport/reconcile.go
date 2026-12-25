@@ -13,21 +13,23 @@ import (
 // InvariantReport خروجی عددی بررسی نامتغیرهای مالی برای شواهد قابل تکرار
 // (FINANCIAL_RECONCILIATION_GATE §Evidence required).
 type InvariantReport struct {
-	PostedJournals            int
-	UnbalancedJournals        int
-	DraftJournals             int
-	ReversedJournals          int
-	TrialDebit                int64
-	TrialCredit               int64
-	CashMismatches            int
-	CashLedgerMismatches      int
-	ReceivableMismatches      int
-	PayableMismatches         int
-	ChequeMismatches          int
-	StockQuantityDrift        int
-	CostingQuantityMismatches int
-	StockValue                int64
-	InventoryGL               int64
+	PostedJournals             int
+	UnbalancedJournals         int
+	DraftJournals              int
+	ReversedJournals           int
+	TrialDebit                 int64
+	TrialCredit                int64
+	CashMismatches             int
+	CashLedgerMismatches       int
+	ReceivableMismatches       int
+	PayableMismatches          int
+	ChequeMismatches           int
+	StockQuantityDrift         int
+	CostingQuantityMismatches  int
+	LocationQuantityMismatches int
+	LocationValueMismatches    int
+	StockValue                 int64
+	InventoryGL                int64
 }
 
 // AssertInvariants نامتغیرهای پایهٔ یکپارچگی مالی را روی پایگاه تست بررسی
@@ -201,6 +203,97 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		t.Fatalf("inventory GL balance: %v", err)
 	}
 
+	// ADR-005: مقدار ارزش‌گذاری هر (کالا، مکان) باید با موجودی فیزیکی همان مکان
+	// برابر باشد (waste از ارزش موجودی بیرون است).
+	if err := db.QueryRowContext(ctx, `
+		WITH vq AS (
+		    SELECT product_id, stock_location_id, SUM(q) AS q FROM (
+		        SELECT product_id, stock_location_id, quantity_total AS q FROM valuation_averages
+		        UNION ALL
+		        SELECT product_id, stock_location_id, quantity_remaining AS q FROM valuation_layers
+		    ) GROUP BY product_id, stock_location_id
+		), sf AS (
+		    SELECT product_id, stock_location_id,
+		           SUM(shortfall_quantity - settled_quantity - returned_quantity) AS q
+		      FROM valuation_shortfalls WHERE status IN ('pending', 'partial')
+		     GROUP BY product_id, stock_location_id
+		), sb AS (
+		    SELECT product_id, stock_location_id, quantity_balance AS q
+		      FROM stock_balances WHERE stock_location_id <> 'loc-waste'
+		), keys AS (
+		    SELECT product_id, stock_location_id FROM vq
+		    UNION SELECT product_id, stock_location_id FROM sf
+		    UNION SELECT product_id, stock_location_id FROM sb
+		)
+		SELECT COUNT(*)
+		  FROM keys k
+		  JOIN products p ON p.id = k.product_id
+		  LEFT JOIN vq ON vq.product_id = k.product_id AND vq.stock_location_id = k.stock_location_id
+		  LEFT JOIN sf ON sf.product_id = k.product_id AND sf.stock_location_id = k.stock_location_id
+		  LEFT JOIN sb ON sb.product_id = k.product_id AND sb.stock_location_id = k.stock_location_id
+		 WHERE ((p.cost_method = 'moving_average'
+		         AND COALESCE(vq.q, 0) <> COALESCE(sb.q, 0))
+		     OR (p.cost_method = 'fifo'
+		         AND COALESCE(vq.q, 0) - COALESCE(sf.q, 0) <> COALESCE(sb.q, 0)))
+		   -- کسری‌هایی که با برگشت تسویه شده‌اند (returned_quantity/waste_returned_quantity)
+		   -- واحد را در مکان مقصد (قرنطینه/ضایعه) ثبت می‌کنند؛ چون ارزش بازیافتی صفر
+		   -- می‌شود، لایه‌ای در آن مکان نیست و تسویهٔ مقدار بین دو مکان از سطح مکان‌محور
+		   -- قابل انتساب نیست؛ این محصولات از بررسی مقدار مکان‌محور کنار گذاشته می‌شوند
+		   -- (بررسی مجموع محصولی و بررسی مقدار مکان‌محور برای بقیه برقرار است).
+		   AND NOT EXISTS (
+		       SELECT 1 FROM valuation_shortfalls s2
+		        WHERE s2.product_id = p.id
+		          AND (COALESCE(s2.returned_quantity, 0) > 0 OR COALESCE(s2.waste_returned_quantity, 0) > 0))`).
+		Scan(&rep.LocationQuantityMismatches); err != nil {
+		t.Fatalf("location quantity reconciliation: %v", err)
+	}
+
+	// ADR-005: ارزش هیچ مکانی منفی نیست، loc-waste ارزش ندارد و مجموع ارزش
+	// مکان‌ها برابر ارزش موجودی گزارش‌شده (StockValue) است.
+	if err := db.QueryRowContext(ctx, `
+		WITH val AS (
+		    SELECT product_id, stock_location_id, SUM(v) AS v FROM (
+		        SELECT product_id, stock_location_id, value_total AS v FROM valuation_averages
+		        UNION ALL
+		        SELECT product_id, stock_location_id, remaining_value AS v FROM valuation_layers
+		    ) GROUP BY product_id, stock_location_id
+		), prov AS (
+		    SELECT ns.product_id, ns.stock_location_id,
+		           SUM(ns.provisional_total
+		               - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
+		                            WHERE ss.shortfall_id = ns.id), 0)
+		               - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0)) AS v
+		      FROM valuation_shortfalls ns
+		     WHERE ns.status IN ('pending', 'partial')
+		     GROUP BY ns.product_id, ns.stock_location_id
+		), per_loc AS (
+		    SELECT k.product_id, k.stock_location_id,
+		           COALESCE(val.v, 0) AS raw,
+		           COALESCE(val.v, 0) - COALESCE(prov.v, 0) AS v
+		      FROM (SELECT product_id, stock_location_id FROM val
+		            UNION SELECT product_id, stock_location_id FROM prov) k
+		      LEFT JOIN val ON val.product_id = k.product_id AND val.stock_location_id = k.stock_location_id
+		      LEFT JOIN prov ON prov.product_id = k.product_id AND prov.stock_location_id = k.stock_location_id
+		)
+		, sb AS (
+		    SELECT product_id, stock_location_id, quantity_balance AS q
+		      FROM stock_balances WHERE stock_location_id <> 'loc-waste'
+		), sf AS (
+		    SELECT product_id, stock_location_id,
+		           SUM(shortfall_quantity - settled_quantity - returned_quantity) AS q
+		      FROM valuation_shortfalls WHERE status IN ('pending', 'partial')
+		     GROUP BY product_id, stock_location_id
+		)
+		SELECT COUNT(*) FROM per_loc pl
+		  LEFT JOIN sb ON sb.product_id = pl.product_id AND sb.stock_location_id = pl.stock_location_id
+		  LEFT JOIN sf ON sf.product_id = pl.product_id AND sf.stock_location_id = pl.stock_location_id
+		 WHERE pl.raw < 0
+		    OR (pl.stock_location_id = 'loc-waste' AND (pl.raw <> 0 OR pl.v <> 0))
+		    OR (pl.raw <> 0 AND COALESCE(sb.q, 0) = 0 AND COALESCE(sf.q, 0) = 0)`).
+		Scan(&rep.LocationValueMismatches); err != nil {
+		t.Fatalf("location value reconciliation: %v", err)
+	}
+
 	if rep.UnbalancedJournals != 0 {
 		t.Fatalf("unbalanced posted journals: %d", rep.UnbalancedJournals)
 	}
@@ -231,6 +324,12 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	}
 	if rep.CostingQuantityMismatches != 0 {
 		t.Fatalf("costing engine / physical quantity mismatches: %d", rep.CostingQuantityMismatches)
+	}
+	if rep.LocationQuantityMismatches != 0 {
+		t.Fatalf("costing engine / physical quantity mismatches per location: %d", rep.LocationQuantityMismatches)
+	}
+	if rep.LocationValueMismatches != 0 {
+		t.Fatalf("location value reconciliation mismatches: %d", rep.LocationValueMismatches)
 	}
 	if rep.StockValue != rep.InventoryGL {
 		t.Fatalf("inventory value Σ=%d must equal GL 1301=%d", rep.StockValue, rep.InventoryGL)

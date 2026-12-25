@@ -201,10 +201,20 @@ The current location-stock test proves quantity separation only. It does not pro
   (1,999,424 = 1,999,424 on the demo database) and rolls back on any ambiguity.
   Tests: `TestLocationBackfillFIFOAssignsLocations`, `TestLocationBackfillRefusesAmbiguousMovingAverage`,
   `TestLocationBackfillRefusesSecondRun`.
-- Still uncovered: ADR-005 Phases 3–4 (per-location value reporting in `StockOnHand`, a
-  per-location value reconciliation in `testsupport` that compares each location's valuation
-  with the physical stock, a stock-transfer document with value transfer, and running R01–R25
-  under both costing methods) (quarantine/waste value separated from product-wide totals), and longer
+- ADR-005 Phase 3 is implemented: `StockOnHand` rows now carry `mainValue` and
+  `quarantineValue` (valuation averages/layers per location minus that location's provisional
+  shortfall; waste excluded), and `AssertInvariants` reports `LocationQuantityMismatches`
+  (valuation quantity minus location shortfall vs physical quantity per product+location, waste
+  excluded) and `LocationValueMismatches` (no negative source value, no waste valuation, no
+  value at a location without physical stock or shortfall). Products whose shortfalls were
+  settled by returns are excluded from the per-location quantity check only, because the
+  returned unit lands in quarantine/waste with zero recovered valuation while the negative
+  balance stays in loc-main; the product-wide check still applies.
+- `TestDualMethodLocationValuationMatrix` runs opening → purchase → sale → defective/sellable
+  returns → sale → damage under both moving average and FIFO, asserting invariants every step and
+  final per-location values (main 100, quarantine 100, 1301 200, 5401 100).
+- Still uncovered: a stock-transfer document with value transfer at carrying value and no P&L
+  effect, and running every R01–R25 scenario under both costing methods (quarantine/waste value separated from product-wide totals), and longer
   randomized sequences. The cost layers, moving average, and shortfall tables remain
   product-scoped.
 

@@ -362,6 +362,8 @@ type StockRow struct {
 	ScrapQuantity      int64  `json:"scrapQuantity"`
 	PhysicalQuantity   int64  `json:"physicalQuantity"`
 	Value              int64  `json:"value"`
+	MainValue          int64  `json:"mainValue"`       // ارزش مکان قابل فروش (loc-main)
+	QuarantineValue    int64  `json:"quarantineValue"` // ارزش مکان قرنطینه (loc-quarantine)
 	MinStock           int64  `json:"minStock"`
 	BelowMin           bool   `json:"belowMin"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
@@ -448,7 +450,80 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
 		out = append(out, rr.row)
 	}
+	// ارزش به تفکیک مکان (ADR-005): مجموع ارزش‌های مکان‌محور منهای کسری موقت
+	// همان مکان؛ loc-waste هرگز در ارزش موجودی نمی‌آید.
+	valueByLoc, err := s.locationValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		main := valueByLoc[out[i].ProductID]["loc-main"]
+		quarantine := valueByLoc[out[i].ProductID]["loc-quarantine"]
+		out[i].MainValue = main
+		out[i].QuarantineValue = quarantine
+	}
 	return out, nil
+}
+
+// locationValues ارزش خالص هر (کالا، مکان) را برمی‌گرداند: مجموع ارزش
+// میانگین موزون و لایه‌های باقی‌مانده منهای ارزش موقت کسری‌های باز همان مکان.
+func (s *Service) locationValues(ctx context.Context) (map[string]map[string]int64, error) {
+	result := map[string]map[string]int64{}
+	add := func(productID, locationID string, delta int64) {
+		if result[productID] == nil {
+			result[productID] = map[string]int64{}
+		}
+		result[productID][locationID] += delta
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT product_id, stock_location_id, value_total FROM valuation_averages
+		UNION ALL
+		SELECT product_id, stock_location_id, remaining_value FROM valuation_layers`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read location values: %w", err)
+	}
+	for rows.Next() {
+		var productID, locationID string
+		var value int64
+		if err := rows.Scan(&productID, &locationID, &value); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("cannot scan location value: %w", err)
+		}
+		add(productID, locationID, value)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	provRows, err := s.db.QueryContext(ctx, `
+		SELECT ns.product_id, ns.stock_location_id,
+		       COALESCE(SUM(ns.provisional_total
+		           - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
+		                        WHERE ss.shortfall_id = ns.id), 0)
+		           - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0)), 0)
+		  FROM valuation_shortfalls ns
+		 WHERE ns.status IN ('pending', 'partial')
+		 GROUP BY ns.product_id, ns.stock_location_id`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read location provisional values: %w", err)
+	}
+	for provRows.Next() {
+		var productID, locationID string
+		var value int64
+		if err := provRows.Scan(&productID, &locationID, &value); err != nil {
+			provRows.Close()
+			return nil, fmt.Errorf("cannot scan location provisional value: %w", err)
+		}
+		add(productID, locationID, -value)
+	}
+	if err := provRows.Err(); err != nil {
+		provRows.Close()
+		return nil, err
+	}
+	provRows.Close()
+	return result, nil
 }
 
 // LowStock فقط کالاهایی را برمی‌گرداند که به حداقل موجودی رسیده‌اند.

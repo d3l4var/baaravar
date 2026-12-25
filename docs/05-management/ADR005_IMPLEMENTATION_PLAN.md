@@ -71,7 +71,7 @@
    - Negative stock: shortfalls and settlements scoped to (product, location); receipts settle
      only shortfalls of the receiving location.
 
-## Phase 3 — Reporting and reconciliation
+## Phase 3 — Reporting and reconciliation (✅ reporting + reconciliation done; transfer document pending)
 
 1. `internal/reporting`: `StockOnHand` per location value; `BalanceSheet` 1301 must equal
    `sum(loc-main value + loc-quarantine value)` — `loc-waste` is never in 1301.

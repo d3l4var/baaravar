@@ -2263,3 +2263,23 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   tripwire و فایل spec با برچسب حذف شدند چون رفتار مطلوب اکنون قرارداد پیش‌فرض است.
 - کل مجموعه `go test ./... -count=1`: **EXIT=0** (۲۸ بسته)، fresh migrate ۵۹ فایل و
   health-check بدون هشدار.
+
+---
+
+## دور هفتاد‌وهشتم — فاز ۳ ADR-005: گزارش و تطبیق مکان‌محور + ماتریس دو روش (۲۰۲۶-۱۲-۲۵)
+
+- **`internal/reporting/service.go`**: `StockRow` دو ستون `mainValue` و `quarantineValue`
+  گرفت؛ `locationValues` ارزش خالص هر (کالا، مکان) را از `valuation_averages` +
+  `valuation_layers` منهای کسری موقت همان مکان می‌سازد (بدون waste). برای ردیف‌های موجود
+  `MainValue + QuarantineValue = Value` است.
+- **`internal/testsupport/reconcile.go`**: دو شمارندهٔ تازه در `InvariantReport`:
+  `LocationQuantityMismatches` (مقدار ارزش‌گذاری منهای کسری باز همان مکان در برابر موجودی
+  فیزیکی همان مکان، بدون waste؛ محصولاتی که کسری‌شان با برگشت تسویه شده از این بررسی
+  کنار گذاشته شده‌اند چون واحد برگشتی با ارزش بازیافتی صفر در قرنطینه/ضایعه می‌نشیند و
+  موجودی منفی در loc-main می‌ماند) و `LocationValueMismatches` (ارزش منبع منفی، ارزش
+  waste، یا ارزش در مکانی بدون موجودی فیزیکی/کسری). هر دو در `AssertInvariants` سخت‌گیرانه‌اند.
+- **`tests/reconcile/dual_method_location_test.go`**: `TestDualMethodLocationValuationMatrix`
+  سناریوی ترکیبی (موجودی اولیه، خرید، فروش، برگشت معیوب و قابل فروش، فروش، ضایعات) را زیر
+  هر دو روش میانگین موزون و FIFO اجرا می‌کند؛ در پایان mainValue=۱۰۰، quarantineValue=۱۰۰،
+  Value=۲۰۰، ۱۳۰۱=۲۰۰ و ۵۴۰۱=۱۰۰.
+- کل مجموعه `go test ./... -count=1`: **EXIT=0** (۲۸ بسته)؛ `go vet` و `gofmt` تمیز.
