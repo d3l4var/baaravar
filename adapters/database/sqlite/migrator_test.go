@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
@@ -235,6 +236,8 @@ func TestUpFailsWhenUnappliedMigrationPrecedesAppliedVersion(t *testing.T) {
 	}
 	if err := m.Up(); err == nil {
 		t.Fatal("expected out-of-order migration to fail closed")
+	} else if !strings.Contains(err.Error(), "pre-0003 database") {
+		t.Fatalf("out-of-order error must identify the first blocking migration: %v", err)
 	}
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {

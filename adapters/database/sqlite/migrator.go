@@ -187,17 +187,20 @@ func (m *Migrator) Up() error {
 	// Never apply a newly introduced lower version after a higher version has
 	// already been recorded. That would make the schema history non-monotonic
 	// (for example, adding 0051 after a database has already applied 0065).
-	maxAppliedVersion := 0
-	for version := range applied {
-		if version > maxAppliedVersion {
-			maxAppliedVersion = version
-		}
-	}
 	for _, file := range files {
-		if _, ok := applied[file.Version]; !ok && file.Version < maxAppliedVersion {
+		if _, ok := applied[file.Version]; ok {
+			continue
+		}
+		firstLaterApplied := 0
+		for version := range applied {
+			if version > file.Version && (firstLaterApplied == 0 || version < firstLaterApplied) {
+				firstLaterApplied = version
+			}
+		}
+		if firstLaterApplied != 0 {
 			return fmt.Errorf(
 				"unapplied migration %04d (%s) precedes already applied migration %04d; restore a pre-%04d database or provide an explicit reviewed migration plan",
-				file.Version, file.Name, maxAppliedVersion, maxAppliedVersion)
+				file.Version, file.Name, firstLaterApplied, firstLaterApplied)
 		}
 	}
 
