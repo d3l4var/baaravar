@@ -206,7 +206,6 @@ func TestUpFailsOnMalformedMigrationFilename(t *testing.T) {
 	}
 }
 
-
 // An older migration introduced after a higher version was applied must not
 // execute out of order. The operator must use a reviewed rebuild/upgrade path.
 func TestUpFailsWhenUnappliedMigrationPrecedesAppliedVersion(t *testing.T) {
