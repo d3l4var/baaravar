@@ -205,3 +205,48 @@ func TestUpFailsOnMalformedMigrationFilename(t *testing.T) {
 		t.Fatal("expected malformed migration filename to fail")
 	}
 }
+
+
+// An older migration introduced after a higher version was applied must not
+// execute out of order. The operator must use a reviewed rebuild/upgrade path.
+func TestUpFailsWhenUnappliedMigrationPrecedesAppliedVersion(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	first := filepath.Join(dir, "0001_init.sql")
+	later := filepath.Join(dir, "0003_later.sql")
+	if err := os.WriteFile(first, []byte("CREATE TABLE t1 (id TEXT PRIMARY KEY) STRICT;"), 0o600); err != nil {
+		t.Fatalf("write first migration: %v", err)
+	}
+	if err := os.WriteFile(later, []byte("CREATE TABLE t3 (id TEXT PRIMARY KEY) STRICT;"), 0o600); err != nil {
+		t.Fatalf("write later migration: %v", err)
+	}
+	m := sqlite.NewMigrator(db, dir)
+	if err := m.Up(); err != nil {
+		t.Fatalf("initial migration failed: %v", err)
+	}
+	middle := filepath.Join(dir, "0002_middle.sql")
+	if err := os.WriteFile(middle, []byte("CREATE TABLE t2 (id TEXT PRIMARY KEY) STRICT;"), 0o600); err != nil {
+		t.Fatalf("write middle migration: %v", err)
+	}
+	if err := m.Up(); err == nil {
+		t.Fatal("expected out-of-order migration to fail closed")
+	}
+	if got := countAppliedMigrations(t, db); got != 2 {
+		t.Fatalf("out-of-order attempt changed migration ledger: got %d applied, want 2", got)
+	}
+}
+
+func countAppliedMigrations(t *testing.T, db interface{ QueryRow(string, ...any) *sql.Row }) int {
+	t.Helper()
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
+		t.Fatalf("count applied migrations: %v", err)
+	}
+	return count
+}

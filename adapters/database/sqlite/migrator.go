@@ -184,6 +184,23 @@ func (m *Migrator) Up() error {
 		}
 	}
 
+	// Never apply a newly introduced lower version after a higher version has
+	// already been recorded. That would make the schema history non-monotonic
+	// (for example, adding 0051 after a database has already applied 0065).
+	maxAppliedVersion := 0
+	for version := range applied {
+		if version > maxAppliedVersion {
+			maxAppliedVersion = version
+		}
+	}
+	for _, file := range files {
+		if _, ok := applied[file.Version]; !ok && file.Version < maxAppliedVersion {
+			return fmt.Errorf(
+				"unapplied migration %04d (%s) precedes already applied migration %04d; restore a pre-%04d database or provide an explicit reviewed migration plan",
+				file.Version, file.Name, maxAppliedVersion, maxAppliedVersion)
+		}
+	}
+
 	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند.
 	for _, file := range files {
 		if info, ok := applied[file.Version]; ok {
