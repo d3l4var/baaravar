@@ -157,7 +157,7 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		  LEFT JOIN (
 		      SELECT product_id, SUM(quantity_balance) AS quantity
 		        FROM stock_balances
-		       WHERE location_id <> 'loc-waste'
+		       WHERE stock_location_id <> 'loc-waste'
 		       GROUP BY product_id
 		  ) sb ON sb.product_id = p.id
 		  LEFT JOIN (

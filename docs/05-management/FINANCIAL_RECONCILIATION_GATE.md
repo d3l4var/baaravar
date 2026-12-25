@@ -108,18 +108,27 @@ The current location-stock test proves quantity separation only. It does not pro
 ## Reconciliation harness and scenario coverage (2026-12-25)
 
 - `internal/testsupport.AssertInvariants(t, db)` checks the base invariants on any test DB:
-  posted journals balanced, no non-posted journals left, trial debit == credit, cash subledger and
-  cash-to-GL reconciliation, cheque allocation consistency, `stock_balances` == Σ `stock_movements`
-  per (product, location), and product-level `StockOnHand` value == GL 1301. It returns a numeric
-  `InvariantReport` as deterministic evidence.
+  posted journals balanced, no non-posted or reversed journals left, trial debit == credit, cash
+  subledger and cash-to-GL reconciliation, receivable and payable subledger/control-account
+  reconciliation, cheque allocation consistency, `stock_balances` == Σ `stock_movements` per
+  (product, location), costing-engine quantity reconciled to physical quantity (excluding waste),
+  and product-level `StockOnHand` value == GL 1301. It returns a numeric `InvariantReport` as
+  deterministic evidence.
 - `tests/reconcile` runs scenarios and calls the harness after every step:
   - R05 (both moving-average and FIFO, tax enabled, landed cost): purchase then partial return.
   - R07/R08 (tax enabled): cash sale, credit sale, partial receipt.
-  - R21 partial: a sale with no cost basis is currently rejected by posting validation (no partial
-    effects remain) and succeeds once stock exists; the provisional negative-stock path of R21 is
-    NOT implemented on this branch and remains a gate blocker.
+  - R21 (both methods): provisional negative-stock sale (provisional COGS, shortfall row, negative
+    stock value), partial purchase settlement (revaluation 2000), full settlement (revaluation
+    1000), stock value and 1301 returning to zero.
+  - Shortfall sales returns (both methods): return before settlement recovers the provisional unit
+    cost 12000 and the next purchase settles only the remaining open unit (COGS 26000, 1301 0);
+    return after settlement recovers the actual settled cost 14000 and over-return is rejected;
+    defective return keeps the value in `loc-quarantine` as an asset; unsellable return writes off
+    12000 to 5401, leaves 1301 unchanged, and the wasted unit still settles on later purchase.
+  - Purchase/sales return rounding remainders.
 - Still uncovered scenarios from the matrix: R01, R02–R04, R06, R09–R20, R22–R25, the
-  per-location valuation scenarios, and randomized mixed-operation sequences.
+  per-location valuation scenarios, and randomized mixed-operation sequences. The cost layers,
+  moving average, and shortfall tables remain product-scoped (ADR-005 proposed).
 
 ## Evidence required to pass the gate
 
