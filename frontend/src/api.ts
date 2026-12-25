@@ -531,6 +531,31 @@ export const api = {
     }),
   postSale: (saleId: string) =>
     request<SaleResult>(`/api/sales/${saleId}/post`, { method: 'POST' }),
+  saleReturn: (
+    saleId: string,
+    payload: {
+      financialDate: string
+      cashAccountId?: string
+      notes?: string
+      items: { saleItemId: string; quantity: number; qualityStatus: string }[]
+    },
+  ) =>
+    request<{ returnId: string; documentNo: string; returnTotal: number; recoveredCost: number }>(
+      `/api/sales/${saleId}/returns`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  purchaseReturn: (
+    purchaseId: string,
+    payload: {
+      financialDate: string
+      notes?: string
+      items: { purchaseItemId: string; quantity: number }[]
+    },
+  ) =>
+    request<{ returnId: string; documentNo: string; returnTotal: number; removedValue: number }>(
+      `/api/purchases/${purchaseId}/returns`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
   cashAccounts: () => request<CashAccount[]>('/api/cash/accounts'),

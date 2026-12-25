@@ -1004,3 +1004,44 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
   // سند تعدیل در گزارش تراکنش‌ها دیده می‌شود
   await expect(page.locator('tbody tr', { hasText: name })).toContainText('تعدیل')
 })
+
+test('برگشت از فروش: ثبت برگشت جزئی از فاکتور قطعی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  // یک فاکتور فروش با قلم قابل برگشت پیدا می‌کنیم (دکمهٔ «برگشت» در جزئیات)
+  const rows = page.locator('table > tbody > tr.clickable')
+  const count = await rows.count()
+  let found = false
+  for (let i = 0; i < count && !found; i++) {
+    await rows.nth(i).click()
+    await expect(page.locator('.inline-detail table.inner tbody tr').first()).toBeVisible()
+    const returnButton = page.locator('.inline-detail table.inner button', { hasText: 'برگشت' })
+    if ((await returnButton.count()) > 0) {
+      await returnButton.first().click()
+      found = true
+      break
+    }
+    // بستن جزئیات این ردیف و رفتن به ردیف بعدی
+    await rows.nth(i).click()
+  }
+  expect(found, 'فاکتور فروش با قلم قابل برگشت باید در داده نمایشی باشد').toBe(true)
+
+  // جعبهٔ برگشت باز شد؛ مقدار پیش‌فرض ۱ و وضعیت «قابل فروش» است
+  const box = page.locator('div.no-print', { hasText: 'باقی‌مانده قابل برگشت' })
+  await expect(box).toBeVisible()
+  await box.locator('input[type="number"]').fill('1')
+  await box.locator('select').selectOption('sellable')
+  await box.getByRole('button', { name: 'ثبت برگشت' }).click()
+
+  // پیام موفقیت با شماره سند برگشت (SR-YYYY-NNNNNN)
+  const ok = page.locator('.inline-detail .alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('ثبت شد')
+  await expect(ok).toContainText(/SR-\d{4}-\d+/)
+
+  // ستون «برگشتی» قلم باید عدد برگشت‌خورده را نشان دهد
+  const returnedCells = page.locator('.inline-detail table.inner tbody tr td:nth-child(8)')
+  await expect(returnedCells.filter({ hasText: '1' }).first()).toBeVisible()
+})

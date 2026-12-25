@@ -62,6 +62,12 @@ export default function Invoices() {
   const [detail, setDetail] = useState<DetailView | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [shop, setShop] = useState({ name: 'فروشگاه من', phone: '', address: '' })
+  const [returnItem, setReturnItem] = useState<DetailRow | null>(null)
+  const [returnQty, setReturnQty] = useState('1')
+  const [returnQuality, setReturnQuality] = useState('sellable')
+  const [returnError, setReturnError] = useState<string | null>(null)
+  const [returnInfo, setReturnInfo] = useState<string | null>(null)
+  const [returnBusy, setReturnBusy] = useState(false)
 
   function load(nextKind: Kind, q: string, drafts: boolean) {
     setLoading(true)
@@ -188,6 +194,50 @@ export default function Invoices() {
   const total = rows.reduce((sum, r) => sum + r.total, 0)
   const due = rows.reduce((sum, r) => sum + r.due, 0)
   const partyLabel = kind === 'sales' ? 'مشتری' : 'تأمین‌کننده'
+
+  function startReturn(item: DetailRow) {
+    setReturnItem(item)
+    setReturnQty('1')
+    setReturnQuality('sellable')
+    setReturnError(null)
+    setReturnInfo(null)
+  }
+
+  async function submitReturn() {
+    if (!detail || !returnItem || !expandedId) return
+    const remaining = returnItem.quantity - returnItem.returnedQuantity
+    const qty = Number(returnQty)
+    if (!Number.isInteger(qty) || qty <= 0 || qty > remaining) {
+      setReturnError(`مقدار برگشت باید بین ۱ تا ${remaining} باشد`)
+      return
+    }
+    setReturnBusy(true)
+    setReturnError(null)
+    setReturnInfo(null)
+    try {
+      if (kind === 'sales') {
+        const res = await api.saleReturn(expandedId, {
+          financialDate: detail.financialDate,
+          items: [{ saleItemId: returnItem.key, quantity: qty, qualityStatus: returnQuality }],
+        })
+        setReturnInfo(`برگشت ${res.documentNo} ثبت شد`)
+      } else {
+        const res = await api.purchaseReturn(expandedId, {
+          financialDate: detail.financialDate,
+          items: [{ purchaseItemId: returnItem.key, quantity: qty }],
+        })
+        setReturnInfo(`برگشت ${res.documentNo} ثبت شد`)
+      }
+      setReturnItem(null)
+      const row = rows.find((r) => r.id === expandedId)
+      if (row) await openDetail(row)
+      load(kind, query, showDrafts)
+    } catch (err) {
+      setReturnError((err as Error).message)
+    } finally {
+      setReturnBusy(false)
+    }
+  }
 
   return (
     <div className="stack">
@@ -353,6 +403,7 @@ export default function Invoices() {
                                   <th>تخفیف</th>
                                   <th>جمع</th>
                                   <th>برگشتی</th>
+                                  <th>عملیات</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -368,6 +419,21 @@ export default function Invoices() {
                                     <td>{it.lineDiscount > 0 ? rial(it.lineDiscount) : '—'}</td>
                                     <td>{rial(it.lineTotal)}</td>
                                     <td>{it.returnedQuantity > 0 ? it.returnedQuantity : '—'}</td>
+                                    <td className="no-print">
+                                      {detail.status === 'posted' && it.quantity - it.returnedQuantity > 0 ? (
+                                        <button
+                                          className="ghost"
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            startReturn(it)
+                                          }}
+                                        >
+                                          برگشت
+                                        </button>
+                                      ) : (
+                                        '—'
+                                      )}
+                                    </td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -379,6 +445,70 @@ export default function Invoices() {
                               <div>پرداختی: {rial(detail.paid)}</div>
                               <div>مانده: {rial(detail.due)}</div>
                             </div>
+                            {returnInfo && (
+                              <div className="alert ok no-print" role="status">
+                                {returnInfo}
+                              </div>
+                            )}
+                            {returnItem && (
+                              <div
+                                className="no-print"
+                                style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 10, marginTop: 8 }}
+                              >
+                                <strong>
+                                  برگشت از {detail.title} {detail.documentNo} — {returnItem.productName}
+                                </strong>
+                                <div className="muted">
+                                  باقی‌مانده قابل برگشت: {returnItem.quantity - returnItem.returnedQuantity}
+                                </div>
+                                <div className="row" style={{ marginTop: 8 }}>
+                                  <label>
+                                    مقدار برگشت
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={returnItem.quantity - returnItem.returnedQuantity}
+                                      value={returnQty}
+                                      onChange={(e) => setReturnQty(e.target.value)}
+                                      style={{ width: 90 }}
+                                    />
+                                  </label>
+                                  {kind === 'sales' && (
+                                    <label>
+                                      وضعیت کالای برگشتی
+                                      <select
+                                        value={returnQuality}
+                                        onChange={(e) => setReturnQuality(e.target.value)}
+                                      >
+                                        <option value="sellable">قابل فروش</option>
+                                        <option value="defective">معیوب (قرنطینه)</option>
+                                        <option value="unsellable">ضایعات</option>
+                                      </select>
+                                    </label>
+                                  )}
+                                  <button
+                                    className="primary"
+                                    disabled={returnBusy}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void submitReturn()
+                                    }}
+                                  >
+                                    {returnBusy ? 'در حال ثبت…' : 'ثبت برگشت'}
+                                  </button>
+                                  <button
+                                    className="ghost"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setReturnItem(null)
+                                    }}
+                                  >
+                                    انصراف
+                                  </button>
+                                </div>
+                                {returnError && <div className="alert error">{returnError}</div>}
+                              </div>
+                            )}
                             <div className="invoice-sign">
                               <div>مهر و امضای فروشنده</div>
                               <div>امضای خریدار</div>

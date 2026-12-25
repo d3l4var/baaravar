@@ -165,10 +165,15 @@ The current location-stock test proves quantity separation only. It does not pro
 - All R01–R25 scenarios now have an automated reconciliation test; FIFO-specific scenarios are
   R05, R21, R22 and the shortfall-return suite, while other scenarios run with the default
   moving-average method.
+- Playwright E2E now covers the return flow as well: the invoices page has a per-line «برگشت»
+  action (quantity + quality for sales; purchase returns for payables) that calls
+  `POST /api/sales/{id}/returns` / `POST /api/purchases/{id}/returns` and shows the SR- document
+  number; the new test «برگشت از فروش: ثبت برگشت جزئی از فاکتور قطعی» runs in the suite
+  (49/49 passing locally against fresh demo data). Cashier, payment, cheque, stocktake and
+  return flows are therefore all covered by Playwright.
 - Still uncovered: per-location valuation reconciliation (quarantine/waste value separated from
-  product-wide totals — ADR-005 proposal), longer randomized sequences, and Playwright E2E for
-  every critical flow. The cost layers, moving average, and shortfall tables remain
-  product-scoped.
+  product-wide totals — ADR-005 proposal) and longer randomized sequences. The cost layers,
+  moving average, and shortfall tables remain product-scoped.
 
 ## Evidence required to pass the gate
 
