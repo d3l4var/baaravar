@@ -107,3 +107,84 @@ func TestChecksumDriftDetected(t *testing.T) {
 		t.Fatal("expected checksum mismatch error after modifying an applied migration")
 	}
 }
+
+
+// An applied migration disappearing from the directory must not be silently
+// accepted; otherwise the database can be mistaken for a complete schema.
+func TestUpFailsWhenAppliedMigrationIsMissing(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	first := filepath.Join(dir, "0001_init.sql")
+	second := filepath.Join(dir, "0002_second.sql")
+	if err := os.WriteFile(first, []byte("CREATE TABLE t1 (id TEXT PRIMARY KEY) STRICT;"), 0o600); err != nil {
+		t.Fatalf("write first migration: %v", err)
+	}
+	if err := os.WriteFile(second, []byte("CREATE TABLE t2 (id TEXT PRIMARY KEY) STRICT;"), 0o600); err != nil {
+		t.Fatalf("write second migration: %v", err)
+	}
+
+	m := sqlite.NewMigrator(db, dir)
+	if err := m.Up(); err != nil {
+		t.Fatalf("initial migration failed: %v", err)
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatalf("remove applied migration: %v", err)
+	}
+	if err := m.Up(); err == nil {
+		t.Fatal("expected missing applied migration to fail closed")
+	}
+}
+
+// A version is an immutable identity. Reusing it for a differently named
+// migration must fail even if the replacement SQL happens to match.
+func TestUpFailsWhenAppliedMigrationVersionIsRenamed(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	original := filepath.Join(dir, "0001_init.sql")
+	if err := os.WriteFile(original, []byte("CREATE TABLE t1 (id TEXT PRIMARY KEY) STRICT;"), 0o600); err != nil {
+		t.Fatalf("write migration: %v", err)
+	}
+	m := sqlite.NewMigrator(db, dir)
+	if err := m.Up(); err != nil {
+		t.Fatalf("initial migration failed: %v", err)
+	}
+	if err := os.Rename(original, filepath.Join(dir, "0001_reused_version.sql")); err != nil {
+		t.Fatalf("rename migration: %v", err)
+	}
+	if err := m.Up(); err == nil {
+		t.Fatal("expected reused migration version to fail")
+	}
+}
+
+// Duplicate version numbers are ambiguous and must be rejected before any SQL
+// is executed.
+func TestUpFailsOnDuplicateMigrationVersions(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	for _, name := range []string{"0001_first.sql", "0001_second.sql"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("SELECT 1;"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	if err := sqlite.NewMigrator(db, dir).Up(); err == nil {
+		t.Fatal("expected duplicate migration version to fail")
+	}
+}
