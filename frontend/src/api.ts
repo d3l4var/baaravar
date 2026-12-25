@@ -769,6 +769,22 @@ export const api = {
       `/api/products/${productId}/prices`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
+  stockTransfer: (payload: {
+    productId: string
+    fromLocationId: string
+    toLocationId: string
+    quantity: number
+    financialDate: string
+    reason?: string
+  }) =>
+    request<{
+      transferId: string
+      documentNo: string
+      quantity: number
+      valueMoved: number
+      fromLocation: string
+      toLocation: string
+    }>('/api/stock-transfers', { method: 'POST', body: JSON.stringify(payload) }),
   productList: (params: { categoryId?: string } = {}) =>
     request<ProductListItem[]>(
       `/api/products${params.categoryId ? `?categoryId=${params.categoryId}` : ''}`,

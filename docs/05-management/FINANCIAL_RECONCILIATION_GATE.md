@@ -222,8 +222,12 @@ The current location-stock test proves quantity separation only. It does not pro
   Evidence: `tests/reconcile/transfer_test.go` — main→quarantine and back with values
   2000/1000→3000/0, FIFO quarantine layers (unit 100, original date) untouched by a main sale
   (COGS 300), rejection leaves no stock movements, MA rounding 302/3 → moved 100 / source 202.
-- Still uncovered: running every R01–R25 scenario under both costing methods and exposing the
-  transfer document in the UI (quarantine/waste value separated from product-wide totals), and longer
+- The transfer document is now exposed in the UI: the stocktake page has an «انتقال بین مکان‌ها»
+  panel (product, source/destination location, quantity, jalali date, reason) calling
+  `POST /api/stock-transfers` and showing the TR- document number with the moved value; the
+  `stocktransfer.Result` JSON fields were tagged camelCase for the API. Playwright:
+  «انتقال کالا بین مکان‌ها از صفحهٔ انبارگردانی» (53/53 locally on fresh demo data).
+- Still uncovered: running every R01–R25 scenario under both costing methods (quarantine/waste value separated from product-wide totals), and longer
   randomized sequences. The cost layers, moving average, and shortfall tables remain
   product-scoped.
 

@@ -32,14 +32,14 @@ type Request struct {
 
 // Result نتیجهٔ ثبت انتقال
 type Result struct {
-	TransferID    string
-	DocumentNo    string
-	EventID       string
-	Quantity      int64
-	ValueMoved    int64
-	FromLocation  string
-	ToLocation    string
-	FinancialDate string
+	TransferID    string `json:"transferId"`
+	DocumentNo    string `json:"documentNo"`
+	EventID       string `json:"eventId"`
+	Quantity      int64  `json:"quantity"`
+	ValueMoved    int64  `json:"valueMoved"`
+	FromLocation  string `json:"fromLocation"`
+	ToLocation    string `json:"toLocation"`
+	FinancialDate string `json:"financialDate"`
 }
 
 // Service سرویس انتقال موجودی

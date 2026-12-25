@@ -1136,3 +1136,21 @@ test('ثبت سند اصلاحی دستی متوازن از گزارش‌ها', 
   await expect(panel.locator('.alert.ok')).toContainText('سند اصلاحی J-')
   await expect(panel.locator('.alert.ok')).toContainText('ثبت شد')
 })
+
+test('انتقال کالا بین مکان‌ها از صفحهٔ انبارگردانی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'انبارگردانی' }).click()
+
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'انتقال بین مکان‌ها' })
+  await expect(panel).toBeVisible()
+  await panel.getByLabel('کالای انتقال').selectOption({ index: 1 })
+  await panel.getByLabel('مکان مبدأ').selectOption('loc-main')
+  await panel.getByLabel('مکان مقصد').selectOption('loc-quarantine')
+  await panel.getByLabel('مقدار انتقال').fill('1')
+  await panel.getByRole('button', { name: 'ثبت انتقال' }).click()
+
+  const ok = panel.locator('.alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('TR-')
+  await expect(ok).toContainText('ثبت شد')
+})

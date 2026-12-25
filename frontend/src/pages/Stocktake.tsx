@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   api,
   rial,
+  type ProductListItem,
   type StocktakeDetail,
   type StocktakeHeader,
 } from '../api'
@@ -17,6 +18,60 @@ export default function Stocktake() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+
+  // انتقال بین مکان‌های انبار (ADR-005)
+  const [products, setProducts] = useState<ProductListItem[]>([])
+  const [trProduct, setTrProduct] = useState('')
+  const [trFrom, setTrFrom] = useState('loc-main')
+  const [trTo, setTrTo] = useState('loc-quarantine')
+  const [trQty, setTrQty] = useState(1)
+  const [trDate, setTrDate] = useState(todayISO())
+  const [trReason, setTrReason] = useState('')
+  const [trBusy, setTrBusy] = useState(false)
+  const [trError, setTrError] = useState<string | null>(null)
+  const [trMessage, setTrMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .productList()
+      .then((list) => setProducts(Array.isArray(list) ? list : []))
+      .catch(() => undefined)
+  }, [])
+
+  async function submitTransfer(e: React.FormEvent) {
+    e.preventDefault()
+    if (!trProduct) {
+      setTrError('انتخاب کالا الزامی است')
+      return
+    }
+    if (trFrom === trTo) {
+      setTrError('مکان مبدأ و مقصد نباید یکسان باشند')
+      return
+    }
+    if (!Number.isInteger(trQty) || trQty <= 0) {
+      setTrError('مقدار انتقال باید عدد صحیح مثبت باشد')
+      return
+    }
+    setTrBusy(true)
+    setTrError(null)
+    setTrMessage(null)
+    try {
+      const res = await api.stockTransfer({
+        productId: trProduct,
+        fromLocationId: trFrom,
+        toLocationId: trTo,
+        quantity: trQty,
+        financialDate: trDate,
+        reason: trReason.trim() || undefined,
+      })
+      setTrMessage(`سند انتقال ${res.documentNo} ثبت شد — ارزش منتقل‌شده ${rial(res.valueMoved)}`)
+      setTrReason('')
+    } catch (err) {
+      setTrError((err as Error).message)
+    } finally {
+      setTrBusy(false)
+    }
+  }
 
   function reload() {
     api
@@ -222,6 +277,70 @@ export default function Stocktake() {
           </div>
         </section>
       )}
+
+      <section className="panel">
+        <h2>انتقال بین مکان‌ها</h2>
+        <p className="muted">
+          جابه‌جایی کالا بین مکان‌ها با همان بهای دفتری؛ سند حسابداری/سود و زیانی صادر نمی‌شود.
+        </p>
+        <form onSubmit={submitTransfer} className="stack">
+          <div className="row">
+            <label>
+              کالا
+              <select aria-label="کالای انتقال" value={trProduct} onChange={(e) => setTrProduct(e.target.value)}>
+                <option value="">— انتخاب کالا —</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} — {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              از مکان
+              <select aria-label="مکان مبدأ" value={trFrom} onChange={(e) => setTrFrom(e.target.value)}>
+                <option value="loc-main">قابل فروش (loc-main)</option>
+                <option value="loc-quarantine">قرنطینه (loc-quarantine)</option>
+                <option value="loc-waste">ضایعات (loc-waste)</option>
+              </select>
+            </label>
+            <label>
+              به مکان
+              <select aria-label="مکان مقصد" value={trTo} onChange={(e) => setTrTo(e.target.value)}>
+                <option value="loc-main">قابل فروش (loc-main)</option>
+                <option value="loc-quarantine">قرنطینه (loc-quarantine)</option>
+                <option value="loc-waste">ضایعات (loc-waste)</option>
+              </select>
+            </label>
+            <label>
+              مقدار
+              <input
+                aria-label="مقدار انتقال"
+                type="number"
+                min={1}
+                step={1}
+                value={trQty}
+                onChange={(e) => setTrQty(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <div className="row">
+            <JalaliDateInput value={trDate} onChange={setTrDate} label="تاریخ انتقال" />
+            <input
+              className="grow"
+              aria-label="توضیح انتقال"
+              placeholder="توضیح (اختیاری)"
+              value={trReason}
+              onChange={(e) => setTrReason(e.target.value)}
+            />
+            <button className="primary" type="submit" disabled={trBusy}>
+              {trBusy ? 'در حال ثبت…' : 'ثبت انتقال'}
+            </button>
+          </div>
+          {trError && <div className="alert error">{trError}</div>}
+          {trMessage && <div className="alert ok">{trMessage}</div>}
+        </form>
+      </section>
     </div>
   )
 }
