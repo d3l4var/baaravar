@@ -50,7 +50,7 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	}
 	if err := db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM journal_entries je
-		  WHERE je.status = 'posted'
+		  WHERE je.status IN ('posted', 'reversed')
 		    AND (SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE journal_entry_id = je.id)
 		      <> (SELECT COALESCE(SUM(credit),0) FROM journal_lines WHERE journal_entry_id = je.id)`).
 		Scan(&rep.UnbalancedJournals); err != nil {
@@ -70,7 +70,7 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	if err := db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit),0), COALESCE(SUM(jl.credit),0)
 		   FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE je.status = 'posted'`).
+		  WHERE je.status IN ('posted', 'reversed')`).
 		Scan(&rep.TrialDebit, &rep.TrialCredit); err != nil {
 		t.Fatalf("trial balance totals: %v", err)
 	}
@@ -113,7 +113,7 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	if err := db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0)
 		   FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
-		  WHERE jl.account_code = '1301' AND je.status = 'posted'`).
+		  WHERE jl.account_code = '1301' AND je.status IN ('posted', 'reversed')`).
 		Scan(&rep.InventoryGL); err != nil {
 		t.Fatalf("inventory GL balance: %v", err)
 	}
