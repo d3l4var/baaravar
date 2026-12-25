@@ -1128,7 +1128,7 @@ test('صفحه از URL باز می‌شود و پیمایش مرورگر وضع
   await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
 })
 
-test('چیدمان داشبورد و صندوق فروش در اندازه‌های دسکتاپ، تبلت و موبایل از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
+test('چیدمان داشبورد و صندوق فروش در اندازه‌های تبلت بزرگ و مینی‌لپ‌تاپ از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
   // Supported minimum: large landscape tablets and compact laptops.
   // Phone-sized viewports are intentionally out of product scope.
   const viewports = [
