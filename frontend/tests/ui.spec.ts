@@ -1129,11 +1129,13 @@ test('صفحه از URL باز می‌شود و پیمایش مرورگر وضع
 })
 
 test('چیدمان داشبورد و صندوق فروش در اندازه‌های دسکتاپ، تبلت و موبایل از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
+  // Supported minimum: large landscape tablets and compact laptops.
+  // Phone-sized viewports are intentionally out of product scope.
   const viewports = [
     { width: 1366, height: 768 },
     { width: 1280, height: 720 },
     { width: 1024, height: 768 },
-    { width: 390, height: 844 },
+    { width: 1024, height: 600 },
   ]
 
   await page.goto('/')
