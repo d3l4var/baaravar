@@ -73,4 +73,18 @@ func TestStocktakePostingDoesNotDoubleCountMovementsAroundPhysicalCount(t *testi
 	if onHand != 7 {
 		t.Fatalf("expected 7 units after two sales and a correct live count, got %d", onHand)
 	}
+
+	// A posted stocktake is immutable, including its valuation input.
+	if err := takeSvc.SetUnitCost(ctx, take.Header.ID, productID, 9999); err == nil {
+		t.Fatal("expected unit-cost edits on a posted stocktake to be rejected")
+	}
+	var storedUnitCost int64
+	if err := db.QueryRowContext(ctx,
+		"SELECT unit_cost FROM stocktake_items WHERE stocktake_id = ? AND product_id = ?",
+		take.Header.ID, productID).Scan(&storedUnitCost); err != nil {
+		t.Fatalf("read posted stocktake unit cost: %v", err)
+	}
+	if storedUnitCost != 0 {
+		t.Fatalf("posted stocktake unit cost changed to %d", storedUnitCost)
+	}
 }
