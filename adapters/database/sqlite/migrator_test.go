@@ -187,3 +187,22 @@ func TestUpFailsOnDuplicateMigrationVersions(t *testing.T) {
 		t.Fatal("expected duplicate migration version to fail")
 	}
 }
+
+
+// A SQL file with no explicit version/name pair must not be silently skipped.
+func TestUpFailsOnMalformedMigrationFilename(t *testing.T) {
+	conn, _ := openTestDB(t)
+	db, err := conn.Connect()
+	if err != nil {
+		t.Fatalf("cannot connect: %v", err)
+	}
+	defer db.Close()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "unversioned.sql"), []byte("SELECT 1;"), 0o600); err != nil {
+		t.Fatalf("write malformed migration: %v", err)
+	}
+	if err := sqlite.NewMigrator(db, dir).Up(); err == nil {
+		t.Fatal("expected malformed migration filename to fail")
+	}
+}
