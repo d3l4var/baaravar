@@ -154,6 +154,7 @@ This branch is based on current main and now contains source changes and regress
 - Health Check reconciles cash accounts to signed cash transactions and mapped GL accounts; dedicated regressions verify both cash and POS sales update only the selected subledger and remain reconciled to the GL.
 - Partner snapshots are reused when the catalog fingerprint is unchanged and are purged after a 30-day post-expiry retention window; migrations 0065/0066 added.
 - Release workflow gates publishing on tests and frontend validation, uses Go 1.27.5, full-SHA action pins and job-scoped publish permissions.
+- Historical upgrade tests restored (`tests/upgrade`): databases at migration states 22, 30, 38, 41, 44 and 46 (current main) upgrade to the branch head with legacy fiscal rows, journal balance and pragma integrity preserved, and the ported columns `sales_return_items.return_tax` and `purchase_return_items.landed_cost_reversed` present afterwards.
 
 ### Not yet implemented or not yet fully proven
 
