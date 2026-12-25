@@ -1101,8 +1101,8 @@ button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), sel
 .numpad button { min-height: var(--control-height); height: var(--control-height); }
 .numpad-input { height: var(--control-height); }
 
-/* Responsive containment: wide financial tables scroll inside their own panel,
-   never expand the application viewport on narrow touch screens. */
+/* Tablet/compact-laptop containment: wide financial tables scroll inside their own panel,
+   never expand the application viewport below the 1024px supported baseline. */
 .content,
 .stack,
 .panel,
