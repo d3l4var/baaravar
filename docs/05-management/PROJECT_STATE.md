@@ -19,7 +19,8 @@
 | شاخص | وضعیت شاخهٔ اصلاحات |
 |------|----------------------|
 | مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
-| Migrationها | ۵۷ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0069 است، اما شماره‌ها پیوسته نیستند |
+| Migrationها | ۵۸ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0070 است، اما شماره‌ها پیوسته نیستند |
+| Migration 0070 | فاز ۱ ADR-005: جدول‌های `valuation_layers/allocations/averages/shortfalls/settlements/pending/revaluations` مکان‌دار + `location_valuation_migration_report`؛ پرکردن با `costing.BackfillLocationValuation` و `scripts/backfill-location-valuation` |
 | Migration 0069 | کلید idempotency سطح ایجاد فاکتور خرید (`purchases.create_idempotency_key/create_request_hash`) — replay اتمیک خرید (یافتهٔ ۰۴/۲۳) |
 | Migrationهای 0045–0048 | شناسه نصب، snapshot شریک، مرز شمارش انبارگردانی و انتخاب حساب فروش |
 | Migration 0049 | پورت P0-0050: مالیات برگشت فروش (`sales_return_items.return_tax`) و درآمد بدون مالیات در گزارش‌های سود کالا/دسته/ماهانه |

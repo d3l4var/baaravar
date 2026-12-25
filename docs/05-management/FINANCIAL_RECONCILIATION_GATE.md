@@ -183,8 +183,18 @@ The current location-stock test proves quantity separation only. It does not pro
   `locationaware` build tag (`go test -tags locationaware ./tests/reconcile/ -run TestSpecADR005`);
   both specs currently fail as intended (missing `stock_location_id`; COGS 100 from quarantine)
   and the phased implementation steps are in `ADR005_IMPLEMENTATION_PLAN.md`.
-- Still uncovered: implementing the ADR-005 location-aware valuation and its per-location
-  reconciliation (quarantine/waste value separated from product-wide totals), and longer
+- ADR-005 Phase 1 is implemented: migration 0070 creates the location-aware `valuation_*`
+  tables (legacy tables untouched); `costing.BackfillLocationValuation` (and CLI
+  `scripts/backfill-location-valuation`) maps every legacy layer to the location of its
+  event's inbound movement, lets allocations inherit the layer location (enforced by trigger),
+  accepts moving averages only for single-location products, assigns shortfalls/settlements/
+  pending/revaluations from their event movements, reconciles legacy vs mapped totals
+  (1,999,424 = 1,999,424 on the demo database) and rolls back on any ambiguity.
+  Tests: `TestLocationBackfillFIFOAssignsLocations`, `TestLocationBackfillRefusesAmbiguousMovingAverage`,
+  `TestLocationBackfillRefusesSecondRun`.
+- Still uncovered: Phase 2–4 of ADR-005 (engine/callers with mandatory location, per-location
+  reporting, replacing the tripwire with per-location assertions) and per-location
+  reconciliation in `testsupport` (quarantine/waste value separated from product-wide totals), and longer
   randomized sequences. The cost layers, moving average, and shortfall tables remain
   product-scoped.
 

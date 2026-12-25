@@ -1,7 +1,8 @@
 # ADR-005: Location-Aware Inventory Valuation
 
 - Status: **proposed — reconciliation fixtures complete (R01–R25); gap captured by
-  `TestADR005LocationValuationGapTripwire`; implementation not started**
+  `TestADR005LocationValuationGapTripwire`; Phase 1 (location-aware valuation tables +
+  deterministic backfill) implemented behind the legacy schema; Phases 2–4 pending**
 - Date: 2026-12-25
 - Scope: inventory valuation, costing, returns, transfers, stocktake, and GL account 1301
 - Decision owner: product owner; this ADR records the engineering proposal, not approval to release it.

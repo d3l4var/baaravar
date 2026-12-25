@@ -2218,3 +2218,25 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   اجرا: `go test -tags locationaware ./tests/reconcile/ -run TestSpecADR005 -count=1`.
   مجموعهٔ پیش‌فرض CI بدون برچسب دست‌نخورده و `go vet` تمیز است.
 - سند دروازه به‌روز شد.
+
+---
+
+## دور هفتاد‌وششم — فاز ۱ ADR-005: جدول‌های ارزش‌گذاری مکان‌محور و backfill قطعی (۲۰۲۶-۱۲-۲۵)
+
+- **`migrations/0070_location_aware_valuation.sql`**: جدول‌های `valuation_layers`،
+  `valuation_allocations` (تریگر برابری مکان تخصیص با مکان لایه)، `valuation_averages`،
+  `valuation_shortfalls`، `valuation_settlements`، `valuation_pending`،
+  `valuation_revaluations` و `location_valuation_migration_report`. جدول‌های قدیمی
+  دست‌نخورده می‌مانند.
+- **`internal/costing/location_backfill.go`**: `BackfillLocationValuation` در یک تراکنش:
+  نگاشت لایه به مکان حرکت ورودی همان رویداد (با تفکیک با مقدار لایه در حالت چند مکان)،
+  تخصیص‌ها به ارث بردن مکان لایه، میانگین موزون فقط تک‌مکانی با تطبیق مقدار فیزیکی،
+  کسری/تسویه/معلق/باز ارزش‌یابی از حرکت‌های همان رویداد، تطبیق مجموع مقدار و تعداد با
+  جدول‌های قدیمی و rollback در هر ابهام. اجرای دوباره رد می‌شود.
+- **`scripts/backfill-location-valuation`**: اجرای CLI؛ روی دیتابیس نمایشی واقعی:
+  `میانگین موزون ۲ | کسری ۱ | تسویه ۱ | باز ارزش‌یابی ۱`، مقدار قدیم = مکان‌محور =
+  ۱٬۹۹۹٬۴۲۴ و همه در `loc-main`.
+- **آزمون‌ها**: `TestLocationBackfillFIFOAssignsLocations` (main 100 / quarantine 100،
+  مقدار کل ۲۰۰، جدول‌های قدیمی دست‌نخورده)، `TestLocationBackfillRefusesAmbiguousMovingAverage`
+  (هیچ ردیفی نوشته نمی‌شود)، `TestLocationBackfillRefusesSecondRun`.
+- بسته‌های costing، sqlite، upgrade، reconcile و review سبز؛ fresh migrate ۵۸ فایل.
