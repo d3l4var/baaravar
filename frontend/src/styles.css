@@ -1061,9 +1061,9 @@ body{background:var(--bg);color:var(--ink)}
 .topbar,.panel,.card{background:var(--panel);border-color:var(--line)}
 .card.highlight{background:linear-gradient(180deg,var(--panel),var(--brand-soft))}
 .tab{min-height:var(--control-height);border-radius:var(--radius-control);padding:0 var(--space-3)}
-button,input,select,.file-btn,.chip,.check-chip,.help-bubble{min-height:var(--control-height);border-radius:var(--radius-control)}
+button,input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),select,.file-btn,.chip,.check-chip,.help-bubble{min-height:var(--control-height);border-radius:var(--radius-control)}
 button{padding-inline:var(--space-4)}
-input,select{padding-inline:var(--space-3);background:var(--panel);color:var(--ink);border-color:var(--line)}
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),select{padding-inline:var(--space-3);background:var(--panel);color:var(--ink);border-color:var(--line)}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 .topbar-actions{display:flex;align-items:center;gap:var(--space-2)}
 .theme-toggle{white-space:nowrap;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
