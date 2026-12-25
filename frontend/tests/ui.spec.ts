@@ -1169,3 +1169,23 @@ test('چیدمان داشبورد و صندوق فروش در اندازه‌ه�
     ).toBeLessThanOrEqual(salesWidth.viewport + 1)
   }
 })
+
+test('میان‌برهای صندوق ثبت هم‌زمان یک فروش را دوبار اجرا نمی‌کنند', async ({ page }) => {
+  let draftRequests = 0
+  await page.route('**/api/sales/drafts', async (route) => {
+    draftRequests += 1
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await route.continue()
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن', exact: true }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  await page.keyboard.press('F9')
+  await page.keyboard.press('Control+Enter')
+  await expect(page.locator('.alert.ok')).toContainText('ثبت شد', { timeout: 15000 })
+  expect(draftRequests).toBe(1)
+})
