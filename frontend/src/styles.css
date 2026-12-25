@@ -1100,3 +1100,47 @@ button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), sel
 }
 .numpad button { min-height: var(--control-height); height: var(--control-height); }
 .numpad-input { height: var(--control-height); }
+
+/* Responsive containment: wide financial tables scroll inside their own panel,
+   never expand the application viewport on narrow touch screens. */
+.content,
+.stack,
+.panel,
+.card,
+.cards {
+  min-width: 0;
+  max-width: 100%;
+}
+.panel {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.panel > table {
+  width: 100%;
+}
+@media (max-width: 720px) {
+  .content {
+    width: 100%;
+    padding-inline: var(--space-3);
+  }
+  .topbar,
+  .topbar-top,
+  .tabs {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tabs {
+    width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .cards,
+  .product-cards,
+  .detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel > table {
+    min-width: 560px;
+  }
+}
