@@ -404,7 +404,7 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 		row       StockRow
 		method    string
 		avgValue  int64
-		fifoValue       int64
+		fifoValue        int64
 		provisionalValue int64
 	}
 	var raw []rawRow

@@ -172,7 +172,7 @@ func TestCOST003ShortfallSettlement(t *testing.T) {
 		t.Fatalf("expected settled shortfall, got %s", status)
 	}
 
-	qty, value, err := e.StockValue(context.Background(), productID)
+	qty, value, err = e.StockValue(context.Background(), productID)
 	if err != nil {
 		t.Fatalf("cannot read stock value: %v", err)
 	}
