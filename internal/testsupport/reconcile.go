@@ -24,8 +24,9 @@ type InvariantReport struct {
 	ReceivableMismatches int
 	PayableMismatches    int
 	ChequeMismatches     int
-	StockQuantityDrift   int
-	StockValue           int64
+	StockQuantityDrift       int
+	CostingQuantityMismatches int
+	StockValue                int64
 	InventoryGL          int64
 }
 
@@ -40,6 +41,7 @@ type InvariantReport struct {
 //   - ماندهٔ دریافتنی/پرداختنی با تخصیص‌های نقدی و اثر برگشت‌های ثبت‌شده در کنترل دفتر کل تطبیق دارد.
 //   - تخصیص چک‌ها با مطالبات/پرداختنی‌ها/پیش‌پرداخت‌ها هم‌خوان است.
 //   - ماندهٔ هر (کالا، محل) برابر جمع تغییرناپذیر حرکات انبار است.
+//   - مقدار موتور FIFO/میانگین موزون با موجودی فیزیکی و کسری‌های باز برابر است.
 //   - ارزش انبار (StockOnHand؛ سطح محصول) برابر مانده بدهکار حساب ۱۳۰۱ است.
 func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	t.Helper()
@@ -148,6 +150,31 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 		t.Fatalf("stock quantity drift: %v", err)
 	}
 
+	if err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM products p
+		  LEFT JOIN moving_average_values mav ON mav.product_id = p.id
+		  LEFT JOIN (
+		      SELECT product_id, SUM(quantity_balance) AS quantity
+		        FROM stock_balances GROUP BY product_id
+		  ) sb ON sb.product_id = p.id
+		  LEFT JOIN (
+		      SELECT product_id, SUM(quantity_remaining) AS quantity
+		        FROM cost_layers GROUP BY product_id
+		  ) cl ON cl.product_id = p.id
+		  LEFT JOIN (
+		      SELECT product_id, SUM(shortfall_quantity - settled_quantity) AS quantity
+		        FROM negative_stock_shortfalls
+		       WHERE status IN ('pending', 'partial')
+		       GROUP BY product_id
+		  ) ns ON ns.product_id = p.id
+		 WHERE (p.cost_method = 'moving_average'
+		        AND COALESCE(mav.quantity_total, 0) <> COALESCE(sb.quantity, 0))
+		    OR (p.cost_method = 'fifo'
+		        AND COALESCE(cl.quantity, 0) - COALESCE(ns.quantity, 0) <> COALESCE(sb.quantity, 0))`).Scan(&rep.CostingQuantityMismatches); err != nil {
+		t.Fatalf("costing quantity reconciliation: %v", err)
+	}
+
 	stock, err := reporting.New(db).StockOnHand(ctx)
 	if err != nil {
 		t.Fatalf("stock on hand: %v", err)
@@ -190,6 +217,9 @@ func AssertInvariants(t testing.TB, db *sql.DB) InvariantReport {
 	}
 	if rep.StockQuantityDrift != 0 {
 		t.Fatalf("stock quantity drift between balances and movements: %d", rep.StockQuantityDrift)
+	}
+	if rep.CostingQuantityMismatches != 0 {
+		t.Fatalf("costing engine / physical quantity mismatches: %d", rep.CostingQuantityMismatches)
 	}
 	if rep.StockValue != rep.InventoryGL {
 		t.Fatalf("inventory value Σ=%d must equal GL 1301=%d", rep.StockValue, rep.InventoryGL)
