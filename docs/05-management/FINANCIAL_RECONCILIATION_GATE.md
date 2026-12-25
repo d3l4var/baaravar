@@ -213,8 +213,17 @@ The current location-stock test proves quantity separation only. It does not pro
 - `TestDualMethodLocationValuationMatrix` runs opening → purchase → sale → defective/sellable
   returns → sale → damage under both moving average and FIFO, asserting invariants every step and
   final per-location values (main 100, quarantine 100, 1301 200, 5401 100).
-- Still uncovered: a stock-transfer document with value transfer at carrying value and no P&L
-  effect, and running every R01–R25 scenario under both costing methods (quarantine/waste value separated from product-wide totals), and longer
+- Stock transfer document is implemented (`internal/stocktransfer` + `POST /api/stock-transfers`,
+  events `stock.transferred`): paired immutable movements under one stock document, value moved at
+  carrying value with no journal/P&L effect (1301 unchanged), FIFO transfers consume the oldest
+  source layers and recreate destination layers with the same unit cost and original layer date
+  (age preserved), moving-average transfers move the proportional value with rounding remainders
+  left in the source, insufficient source valuation quantity is rejected atomically.
+  Evidence: `tests/reconcile/transfer_test.go` — main→quarantine and back with values
+  2000/1000→3000/0, FIFO quarantine layers (unit 100, original date) untouched by a main sale
+  (COGS 300), rejection leaves no stock movements, MA rounding 302/3 → moved 100 / source 202.
+- Still uncovered: running every R01–R25 scenario under both costing methods and exposing the
+  transfer document in the UI (quarantine/waste value separated from product-wide totals), and longer
   randomized sequences. The cost layers, moving average, and shortfall tables remain
   product-scoped.
 

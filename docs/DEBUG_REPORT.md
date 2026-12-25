@@ -2283,3 +2283,24 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   هر دو روش میانگین موزون و FIFO اجرا می‌کند؛ در پایان mainValue=۱۰۰، quarantineValue=۱۰۰،
   Value=۲۰۰، ۱۳۰۱=۲۰۰ و ۵۴۰۱=۱۰۰.
 - کل مجموعه `go test ./... -count=1`: **EXIT=0** (۲۸ بسته)؛ `go vet` و `gofmt` تمیز.
+
+---
+
+## دور هفتاد‌ونهم — سند انتقال بین مکان‌ها (ADR-005) (۲۰۲۶-۱۲-۲۵)
+
+- **`internal/costing.Transfer`**: انتقال ارزش بین دو مکان: میانگین موزون با ارزش متناسب
+  (`MulDiv`) و باقی‌ماندهٔ گردکردن در مبدأ؛ FIFO با مصرف قدیمی‌ترین لایه‌های مبدأ، تخصیص
+  `transfer` و ساخت لایهٔ مقصد با همان بهای واحد و همان `layer_date` (حفظ سن لایه)؛ موجودی
+  ناپاکافی رد می‌شود؛ بدون ارزش‌گذاری موقت/کسری.
+- **`internal/stocktransfer`**: `Transfer`/`TransferTx` در یک تراکنش — دورهٔ مالی باز،
+  شماره سند `TR-YYYY-NNNNNN` (دنبالهٔ `stock_doc`)، رویداد `stock.transferred` (بدون سند
+  حسابداری؛ ۱۳۰۱ بی‌تغییر)، سند انبار `transfer` با دو حرکت زوج `-qty`/`+qty`.
+- **`migrations/0072_stock_transfer_event_type.sql`**: افزودن `stock.transferred` به
+  `accounting_event_types`؛ **`internal/core/events`**: `EventTypeStockTransferred`؛
+  **`internal/api`**: `POST /api/stock-transfers`.
+- **آزمون‌ها** (`tests/reconcile/transfer_test.go`): انتقال main↔quarantine با ارزش‌های
+  ۲۰۰۰/۱۰۰۰ و بازگشت ۳۰۰۰/۰، بدون اثر در ۵۰۰۱/۵۴۰۱/۴۰۰۱؛ FIFO: لایه‌های قرنطینه
+  (بهای ۱۰۰، تاریخ اصلی) و فروش loc-main با COGS=۳۰۰ از لایه‌های ۱۵۰؛ رد انتقال ناپاکافی
+  بدون هیچ حرکت انبار؛ گردکردن MA: ۳۰۲/۳ → منتقل ۱۰۰ و مبدأ ۲۰۲.
+- کل مجموعه `go test ./... -count=1`: **EXIT=0**؛ fresh migrate ۶۰ فایل و health-check بدون
+  هشدار؛ `go vet` و `gofmt` تمیز.

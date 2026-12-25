@@ -445,6 +445,199 @@ func (e *Engine) issueFIFO(ctx context.Context, tx *sql.Tx, req IssueRequest) (R
 	return res, nil
 }
 
+// TransferRequest انتقال کالا بین دو مکان با حفظ بهای دفتری (بدون اثر سود/زیان).
+type TransferRequest struct {
+	EventID            string
+	ProductID          string
+	FromLocationID     string
+	ToLocationID       string
+	FinancialDate      string
+	Quantity           int64
+	SourceDocumentID   string
+	SourceDocumentType string
+}
+
+// Transfer موجودی را از یک مکان به مکان دیگر با همان بهای دفتری منتقل می‌کند.
+// FIFO: لایه‌های مبدأ به ترتیب قدیمی‌ترین مصرف و لایه‌های مقصد با همان بهای
+// واحد و همان تاریخ لایه ساخته می‌شوند (حفظ سن لایه). میانگین موزون: ارزش
+// متناسب منتقل و باقی‌ماندهٔ گردکردن در مبدأ می‌ماند. موجودی منفی/کسری برای
+// انتقال مجاز نیست و هیچ رویداد درآمد/هزینه‌ای ساخته نمی‌شود.
+func (e *Engine) Transfer(ctx context.Context, tx *sql.Tx, req TransferRequest) (Result, error) {
+	if req.Quantity <= 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مقدار انتقال باید مثبت باشد")
+	}
+	if err := requireLocation(ctx, tx, req.FromLocationID); err != nil {
+		return Result{}, err
+	}
+	if err := requireLocation(ctx, tx, req.ToLocationID); err != nil {
+		return Result{}, err
+	}
+	if req.FromLocationID == req.ToLocationID {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"مکان مبدأ و مقصد انتقال نباید یکسان باشند")
+	}
+	method, err := e.methodOf(ctx, tx, req.ProductID)
+	if err != nil {
+		return Result{}, err
+	}
+
+	var available int64
+	if method == MethodFIFO {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(SUM(quantity_remaining), 0) FROM valuation_layers
+			  WHERE product_id = ? AND stock_location_id = ?`,
+			req.ProductID, req.FromLocationID).Scan(&available); err != nil {
+			return Result{}, fmt.Errorf("cannot read source layers for transfer: %w", err)
+		}
+	} else {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(quantity_total, 0) FROM valuation_averages
+			  WHERE product_id = ? AND stock_location_id = ?`,
+			req.ProductID, req.FromLocationID).Scan(&available); err != nil && err != sql.ErrNoRows {
+			return Result{}, fmt.Errorf("cannot read source average for transfer: %w", err)
+		}
+	}
+	if available < req.Quantity {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"موجودی مکان مبدأ برای انتقال کافی نیست",
+			fmt.Sprintf("موجودی ارزش‌گذاری‌شده: %d، درخواست: %d", available, req.Quantity))
+	}
+
+	switch method {
+	case MethodMovingAverage:
+		var sQty, sVal int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT quantity_total, value_total FROM valuation_averages
+			  WHERE product_id = ? AND stock_location_id = ?`,
+			req.ProductID, req.FromLocationID).Scan(&sQty, &sVal); err != nil {
+			return Result{}, fmt.Errorf("cannot read source average for transfer: %w", err)
+		}
+		moved, err := money.MulDiv(sVal, req.Quantity, sQty)
+		if err != nil {
+			return Result{}, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE valuation_averages
+			    SET quantity_total = quantity_total - ?, value_total = value_total - ?,
+			        updated_at = ?
+			  WHERE product_id = ? AND stock_location_id = ?`,
+			req.Quantity, moved, time.Now().UTC().UnixMilli(), req.ProductID, req.FromLocationID); err != nil {
+			return Result{}, fmt.Errorf("cannot update source average for transfer: %w", err)
+		}
+		if err := e.addToMovingAverage(ctx, tx, req.ProductID, req.ToLocationID, req.Quantity, moved); err != nil {
+			return Result{}, err
+		}
+		return Result{Amount: moved, Method: method}, nil
+
+	case MethodFIFO:
+		rows, err := tx.QueryContext(ctx,
+			`SELECT id, quantity_remaining, unit_cost, remaining_value, layer_date
+			   FROM valuation_layers
+			  WHERE product_id = ? AND stock_location_id = ? AND quantity_remaining > 0
+			  ORDER BY layer_date, sequence_no`, req.ProductID, req.FromLocationID)
+		if err != nil {
+			return Result{}, fmt.Errorf("cannot read source layers for transfer: %w", err)
+		}
+		type srcLayer struct {
+			id        string
+			remaining int64
+			unitCost  int64
+			value     int64
+			layerDate string
+		}
+		var layers []srcLayer
+		for rows.Next() {
+			var l srcLayer
+			if err := rows.Scan(&l.id, &l.remaining, &l.unitCost, &l.value, &l.layerDate); err != nil {
+				rows.Close()
+				return Result{}, fmt.Errorf("cannot scan source layer: %w", err)
+			}
+			layers = append(layers, l)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return Result{}, err
+		}
+		rows.Close()
+
+		need := req.Quantity
+		var moved int64
+		for _, l := range layers {
+			if need == 0 {
+				break
+			}
+			take := need
+			if take > l.remaining {
+				take = l.remaining
+			}
+			allocCost := l.value
+			if take < l.remaining {
+				c, err := money.MulDiv(l.value, take, l.remaining)
+				if err != nil {
+					return Result{}, err
+				}
+				allocCost = c
+			}
+			// مصرف از لایهٔ مبدأ با تخصیص نوع transfer (مکان تخصیص = مبدأ).
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO valuation_allocations
+				 (id, layer_id, stock_location_id, business_event_id, source_document_id, source_document_type,
+				  product_id, quantity_allocated, unit_cost, total_cost, allocation_date, is_provisional,
+				  legacy_allocation_id, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)`,
+				ids.New("vla"), l.id, req.FromLocationID, req.EventID, req.SourceDocumentID, "transfer",
+				req.ProductID, take, l.unitCost, allocCost, req.FinancialDate, time.Now().UTC().UnixMilli(),
+			); err != nil {
+				return Result{}, fmt.Errorf("cannot insert transfer allocation: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE valuation_layers
+				    SET quantity_remaining = quantity_remaining - ?,
+				        remaining_value = remaining_value - ?,
+				        is_active = CASE WHEN quantity_remaining - ? = 0 THEN 0 ELSE is_active END
+				  WHERE id = ?`,
+				take, allocCost, take, l.id); err != nil {
+				return Result{}, fmt.Errorf("cannot update source layer for transfer: %w", err)
+			}
+			// لایهٔ مقصد با همان بهای واحد و همان تاریخ لایه (سن لایه حفظ می‌شود).
+			var seq int64
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM valuation_layers
+				  WHERE product_id = ? AND stock_location_id = ?`,
+				req.ProductID, req.ToLocationID).Scan(&seq); err != nil {
+				return Result{}, fmt.Errorf("cannot compute destination layer sequence: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO valuation_layers
+				 (id, product_id, stock_location_id, business_event_id, source_document_id, legacy_layer_id,
+				  quantity_in, quantity_remaining, unit_cost, total_cost, remaining_value, layer_date,
+				  sequence_no, is_active, created_at)
+				 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+				ids.New("vly"), req.ProductID, req.ToLocationID, req.EventID, req.SourceDocumentID,
+				take, take, l.unitCost, allocCost, allocCost, l.layerDate, seq,
+				time.Now().UTC().UnixMilli(),
+			); err != nil {
+				return Result{}, fmt.Errorf("cannot insert destination transfer layer: %w", err)
+			}
+			moved, err = money.AddInt64(moved, allocCost)
+			if err != nil {
+				return Result{}, err
+			}
+			need -= take
+		}
+		if need > 0 {
+			return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+				"موجودی لایه‌های مکان مبدأ برای انتقال کافی نیست")
+		}
+		return Result{Amount: moved, Method: method}, nil
+
+	default:
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"روش بهای تمام‌شده نامعتبر است", method)
+	}
+}
+
 // --- کسری موجودی (به تفکیک کالا + مکان) ---
 
 type shortfallResult struct {

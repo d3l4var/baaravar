@@ -24,7 +24,8 @@ const (
 	EventTypePurchaseReturned EventType = "purchase.returned"
 
 	// رویدادهای انبار
-	EventTypeStockAdjusted EventType = "stock.adjusted"
+	EventTypeStockAdjusted    EventType = "stock.adjusted"
+	EventTypeStockTransferred EventType = "stock.transferred"
 
 	// رویدادهای صندوق
 	EventTypeCashReceived EventType = "cash.received"
@@ -105,7 +106,7 @@ func (et EventType) IsValid() bool {
 	switch et {
 	case EventTypeSalePosted, EventTypeSaleReversed,
 		EventTypePurchasePosted, EventTypePurchaseReceived, EventTypePurchaseReturned,
-		EventTypeStockAdjusted,
+		EventTypeStockAdjusted, EventTypeStockTransferred,
 		EventTypeCashReceived, EventTypeCashPaid,
 		EventTypeCashTransfer, EventTypePOSSettlement,
 		EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
@@ -137,6 +138,8 @@ func (et EventType) AllowedEffects() []string {
 		return []string{"purchase_return", "stock_issue", "reverse_cost_layer"}
 	case EventTypeStockAdjusted:
 		return []string{"stock_movement", "journal_entry"}
+	case EventTypeStockTransferred:
+		return []string{"stock_movement", "cost_transfer"}
 	case EventTypeCashReceived:
 		return []string{"cash_transaction", "receivable_allocation", "journal_entry"}
 	case EventTypeCashTransfer, EventTypePOSSettlement:

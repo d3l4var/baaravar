@@ -42,6 +42,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/settings"
 	"github.com/d3l4var/baaravar/internal/stockadj"
 	"github.com/d3l4var/baaravar/internal/stocktake"
+	"github.com/d3l4var/baaravar/internal/stocktransfer"
 )
 
 // Server سرور API محلی
@@ -60,6 +61,7 @@ type Server struct {
 	bk        *backup.Service
 	exp       *expenses.Service
 	adj       *stockadj.Service
+	transfer  *stocktransfer.Service
 	take      *stocktake.Service
 	chq       *cheques.Service
 	alerts    *alerts.Service
@@ -88,6 +90,7 @@ func New(db *sql.DB) *Server {
 		bk:        backup.New(db, "api"),
 		exp:       expenses.New(db),
 		adj:       stockadj.New(db),
+		transfer:  stocktransfer.New(db),
 		take:      stocktake.New(db),
 		chq:       cheques.New(db),
 		alerts:    alerts.New(db),
@@ -256,6 +259,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/stocktakes/{id}/items", s.handleSetCount)
 	mux.HandleFunc("POST /api/stocktakes/{id}/post", s.handlePostStocktake)
 	mux.HandleFunc("POST /api/stock-adjustments", s.handleCreateAdjustment)
+	mux.HandleFunc("POST /api/stock-transfers", s.handleStockTransfer)
 
 	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
 	mux.HandleFunc("POST /api/expenses", s.handleCreateExpense)
@@ -713,6 +717,35 @@ type adjustmentPayload struct {
 	FinancialDate string `json:"financialDate"`
 	Reason        string `json:"reason"`
 	LocationID    string `json:"locationId"`
+}
+
+type stockTransferPayload struct {
+	ProductID      string `json:"productId"`
+	FromLocationID string `json:"fromLocationId"`
+	ToLocationID   string `json:"toLocationId"`
+	Quantity       int64  `json:"quantity"`
+	FinancialDate  string `json:"financialDate"`
+	Reason         string `json:"reason"`
+}
+
+func (s *Server) handleStockTransfer(w http.ResponseWriter, r *http.Request) {
+	var payload stockTransferPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.transfer.Transfer(r.Context(), stocktransfer.Request{
+		ProductID:      payload.ProductID,
+		FromLocationID: payload.FromLocationID,
+		ToLocationID:   payload.ToLocationID,
+		Quantity:       payload.Quantity,
+		FinancialDate:  payload.FinancialDate,
+		Reason:         payload.Reason,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
 }
 
 func (s *Server) handleCreateAdjustment(w http.ResponseWriter, r *http.Request) {

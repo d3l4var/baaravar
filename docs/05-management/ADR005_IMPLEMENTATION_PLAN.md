@@ -62,7 +62,7 @@
      quality's destination location exactly once (sellable → loc-main, defective →
      loc-quarantine, unsellable → write-off to 5401).
    - `internal/stockadj`: valuation and stock movement use the same location.
-   - Stock transfer document (new): paired immutable movements under one document, value moves
+   - ✅ Stock transfer document (`internal/stocktransfer`, `POST /api/stock-transfers`): paired immutable movements under one document, value moves
      at identical carrying value, no P&L/tax effect; FIFO partial layer transfers keep layer
      identity; MA transfers move exact proportional value and keep rounding remainders in the
      source location.
@@ -71,7 +71,7 @@
    - Negative stock: shortfalls and settlements scoped to (product, location); receipts settle
      only shortfalls of the receiving location.
 
-## Phase 3 — Reporting and reconciliation (✅ reporting + reconciliation done; transfer document pending)
+## Phase 3 — Reporting and reconciliation (✅ done including transfer document)
 
 1. `internal/reporting`: `StockOnHand` per location value; `BalanceSheet` 1301 must equal
    `sum(loc-main value + loc-quarantine value)` — `loc-waste` is never in 1301.

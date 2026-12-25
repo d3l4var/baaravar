@@ -19,7 +19,8 @@
 | شاخص | وضعیت شاخهٔ اصلاحات |
 |------|----------------------|
 | مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
-| Migrationها | ۵۹ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0071 است، اما شماره‌ها پیوسته نیستند |
+| Migrationها | ۶۰ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0072 است، اما شماره‌ها پیوسته نیستند |
+| Migration 0072 | نوع رویداد `stock.transferred` برای سند انتقال بین مکان‌ها (بدون سند حسابداری؛ ۱۳۰۱ بی‌تغییر) |
 | Migration 0071 | فاز ۲ ADR-005: ستون‌های برگشت (`returned_quantity`، `waste_returned_quantity`، `settled_returned_quantity`) در `valuation_shortfalls`؛ موتور costing از این پس فقط `valuation_*` مکان‌محور را می‌خواند/می‌نویسد |
 | Migration 0070 | فاز ۱ ADR-005: جدول‌های `valuation_layers/allocations/averages/shortfalls/settlements/pending/revaluations` مکان‌دار + `location_valuation_migration_report`؛ پرکردن با `costing.BackfillLocationValuation` و `scripts/backfill-location-valuation` |
 | Migration 0069 | کلید idempotency سطح ایجاد فاکتور خرید (`purchases.create_idempotency_key/create_request_hash`) — replay اتمیک خرید (یافتهٔ ۰۴/۲۳) |

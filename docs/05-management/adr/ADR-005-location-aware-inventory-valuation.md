@@ -1,8 +1,8 @@
 # ADR-005: Location-Aware Inventory Valuation
 
-- Status: **implemented for valuation and reporting (Phases 1–3): location-aware `valuation_*`
-  tables, engine, per-location reporting and reconciliation; remaining: stock-transfer document
-  with value transfer and a full dual-method R01–R25 matrix**
+- Status: **implemented (Phases 1–3 + transfer document): location-aware `valuation_*` tables,
+  engine, per-location reporting/reconciliation, stock transfers at carrying value; remaining:
+  full dual-method R01–R25 matrix and transfer UI**
 - Date: 2026-12-25
 - Scope: inventory valuation, costing, returns, transfers, stocktake, and GL account 1301
 - Decision owner: product owner; this ADR records the engineering proposal, not approval to release it.
