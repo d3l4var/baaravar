@@ -181,7 +181,6 @@ func TestCOST003ShortfallSettlement(t *testing.T) {
 	}
 }
 
-
 // COST-004: FIFO shortfalls settled by one receipt must receive cumulative
 // proportional value shares; per-row truncation must not leak value to stock.
 func TestCOST004MultipleShortfallsPreserveRoundingRemainder(t *testing.T) {
