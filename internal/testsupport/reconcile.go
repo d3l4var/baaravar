@@ -13,21 +13,21 @@ import (
 // InvariantReport خروجی عددی بررسی نامتغیرهای مالی برای شواهد قابل تکرار
 // (FINANCIAL_RECONCILIATION_GATE §Evidence required).
 type InvariantReport struct {
-	PostedJournals       int
-	UnbalancedJournals   int
-	DraftJournals        int
-	ReversedJournals     int
-	TrialDebit           int64
-	TrialCredit          int64
-	CashMismatches       int
-	CashLedgerMismatches int
-	ReceivableMismatches int
-	PayableMismatches    int
-	ChequeMismatches     int
-	StockQuantityDrift       int
+	PostedJournals            int
+	UnbalancedJournals        int
+	DraftJournals             int
+	ReversedJournals          int
+	TrialDebit                int64
+	TrialCredit               int64
+	CashMismatches            int
+	CashLedgerMismatches      int
+	ReceivableMismatches      int
+	PayableMismatches         int
+	ChequeMismatches          int
+	StockQuantityDrift        int
 	CostingQuantityMismatches int
 	StockValue                int64
-	InventoryGL          int64
+	InventoryGL               int64
 }
 
 // AssertInvariants نامتغیرهای پایهٔ یکپارچگی مالی را روی پایگاه تست بررسی
