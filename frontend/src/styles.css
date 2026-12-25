@@ -1047,3 +1047,41 @@ table .numpad-input {
   color: #0f766e;
   font-weight: 600;
 }
+
+
+/* Baaravar shared UI foundation — theme-aware semantic tokens */
+:root {
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;
+  --control-height:44px;--control-height-large:48px;
+  --radius-sm:8px;--radius-control:10px;--radius-card:14px;--radius-feature:16px;
+}
+:root[data-theme="light"]{color-scheme:light;--bg:#f2f5f3;--panel:#fff;--ink:#1c2b25;--muted:#617269;--line:#cbd6cf;--brand:#087f60;--brand-soft:#d9eee5;--ok:#087f60;--warn:#91620b;--bad:#b64038;--focus-ring:#8a5b12}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#101719;--panel:#192326;--ink:#edf4f0;--muted:#a7b5af;--line:#39494b;--brand:#9bcbb7;--brand-soft:#245b49;--ok:#79c6a2;--warn:#e0bd79;--bad:#e18b83;--focus-ring:#e0bd79}
+body{background:var(--bg);color:var(--ink)}
+.topbar,.panel,.card{background:var(--panel);border-color:var(--line)}
+.card.highlight{background:linear-gradient(180deg,var(--panel),var(--brand-soft))}
+.tab{min-height:var(--control-height);border-radius:var(--radius-control);padding:0 var(--space-3)}
+button,input,select,.file-btn,.chip,.check-chip,.help-bubble{min-height:var(--control-height);border-radius:var(--radius-control)}
+button{padding-inline:var(--space-4)}
+input,select{padding-inline:var(--space-3);background:var(--panel);color:var(--ink);border-color:var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.topbar-actions{display:flex;align-items:center;gap:var(--space-2)}
+.theme-toggle{white-space:nowrap;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+:root[data-theme="dark"] .tab:hover,:root[data-theme="dark"] .suggest li button:hover,:root[data-theme="dark"] .suggest li button:focus-visible{background:#2b393b}
+:root[data-theme="dark"] .tab.active{background:var(--brand-soft);border-color:var(--brand);color:#edf4f0}
+:root[data-theme="dark"] .total-row td,:root[data-theme="dark"] .detail-grid>div,:root[data-theme="dark"] .quick-customer,:root[data-theme="dark"] .dropzone,:root[data-theme="dark"] .page-help,:root[data-theme="dark"] .suggest-inline{background:#222e30;color:var(--ink);border-color:var(--line)}
+:root[data-theme="dark"] .modal,:root[data-theme="dark"] .suggest,:root[data-theme="dark"] .numpad,:root[data-theme="dark"] .suggest-item,:root[data-theme="dark"] table.inner{background:#192326;color:var(--ink);border-color:var(--line)}
+:root[data-theme="dark"] .suggest li button,:root[data-theme="dark"] .numpad button,:root[data-theme="dark"] .numpad-toggle,:root[data-theme="dark"] .file-btn,:root[data-theme="dark"] .chip,:root[data-theme="dark"] .check-chip,:root[data-theme="dark"] .help-bubble,:root[data-theme="dark"] .pcard{background:#222e30;color:var(--ink);border-color:var(--line)}
+:root[data-theme="dark"] .pcard-img{background:#2b393b;color:#9bcbb7}
+:root[data-theme="dark"] .pcard.active,:root[data-theme="dark"] .chip.active,:root[data-theme="dark"] .check-chip:has(input:checked){background:#245b49;color:#edf4f0;border-color:#9bcbb7}
+:root[data-theme="dark"] .alert.error,:root[data-theme="dark"] .badge.bad{background:#512d2b;color:#ffd7d2}
+:root[data-theme="dark"] .alert.ok,:root[data-theme="dark"] .badge.ok{background:#1e4938;color:#b8ebd0}
+:root[data-theme="dark"] .alert.warn,:root[data-theme="dark"] .badge.warn{background:#4b3c20;color:#f4d99e}
+:root[data-theme="dark"] tr.sub-row td{background:#222e30;color:var(--muted)}
+:root[data-theme="dark"] .invoice-head{border-color:var(--line)}
+:root[data-theme="dark"] .invoice-sign div{color:var(--muted);border-color:var(--line)}
+:root[data-theme="dark"] .draft-mark{border-color:var(--warn);color:var(--warn)}
+:root[data-theme="dark"] .page-help-title,:root[data-theme="dark"] .inline-label,:root[data-theme="dark"] .numpad-label{color:var(--muted)}
+@media(max-width:720px){.topbar-top{align-items:flex-start;flex-direction:column}.topbar-actions{width:100%;justify-content:space-between}.tabs{overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.tab{flex:0 0 auto}.content{padding:var(--space-3)}.row{flex-wrap:wrap}.row>input,.row>select{min-width:0;flex:1 1 140px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+@media print{:root{color-scheme:light}}
