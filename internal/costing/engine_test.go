@@ -380,16 +380,19 @@ func TestCOST008TransferIntoUnresolvedShortfallIsRejected(t *testing.T) {
 			})
 
 			transferEvent := recordEvent(t, db, "cost008:transfer:"+method, events.EventTypeStockTransferred, "stock_document", "cost008-transfer-"+method)
-			var transferErr error
-			testsupport.WithTx(t, db, func(tx *sql.Tx) error {
-				_, transferErr = e.Transfer(ctx, tx, costing.TransferRequest{
-					EventID: transferEvent, ProductID: productID,
-					FromLocationID: costing.LocationQuarantine, ToLocationID: costing.LocationMain,
-					FinancialDate: testsupport.FinancialDate, Quantity: 2,
-					SourceDocumentID: "cost008-transfer", SourceDocumentType: "stock_document",
-				})
-				return nil
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatalf("begin transfer transaction: %v", err)
+			}
+			_, transferErr := e.Transfer(ctx, tx, costing.TransferRequest{
+				EventID: transferEvent, ProductID: productID,
+				FromLocationID: costing.LocationQuarantine, ToLocationID: costing.LocationMain,
+				FinancialDate: testsupport.FinancialDate, Quantity: 2,
+				SourceDocumentID: "cost008-transfer", SourceDocumentType: "stock_document",
 			})
+			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+				t.Fatalf("rollback rejected transfer: %v", rollbackErr)
+			}
 			if transferErr == nil {
 				t.Fatal("transfer into a location with an unresolved shortfall must be rejected")
 			}
