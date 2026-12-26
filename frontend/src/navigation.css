@@ -15,7 +15,7 @@
   gap: clamp(10px, 1.5vw, 22px);
   min-height: 58px;
   opacity: 1;
-  transition: opacity .18s ease, transform .22s ease, max-height .22s ease;
+  transition: opacity .18s ease, transform .22s ease, max-height .22s ease, visibility .18s;
 }
 .nav-home,
 .nav-trigger {
@@ -76,6 +76,7 @@
   min-height: 0;
   overflow: hidden;
   opacity: 0;
+  visibility: hidden;
   transform: translateY(-7px);
   pointer-events: none;
 }

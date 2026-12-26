@@ -92,17 +92,47 @@ test('پنل Hover با خروج نشانگر جمع می‌شود', async ({ pa
   await expect(nav.locator('.nav-expanded-panel')).toHaveCount(0)
 })
 
-test('ناوبری با لمس/کلیک باز می‌ماند و با Escape بسته می‌شود', async ({ page }) => {
+test('ناوبری با لمس واقعی باز می‌ماند و با Escape بسته می‌شود', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 1024, height: 768 },
+    hasTouch: true,
+    isMobile: true,
+  })
+  const page = await context.newPage()
+  try {
+    await page.goto('/')
+    const nav = page.locator('nav.app-nav')
+    await nav.getByRole('button', { name: /مالی/ }).tap()
+    const panel = nav.locator('.nav-expanded-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('button', { name: /صندوق و بانک/ })).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(nav.locator('.nav-rail')).not.toHaveClass(/is-hidden/)
+  } finally {
+    await context.close()
+  }
+})
+
+test('فعال‌سازی ناوبری با صفحه‌کلید فوکوس را به مقصدهای گروه منتقل می‌کند', async ({ page }) => {
   await page.goto('/')
   const nav = page.locator('nav.app-nav')
-  await nav.getByRole('button', { name: /مالی/ }).click()
-  const panel = nav.locator('.nav-expanded-panel')
-  await expect(panel).toBeVisible()
-  await expect(panel.getByRole('button', { name: /صندوق و بانک/ })).toBeVisible()
+  const analysis = nav.getByRole('button', { name: /تحلیل/ })
+  await analysis.focus()
+  await page.keyboard.press('Enter')
+  const firstDestination = nav.locator('.nav-menu-item').first()
+  await expect(firstDestination).toBeFocused()
+  await expect(firstDestination).toContainText('گزارش‌ها')
+})
 
-  await page.keyboard.press('Escape')
-  await expect(panel).toHaveCount(0)
-  await expect(nav.locator('.nav-rail')).not.toHaveClass(/is-hidden/)
+test('کلیک بیرون از ناوبری پنل ثابت‌شده را می‌بندد', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  await nav.getByRole('button', { name: /مدیریت/ }).click()
+  await expect(nav.locator('.nav-expanded-panel')).toBeVisible()
+  await page.locator('.content').click({ position: { x: 8, y: 8 } })
+  await expect(nav.locator('.nav-expanded-panel')).toHaveCount(0)
 })
 
 test('پنل افقی در اندازه‌های دسکتاپ و تبلت داخل viewport باقی می‌ماند', async ({ page }) => {

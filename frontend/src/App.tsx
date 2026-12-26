@@ -79,6 +79,12 @@ export default function App() {
   const navRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
+    if (openGroup && pinnedGroup) {
+      navRef.current?.querySelector<HTMLButtonElement>('.nav-menu-item')?.focus()
+    }
+  }, [openGroup, pinnedGroup])
+
+  useEffect(() => {
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (navRef.current && !navRef.current.contains(event.target as Node)) {
         setOpenGroup(null)
@@ -211,9 +217,6 @@ export default function App() {
                   aria-controls="expanded-navigation-panel"
                   onPointerEnter={(event) => {
                     if (event.pointerType === 'mouse' && !pinnedGroup) setOpenGroup(group.id)
-                  }}
-                  onFocus={() => {
-                    if (!pinnedGroup) setOpenGroup(group.id)
                   }}
                   onClick={() => {
                     if (openGroup === group.id && pinnedGroup) {
