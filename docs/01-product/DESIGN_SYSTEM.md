@@ -166,6 +166,8 @@ A warm mineral accent communicates progress and confirmation without turning the
 - **Exception-first list:** shortages, overdue cheques, negative balances and failed imports surface as a short prioritized queue with a direct resolution action.
 - **Progressive disclosure:** secondary metadata, audit details and historical breakdowns open in a detail panel or tab; do not crowd the primary workflow.
 - **Touch geometry:** 44px minimum interactive targets; 48px for scanner entry and primary POS actions. Keep 8px minimum separation between adjacent high-frequency actions.
+- **Contrast contract:** normal text and interactive labels target WCAG 2.2 AA (4.5:1); large text and non-text focus indicators must meet their applicable contrast requirements. Primary button foreground is theme-aware (`--on-brand`) rather than hard-coded, so the light theme remains legible on its darker green accent.
+- **Responsive navigation:** grouped menus must remain fully visible and keyboard-operable at 1024px and wider. Do not solve a fit problem by clipping dropdowns inside a horizontally scrolling navigation rail.
 
 ### Module-specific composition and interaction contract
 
