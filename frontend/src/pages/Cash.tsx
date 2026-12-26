@@ -338,7 +338,7 @@ export default function Cash() {
         ]}
         note="حساب دارای مانده یا سابقه تراکنش حذف نمی‌شود؛ فقط غیرفعال می‌شود."
       />
-      <section className="panel">
+      <section className="panel cash-account-ledger">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>صندوق و بانک</h2>
           <button
@@ -570,7 +570,7 @@ export default function Cash() {
         {accMessage && <div className="alert ok">{accMessage}</div>}
       </section>
 
-      <section className="panel">
+      <section className="panel cash-entry-panel">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>{mode === 'receipt' ? 'ثبت دریافت' : 'ثبت پرداخت'}</h2>
           <button className="primary" type="submit" form="cash-move-form" disabled={busy}>
@@ -647,7 +647,7 @@ export default function Cash() {
         </p>
       </section>
 
-      <section className="panel">
+      <section className="panel cash-transfer-panel">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>انتقال و تسویه کارت‌خوان</h2>
           <button className="primary" type="submit" form="cash-transfer-form" disabled={busy}>
@@ -729,7 +729,7 @@ export default function Cash() {
         </p>
       </section>
 
-      <section className="panel">
+      <section className="panel cash-reconciliation-panel">
         <h2>مغایرت‌گیری بانکی</h2>
         <p className="muted">
           ردیف‌های صورت‌حساب بانک را به شکل «تاریخ,مبلغ,شرح» (هر ردیف یک خط؛ واریز مثبت، برداشت منفی)
