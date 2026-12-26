@@ -1149,7 +1149,7 @@ select, .amount-input, .numpad-input {
   --bg: #f0f3f0;
   --panel: #fbfcfa;
   --ink: #192720;
-  --muted: #64736b;
+  --muted: #5d6b63;
   --line: #d7dfd9;
   --brand: #17684f;
   --on-brand: #ffffff;
@@ -1270,7 +1270,7 @@ button.primary {
 input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea {
   background: var(--surface-inset); color: var(--ink); border: 1px solid var(--line);
 }
-input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 :where(button,input,select,textarea):focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
