@@ -90,8 +90,8 @@ export default function Expenses() {
         ]}
       />
       <section className="panel">
-        <h2>ثبت هزینه</h2>
-        <form onSubmit={submit} className="stack">
+        <div className="section-heading"><h2>ثبت هزینه</h2><button className="primary" type="submit" form="expense-create-form" disabled={busy}>{busy ? 'در حال ثبت…' : 'ثبت هزینه'}</button></div>
+        <form id="expense-create-form" onSubmit={submit} className="stack">
           <div className="row">
             <label>
               نوع هزینه:{' '}
@@ -131,9 +131,6 @@ export default function Expenses() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
-            <button className="primary" type="submit" disabled={busy}>
-              {busy ? 'در حال ثبت…' : 'ثبت هزینه'}
-            </button>
           </div>
         </form>
         {error && <div className="alert error">{error}</div>}

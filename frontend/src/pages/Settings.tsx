@@ -28,6 +28,7 @@ export default function Settings() {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState('ui')
 
   // پشتیبان‌ها
   const [backups, setBackups] = useState<BackupInfo[]>([])
@@ -156,184 +157,111 @@ export default function Settings() {
     ;(acc[s.category] ??= []).push(s)
     return acc
   }, {})
+  const settingTabs = [
+    { id: 'general', label: 'فروشگاه' }, { id: 'financial', label: 'مالی' },
+    { id: 'tax', label: 'مالیات' }, { id: 'ui', label: 'رابط کاربری' },
+    { id: 'barcode', label: 'بارکد' }, { id: 'backup', label: 'پشتیبان‌گیری' },
+    { id: 'periods', label: 'دوره مالی' },
+  ]
+  const editableSystemKeys = new Set([
+    'ui/calendar', 'ui/language', 'ui/currency_display',
+    'backup/auto_enabled', 'backup/interval_hours', 'backup/max_versions',
+    'general/shop_name', 'general/shop_phone', 'general/shop_address',
+  ])
+  const visibleRows = grouped[activeTab] ?? []
 
   return (
     <div className="stack settings-page">
-      <PageHelp
-        title="تنظیمات"
-        steps={[
-      "اطلاعات فروشگاه (نام، تلفن، نشانی) روی سربرگ فاکتورهای چاپی می‌آید.",
-      "مالیات را می‌توانید فعال/غیرفعال و نرخ آن را تعیین کنید؛ در جمع سبد فروش اعمال می‌شود.",
-      "پشتیبان‌گیری خودکار را فعال کنید و بازهٔ آن را تنظیم کنید.",
-      "دورهٔ مالی جاری اینجا نمایش داده می‌شود و بستن دوره از همین صفحه انجام می‌شود.",
-        ]}
-        note="پیش از بستن دوره، همهٔ اسناد باید متوازن و بدون کسری موقت باشند."
-      />
-      <section className="panel">
-        <h2>پشتیبان‌گیری</h2>
-        <div className="row" style={{ marginBottom: 10 }}>
-          <button className="primary" disabled={backupBusy} onClick={createBackup}>
-            {backupBusy ? 'در حال پشتیبان‌گیری…' : 'پشتیبان‌گیری اکنون'}
-          </button>
-          <span className="muted">
-            پشتیبان‌گیری خودکار بر اساس تنظیمات «پشتیبان‌گیری» انجام می‌شود.
-          </span>
-        </div>
-        {backupError && <div className="alert error">{backupError}</div>}
-        {backupMessage && <div className="alert ok">{backupMessage}</div>}
-        {backups.length === 0 ? (
-          <p className="muted">هنوز پشتیبانی ساخته نشده است.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>فایل</th>
-                <th>تاریخ</th>
-                <th>حجم</th>
-              </tr>
-            </thead>
-            <tbody>
-              {backups.map((b) => (
-                <tr key={b.path}>
-                  <td>{b.path}</td>
-                  <td>{b.createdAt.slice(0, 19).replace('T', ' ')}</td>
-                  <td>{humanSize(b.sizeBytes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      <section className="panel">
-        <h2>دوره‌های مالی</h2>
-        {periodError && <div className="alert error">{periodError}</div>}
-        {periodMessage && <div className="alert ok">{periodMessage}</div>}
-        {periods.length === 0 ? (
-          <p className="muted">دوره‌ای ثبت نشده است.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>دوره</th>
-                <th>از</th>
-                <th>تا</th>
-                <th>وضعیت</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {periods.map((p) => (
-                <tr key={p.id}>
-                  <td>
-                    {p.name}
-                    {p.isCurrent && <span className="badge ok" style={{ marginInlineStart: 6 }}>جاری</span>}
-                  </td>
-                  <td title={p.startDate}>{gregorianToJalali(p.startDate)}</td>
-                  <td title={p.endDate}>{gregorianToJalali(p.endDate)}</td>
-                  <td>
-                    <span className={p.status === 'open' ? 'badge ok' : 'badge warn'}>
-                      {p.status === 'open' ? 'باز' : 'بسته'}
-                    </span>
-                  </td>
-                  <td>
-                    {p.status === 'open' ? (
-                      <button
-                        className="ghost"
-                        disabled={periodBusy === p.id}
-                        onClick={() => closePeriod(p)}
-                      >
-                        {periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}
-                      </button>
-                    ) : (
-                      <button
-                        className="ghost"
-                        disabled={periodBusy === p.id}
-                        onClick={() => reopenPeriod(p)}
-                      >
-                        {periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <p className="muted">
-          بستن دوره سند اختتامیه می‌زند و سود/زیان را به حساب سود انباشته منتقل می‌کند؛
-          تا تعیین تکلیف ارزش‌گذاری معلق مجاز نیست.
-        </p>
-      </section>
-
-      {error && <div className="alert error">{error}</div>}
-      {message && <div className="alert ok">{message}</div>}
-      {Object.entries(grouped).map(([category, items]) => (
-        <section className="panel" key={category}>
-          <h2>{CATEGORY_LABEL[category] ?? category}</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>تنظیم</th>
-                <th>مقدار</th>
-                <th>نوع</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((s) => {
-                const id = `${s.category}/${s.key}`
-                const value = draft[id] ?? s.value
-                const changed = value !== s.value
-                return (
-                  <tr key={id}>
-                    <td>
-                      {KEY_LABEL[s.key] ?? s.key}
-                      {s.description && <div className="muted">{s.description}</div>}
-                    </td>
-                    <td>
-                      {s.valueType === 'bool' ? (
-                        <select
-                          value={value}
-                          onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}
-                        >
-                          <option value="1">فعال</option>
-                          <option value="0">غیرفعال</option>
-                        </select>
-                      ) : s.category === 'ui' && s.key === 'currency_display' ? (
-                        <select
-                          aria-label="واحد نمایش مبالغ"
-                          value={value}
-                          onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}
-                        >
-                          <option value="rial">ریال</option>
-                          <option value="toman">تومان</option>
-                        </select>
-                      ) : (
-                        <input
-                          value={value}
-                          onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}
-                        />
-                      )}
-                    </td>
-                    <td className="muted">{s.valueType}</td>
-                    <td>
-                      <button
-                        className={changed ? 'primary' : 'ghost'}
-                        disabled={!changed || busyKey === id}
-                        onClick={() => save(s)}
-                      >
-                        {busyKey === id ? 'در حال ذخیره…' : 'ذخیره'}
-                      </button>
-                    </td>
-                  </tr>
-                )
+      <PageHelp title="تنظیمات" steps={[
+        "تنظیمات بر اساس موضوع در زبانه‌های جداگانه دسته‌بندی شده‌اند.",
+        "برای هر مورد، مقدار را از انتخابگر یا ورودی مشخص و همان مورد را ذخیره کنید.",
+        "واحد پول پایه به دلیل حفاظت از یکپارچگی اسناد مالی قابل تغییر نیست؛ واحد نمایش ریال/تومان مستقل است.",
+        "پشتیبان‌گیری و دوره‌های مالی در زبانه‌های مستقل قرار دارند.",
+      ]} note="پیش از بستن دوره، همهٔ اسناد باید متوازن و بدون کسری موقت باشند." />
+      <div className="settings-tabs" role="tablist" aria-label="دسته‌بندی تنظیمات">
+        {settingTabs.map((item) => <button key={item.id} type="button" role="tab"
+          id={`settings-tab-${item.id}`} aria-selected={activeTab === item.id}
+          aria-controls="settings-tab-panel" className={activeTab === item.id ? 'settings-tab active' : 'settings-tab'}
+          onClick={() => setActiveTab(item.id)}>{item.label}</button>)}
+      </div>
+      <section id="settings-tab-panel" className="panel settings-tab-panel" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`}>
+        {activeTab === 'periods' ? <>
+          <h2>دوره‌های مالی</h2>
+          {periodError && <div className="alert error">{periodError}</div>}
+          {periodMessage && <div className="alert ok">{periodMessage}</div>}
+          {periods.length === 0 ? <p className="muted">دوره‌ای ثبت نشده است.</p> : (
+            <table><thead><tr><th>دوره</th><th>از</th><th>تا</th><th>وضعیت</th><th></th></tr></thead>
+              <tbody>{periods.map((p) => <tr key={p.id}>
+                <td>{p.name}{p.isCurrent && <span className="badge ok" style={{ marginInlineStart: 6 }}>جاری</span>}</td>
+                <td title={p.startDate}>{gregorianToJalali(p.startDate)}</td><td title={p.endDate}>{gregorianToJalali(p.endDate)}</td>
+                <td><span className={p.status === 'open' ? 'badge ok' : 'badge warn'}>{p.status === 'open' ? 'باز' : 'بسته'}</span></td>
+                <td>{p.status === 'open' ? <button className="ghost" disabled={periodBusy === p.id} onClick={() => closePeriod(p)}>{periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}</button> :
+                  <button className="ghost" disabled={periodBusy === p.id} onClick={() => reopenPeriod(p)}>{periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}</button>}</td>
+              </tr>)}</tbody>
+            </table>
+          )}
+          <p className="muted">بستن دوره سند اختتامیه می‌زند و سود/زیان را به حساب سود انباشته منتقل می‌کند؛ تا تعیین تکلیف ارزش‌گذاری معلق مجاز نیست.</p>
+        </> : activeTab === 'backup' ? <>
+          <div className="section-heading"><h2>پشتیبان‌گیری</h2>
+            <button className="primary" disabled={backupBusy} onClick={createBackup}>{backupBusy ? 'در حال پشتیبان‌گیری…' : 'پشتیبان‌گیری اکنون'}</button>
+          </div>
+          <p className="muted">پشتیبان‌گیری خودکار بر اساس تنظیمات همین زبانه انجام می‌شود.</p>
+          {backupError && <div className="alert error">{backupError}</div>}
+          {backupMessage && <div className="alert ok">{backupMessage}</div>}
+          {backups.length === 0 ? <p className="muted">هنوز پشتیبانی ساخته نشده است.</p> : (
+            <table><thead><tr><th>فایل</th><th>تاریخ</th><th>حجم</th></tr></thead>
+              <tbody>{backups.map((b) => <tr key={b.path}><td>{b.path}</td><td>{b.createdAt.slice(0, 19).replace('T', ' ')}</td><td>{humanSize(b.sizeBytes)}</td></tr>)}</tbody>
+            </table>
+          )}
+        </> : <>
+          <h2>{CATEGORY_LABEL[activeTab] ?? 'تنظیمات'}</h2>
+          {activeTab === 'ui' && <p className="muted">رابط فعلی فارسی و تقویم عملیاتی شمسی است. گزینه‌های جایگزین تا پشتیبانی کامل در موتور تاریخ و ترجمه غیرفعال‌اند.</p>}
+          {error && <div className="alert error">{error}</div>}{message && <div className="alert ok">{message}</div>}
+          {visibleRows.length === 0 ? <p className="muted">تنظیمی در این دسته وجود ندارد.</p> : (
+            <div className="settings-fields">
+              {visibleRows.map((s) => {
+                const id = `${s.category}/${s.key}`, value = draft[id] ?? s.value
+                const changed = value !== s.value, canEdit = !s.isSystem || editableSystemKeys.has(id)
+                let control
+                if (id === 'general/currency') control = <select aria-label="واحد پول پایه" value={value} disabled><option value="RIAL">ریال (RIAL)</option></select>
+                else if (id === 'ui/calendar') control = <select aria-label="تقویم نمایش" value={value} disabled><option value="jalali">هجری شمسی</option></select>
+                else if (id === 'ui/language') control = <select aria-label="زبان رابط کاربری" value={value} disabled><option value="fa">فارسی</option></select>
+                else if (id === 'ui/currency_display') control = <select aria-label="واحد نمایش مبالغ" value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}><option value="rial">ریال</option><option value="toman">تومان</option></select>
+                else if (s.valueType === 'bool') control = <select aria-label={KEY_LABEL[s.key] ?? s.key} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}><option value="1">فعال</option><option value="0">غیرفعال</option></select>
+                else if (s.valueType === 'int') control = <input aria-label={KEY_LABEL[s.key] ?? s.key} type="number" min="1" max={s.key === 'interval_hours' ? 720 : 1000} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />
+                else control = <input aria-label={KEY_LABEL[s.key] ?? s.key} value={value} disabled={!canEdit} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />
+                return <div className="setting-field" key={id}>
+                  <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>
+                    {s.description && <span className="muted">{s.description}</span>}
+                    {!canEdit && <span className="muted">این مقدار سیستمی و محافظت‌شده است.</span>}
+                    {(id === 'ui/calendar' || id === 'ui/language') && <span className="muted">گزینه‌های دیگر هنوز در کل برنامه پشتیبانی نمی‌شوند.</span>}
+                  </div>
+                  <div className="setting-field-control">{control}
+                    <button className={changed ? 'primary' : 'ghost'} disabled={!canEdit || !changed || busyKey === id} onClick={() => save(s)}>{busyKey === id ? 'در حال ذخیره…' : 'ذخیره'}</button>
+                  </div>
+                </div>
               })}
-            </tbody>
-          </table>
-        </section>
-      ))}
+            </div>
+          )}
+        </>}
+      </section>
+      {activeTab === 'backup' && visibleRows.length > 0 && <section className="panel">
+        <h2>تنظیمات پشتیبان‌گیری</h2><div className="settings-fields">
+          {visibleRows.map((s) => {
+            const id = `${s.category}/${s.key}`, value = draft[id] ?? s.value, changed = value !== s.value
+            return <div className="setting-field" key={id}>
+              <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>{s.description && <span className="muted">{s.description}</span>}</div>
+              <div className="setting-field-control">
+                {s.valueType === 'bool' ? <select aria-label={KEY_LABEL[s.key] ?? s.key} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}><option value="1">فعال</option><option value="0">غیرفعال</option></select> :
+                  <input aria-label={KEY_LABEL[s.key] ?? s.key} type="number" min="1" max={s.key === 'interval_hours' ? 720 : 1000} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />}
+                <button className={changed ? 'primary' : 'ghost'} disabled={!changed || busyKey === id} onClick={() => save(s)}>{busyKey === id ? 'در حال ذخیره…' : 'ذخیره'}</button>
+              </div>
+            </div>
+          })}
+        </div>
+      </section>}
       {rows.length === 0 && !error && <p className="muted">تنظیمی یافت نشد.</p>}
     </div>
   )
+}
 }

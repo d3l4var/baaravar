@@ -61,35 +61,37 @@ test('صفحه اصلی رندر می‌شود و ناوبری کامل است',
   await expect(page.locator('.today')).toContainText('۱۴')
 })
 
-test('ناوبری افقی در حالت Hover و انتخاب گروه، پنل درون‌ناوی نشان می‌دهد', async ({ page }) => {
+test('کلیک گروه، مقصد اصلی را باز و تمام عرض ناوبار را به زیرگروه‌ها اختصاص می‌دهد', async ({ page }) => {
   await page.goto('/')
   const nav = page.locator('nav.app-nav')
-  const inventory = nav.getByRole('button', { name: /کالا و انبار/ })
-  await inventory.hover()
+  const railBox = await nav.locator('.nav-rail').boundingBox()
+  await nav.getByRole('button', { name: /عملیات/ }).click()
   const panel = nav.locator('.nav-expanded-panel')
   await expect(panel).toBeVisible()
-  await expect(panel).toContainText('کالاها و انبار')
-  await expect(nav.locator('.nav-rail')).toHaveClass(/is-hidden/)
-  await expect(nav.locator('details')).toHaveCount(0)
-
-  const operations = nav.getByRole('button', { name: /عملیات/ })
-  await nav.getByRole('button', { name: /بستن ناوبری/ }).click()
-  await operations.hover()
   await expect(panel).toContainText('فروش')
-  await expect(panel).not.toContainText('کالاها و انبار')
-
-  await panel.getByRole('button', { name: /فروش/ }).click()
   await expect(page).toHaveURL(/#sales$/)
+  await expect(nav.locator('.nav-rail')).toHaveClass(/is-hidden/)
+  const panelBox = await panel.boundingBox()
+  expect(panelBox).not.toBeNull()
+  expect(railBox).not.toBeNull()
+  expect(Math.abs(panelBox!.height - railBox!.height)).toBeLessThanOrEqual(1)
+  expect(panelBox!.width).toBeCloseTo(railBox!.width, 0)
+  await expect(panel.getByRole('button', { name: /خرید/ })).toBeVisible()
+  await panel.getByRole('button', { name: /خرید/ }).click()
+  await expect(page).toHaveURL(/#purchases$/)
   await expect(panel).toHaveCount(0)
 })
 
-test('پنل Hover با خروج نشانگر جمع می‌شود', async ({ page }) => {
+test('خروج نشانگر ناوبری را نمی‌بندد؛ بستن فقط با فرمان صریح انجام می‌شود', async ({ page }) => {
   await page.goto('/')
   const nav = page.locator('nav.app-nav')
-  await nav.getByRole('button', { name: /تحلیل/ }).hover()
-  await expect(nav.locator('.nav-expanded-panel')).toBeVisible()
+  await nav.getByRole('button', { name: /تحلیل/ }).click()
+  const panel = nav.locator('.nav-expanded-panel')
+  await expect(panel).toBeVisible()
   await page.mouse.move(4, 4)
-  await expect(nav.locator('.nav-expanded-panel')).toHaveCount(0)
+  await expect(panel).toBeVisible()
+  await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
+  await expect(panel).toHaveCount(0)
 })
 
 test('ناوبری با لمس واقعی باز می‌ماند و با Escape بسته می‌شود', async ({ browser }) => {
@@ -355,8 +357,9 @@ test('دوره مالی در تنظیمات دیده می‌شود و قابل �
   await page.goto('/')
   await navigateTo(page, 'تنظیمات')
 
-  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'دوره‌های مالی' })
-  await expect(panel).toBeVisible()
+  await page.getByRole('tab', { name: 'دوره مالی' }).click()
+  const panel = page.locator('section.settings-tab-panel')
+  await expect(panel).toContainText('دوره‌های مالی')
   await expect(panel.locator('table tbody tr').first()).toBeVisible()
   await expect(panel.getByRole('button', { name: 'بستن دوره' })).toBeVisible()
 })
@@ -365,8 +368,9 @@ test('پشتیبان‌گیری از رابط کاربری', async ({ page }) =>
   await page.goto('/')
   await navigateTo(page, 'تنظیمات')
 
-  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'پشتیبان‌گیری' }).first()
-  await expect(panel).toBeVisible()
+  await page.getByRole('tab', { name: 'پشتیبان‌گیری' }).click()
+  const panel = page.locator('section.settings-tab-panel')
+  await expect(panel).toContainText('پشتیبان‌گیری')
 
   await panel.getByRole('button', { name: 'پشتیبان‌گیری اکنون' }).click()
   await expect(panel.locator('.alert.ok')).toContainText('پشتیبان ساخته شد')
@@ -1563,4 +1567,19 @@ test('تخفیف کل فاکتور فروش در جمع نمایشی اعمال 
   await totals.locator('.numpad-field', { hasText: 'تخفیف کل فاکتور' }).locator('input').fill('10000')
   await expect(totals).toContainText('مبلغ کالا پس از تخفیف کل')
   await expect(totals).toContainText('مبلغ کل')
+})
+
+
+test('تنظیمات رابط کاربری کنترل‌های معنادار و محدودیت‌های واقعی را نشان می‌دهد', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'تنظیمات')
+  await page.getByRole('tab', { name: 'رابط کاربری' }).click()
+  await expect(page.getByLabel('واحد پول پایه')).toBeDisabled()
+  await expect(page.getByLabel('تقویم نمایش')).toBeDisabled()
+  await expect(page.getByLabel('زبان رابط کاربری')).toBeDisabled()
+  const display = page.getByLabel('واحد نمایش مبالغ')
+  await display.selectOption('toman')
+  const field = page.locator('.setting-field').filter({ has: display })
+  await field.getByRole('button', { name: 'ذخیره' }).click()
+  await expect(field.getByRole('button', { name: 'ذخیره' })).toBeDisabled()
 })

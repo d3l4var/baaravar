@@ -730,12 +730,12 @@ export default function Cash() {
       </section>
 
       <section className="panel cash-reconciliation-panel">
-        <h2>مغایرت‌گیری بانکی</h2>
+        <div className="section-heading"><h2>مغایرت‌گیری بانکی</h2><button className="primary" type="submit" form="bank-reconciliation-form" disabled={recBusy}>{recBusy ? 'در حال تطبیق…' : 'تطبیق صورت‌حساب'}</button></div>
         <p className="muted">
           ردیف‌های صورت‌حساب بانک را به شکل «تاریخ,مبلغ,شرح» (هر ردیف یک خط؛ واریز مثبت، برداشت منفی)
           وارد کنید. تطبیق فقط‌خواندنی است و سندی نمی‌سازد.
         </p>
-        <form onSubmit={submitReconcile} className="stack">
+        <form id="bank-reconciliation-form" onSubmit={submitReconcile} className="stack">
           <div className="row">
             <label className="inline-label">
               حساب
@@ -781,11 +781,6 @@ export default function Cash() {
             dir="ltr"
           />
           {recError && <div className="alert error">{recError}</div>}
-          <div className="row">
-            <button className="primary" type="submit" disabled={recBusy}>
-              {recBusy ? 'در حال تطبیق…' : 'تطبیق صورت‌حساب'}
-            </button>
-          </div>
         </form>
         {recResult && (
           <div className="stack" style={{ marginTop: 12 }}>
