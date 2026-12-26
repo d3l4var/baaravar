@@ -73,6 +73,7 @@ test('ناوبری افقی در حالت Hover و انتخاب گروه، پن�
   await expect(nav.locator('details')).toHaveCount(0)
 
   const operations = nav.getByRole('button', { name: /عملیات/ })
+  await nav.getByRole('button', { name: /بستن ناوبری/ }).click()
   await operations.hover()
   await expect(panel).toContainText('فروش')
   await expect(panel).not.toContainText('فهرست کالاها و انبار')
@@ -80,6 +81,15 @@ test('ناوبری افقی در حالت Hover و انتخاب گروه، پن�
   await panel.getByRole('button', { name: /فروش/ }).click()
   await expect(page).toHaveURL(/#sales$/)
   await expect(panel).toHaveCount(0)
+})
+
+test('پنل Hover با خروج نشانگر جمع می‌شود', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  await nav.getByRole('button', { name: /تحلیل/ }).hover()
+  await expect(nav.locator('.nav-expanded-panel')).toBeVisible()
+  await page.mouse.move(4, 4)
+  await expect(nav.locator('.nav-expanded-panel')).toHaveCount(0)
 })
 
 test('ناوبری با لمس/کلیک باز می‌ماند و با Escape بسته می‌شود', async ({ page }) => {
@@ -1243,19 +1253,19 @@ test('کنترل‌های متنی هندسهٔ مشترک دارند و چک‌
 
 test('صفحه از URL باز می‌شود و پیمایش مرورگر وضعیت ناوبری را بازیابی می‌کند', async ({ page }) => {
   await page.goto('/#products')
-  await expect(page.locator('details.nav-group.active > summary', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('button.nav-trigger.active', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: /فهرست کالاها/ })).toBeVisible()
 
   await navigateTo(page, 'فروش')
   await expect(page).toHaveURL(/#sales$/)
-  await expect(page.locator('details.nav-group.active > summary', { hasText: 'عملیات' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('button.nav-trigger.active', { hasText: 'عملیات' })).toHaveAttribute('aria-current', 'page')
 
   await page.goBack()
   await expect(page).toHaveURL(/#products$/)
-  await expect(page.locator('details.nav-group.active > summary', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('button.nav-trigger.active', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
 
   await page.reload()
-  await expect(page.locator('details.nav-group.active > summary', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('button.nav-trigger.active', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
 })
 
 test('چیدمان داشبورد و صندوق فروش در اندازه‌های تبلت بزرگ و مینی‌لپ‌تاپ از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
