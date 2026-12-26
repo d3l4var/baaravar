@@ -144,7 +144,7 @@ export default function App() {
           ].map((group) => {
             const active = group.ids.includes(tab)
             return (
-              <details className={active ? 'nav-group active' : 'nav-group'} key={group.label}>
+              <details name="primary-navigation" className={active ? 'nav-group active' : 'nav-group'} key={group.label}>
                 <summary aria-current={active ? 'page' : undefined}>
                   {group.label}<span className="nav-chevron" aria-hidden="true">⌄</span>
                 </summary>
