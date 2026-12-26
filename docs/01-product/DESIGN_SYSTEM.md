@@ -33,7 +33,7 @@ All controls in the same row must share a common baseline and height. Labels ali
 
 ## Responsive and touch rules
 - Minimum interactive target: 44 × 44 CSS px. Increase to 48 px for primary high-frequency actions where space allows.
-- Do not rely on hover for any action or information.
+- Hover may preview navigation groups on pointer-capable desktop devices. Every destination and action must also remain available through click/tap and keyboard; hover must never be the only way to reach a function.
 - Keep primary actions in predictable locations; destructive actions require explicit confirmation and visual separation.
 - At the supported minimum width (1024 CSS px), reflow constrained multi-column forms deliberately and keep dense tables inside their own scrollable region rather than clipping columns. Viewports below 1024 px are out of scope.
 - Avoid page-level horizontal overflow. Local horizontal scrolling is allowed only for genuinely tabular data.
@@ -116,7 +116,7 @@ The theme toggle changes semantic token values only. It must not change componen
 4. Dark and light themes preserve the same layout and component dimensions.
 5. Text contrast meets WCAG 2.2 AA in both themes, verified by automated and manual checks.
 6. Keyboard focus is visible; touch targets are at least 44 × 44 px.
-7. No hover-only affordances; error, empty, loading, disabled and destructive states are defined.
+7. Hover is progressive disclosure only; the same navigation is available through click/tap and keyboard, with visible focus. Error, empty, loading, disabled and destructive states are defined.
 8. RTL text and embedded LTR identifiers render without bidi layout defects.
 9. POS scan, ambiguous search, cart clearing, quantity editing and settlement are covered by interaction tests.
 10. Responsive screenshots are reviewed at 1366×768, 1280×720, 1024×768 and 1024×600; visual regression diffs are reviewed rather than blindly accepted.
@@ -152,7 +152,7 @@ A warm mineral accent communicates progress and confirmation without turning the
 
 - The top bar is a compact command/navigation rail, not a row of twelve peer tabs.
 - Primary groups: Desk; Operations (Sales, Purchases, Invoices); Inventory (Products, Stocktake); Finance (Cash & Bank, Contacts, Expenses, Cheques); Analysis (Reports); Management (Settings).
-- The current group and current destination must both be explicit. A dropdown is opened by click/tap and keyboard, never hover alone.
+- The current group and current destination must both be explicit. A selected group expands inline inside the navigation rail: mouse hover previews it; click/tap or keyboard activation pins it until destination selection, close, Escape or an outside click. Do not use a floating dropdown.
 - Keep the shop identity and Jalali date/time in the masthead. The selected financial period belongs near reports and financial views, not as decorative global chrome unless it is a real global filter.
 - Do not add a search box until it is wired to real product/invoice/contact search. A visual affordance that does nothing is prohibited.
 - Main content width is fluid up to 1600px. Dense tables own their horizontal overflow; the application viewport must not.
@@ -167,7 +167,7 @@ A warm mineral accent communicates progress and confirmation without turning the
 - **Progressive disclosure:** secondary metadata, audit details and historical breakdowns open in a detail panel or tab; do not crowd the primary workflow.
 - **Touch geometry:** 44px minimum interactive targets; 48px for scanner entry and primary POS actions. Keep 8px minimum separation between adjacent high-frequency actions.
 - **Contrast contract:** normal text and interactive labels target WCAG 2.2 AA (4.5:1); large text and non-text focus indicators must meet their applicable contrast requirements. Primary button foreground is theme-aware (`--on-brand`) rather than hard-coded, so the light theme remains legible on its darker green accent.
-- **Responsive navigation:** grouped menus must remain fully visible and keyboard-operable at 1024px and wider. Do not solve a fit problem by clipping dropdowns inside a horizontally scrolling navigation rail.
+- **Responsive navigation:** grouped menus must remain fully visible and keyboard-operable at 1024px and wider. Expanded destinations are horizontal cards inside the navigation rail, not a floating dropdown; on narrower layouts they may wrap within the panel without creating page-level horizontal overflow.
 
 ### Module-specific composition and interaction contract
 
@@ -260,7 +260,7 @@ A warm mineral accent communicates progress and confirmation without turning the
 
 1. Inspect every module at 1366×768, 1280×720, 1024×768 and 1024×600 with realistic data density.
 2. No page-level horizontal overflow; tables may scroll only inside their own region.
-3. Every primary action is reachable by touch and keyboard; no hover-only behavior.
+3. Every primary action is reachable by touch and keyboard; desktop hover is an enhancement, never the only access path.
 4. Verify WCAG 2.2 AA contrast in dark and light themes with measured values, not visual intuition.
 5. Check Persian labels, long product names, large monetary values, zero/negative balances and empty/error/loading states.
 6. Verify all financial totals still come from the same authoritative API calculations. Styling must not duplicate business calculations.

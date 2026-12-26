@@ -1175,7 +1175,7 @@ body { background: var(--bg); color: var(--ink); }
   backdrop-filter: blur(14px);
 }
 .topbar-top { min-height: 48px; }
-.brand { align-items: center; gap: 12px; }
+.brand { align-items: center; gap: 7px; }
 .brand-name {
   display: inline-flex; align-items: center; justify-content: center;
   width: 42px; height: 42px; border-radius: 13px;
@@ -1189,10 +1189,12 @@ body { background: var(--bg); color: var(--ink); }
   border-radius: 11px; padding: 7px 12px; gap: 10px; color: var(--ink);
 }
 .theme-toggle {
-  min-height: 42px; border: 1px solid var(--line);
-  background: var(--surface-raised); color: var(--ink);
-  border-radius: 11px; font-size: 12px;
+  min-height: 42px; padding: 0 14px; border-radius: 11px;
+  background: var(--surface-inset); color: var(--brand);
+  border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line));
+  font-size: 12px; font-weight: 800; letter-spacing: -.1px;
 }
+.theme-toggle:hover { background: var(--brand-soft); border-color: var(--brand); }
 .app-nav {
   display: flex; align-items: center; gap: 7px;
   flex-wrap: nowrap; overflow: visible; min-width: 0;
@@ -1208,8 +1210,6 @@ body { background: var(--bg); color: var(--ink); }
 }
 .nav-group { position: relative; }
 .nav-group > summary::-webkit-details-marker { display:none; }
-.nav-chevron { font-size: 15px; opacity: .7; transition: transform .16s ease; }
-.nav-group[open] .nav-chevron { transform: rotate(180deg); }
 .app-nav > .tab:hover, .nav-group > summary:hover {
   background: var(--surface-raised); color: var(--ink); border-color: var(--line);
 }
@@ -1360,10 +1360,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .dashboard-page .dashboard-stock > table,
 .dashboard-page .dashboard-stock .dashboard-expiring > table,
 .dashboard-page .dashboard-stock .dashboard-cheques > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
   white-space: nowrap;
 }
 .dashboard-page .dashboard-stock .dashboard-expiring,
@@ -1420,10 +1419,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 }
 .sales-page .pos-basket-panel { min-width: 0; }
 .sales-page .pos-basket-panel > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .sales-page .pos-basket-panel tbody tr.selected {
   background: color-mix(in srgb,var(--brand-soft) 65%,transparent);
@@ -1502,10 +1500,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .products-page .products-stock-overview > table,
 .products-page .products-adjustments > table,
 .products-page .product-cardex > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .products-page .products-catalogue > .row {
   align-items: center;
@@ -1590,10 +1587,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 }
 .purchases-page .purchase-basket-panel { min-width: 0; }
 .purchases-page .purchase-basket-panel > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .purchases-page .purchase-settlement {
   display: grid;
@@ -1693,10 +1689,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .cheques-page > .panel table,
 .reports-page > .panel table,
 .settings-page > .panel table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .invoices-page .sub-row,
 .invoices-page .inline-detail {
@@ -1795,3 +1790,55 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .cash-page .cash-transfer-panel,
 .cash-page .cash-reconciliation-panel { box-shadow: none; background: var(--surface-raised); }
 .cash-page .cash-reconciliation-panel { border-color: color-mix(in srgb,var(--warn) 35%,var(--line)); }
+
+/* Shared section action row and structured settings tabs */
+.section-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:14px; }
+.section-heading h2 { margin:0; }
+.settings-tabs { display:flex; flex-wrap:wrap; gap:8px; padding:8px; border:1px solid var(--line); border-radius:14px; background:var(--surface-raised); }
+.settings-tab { min-height:42px; padding:8px 16px; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--ink); font-weight:700; }
+.settings-tab.active { color:var(--brand); background:var(--brand-soft); border-color:color-mix(in srgb,var(--brand) 45%,var(--line)); }
+.settings-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.setting-field { display:flex; flex-direction:column; gap:12px; min-width:0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface-raised); }
+.setting-field-copy { display:flex; flex-direction:column; gap:5px; }
+.setting-field-copy label { font-weight:800; }
+.setting-field-control { display:flex; align-items:center; gap:8px; min-width:0; }
+.setting-field-control input,.setting-field-control select { flex:1 1 auto; min-width:0; }
+@media (max-width:760px) { .settings-fields { grid-template-columns:minmax(0,1fr); } .section-heading { align-items:flex-start; } }
+
+
+/* Consistent section/table sizing: tables occupy their panel's content width and
+   overflow only inside the owning panel when their columns genuinely require it. */
+.panel { min-width:0; width:100%; }
+.panel > table,
+.panel table.inner {
+  width:100%;
+  min-width:100%;
+  max-width:100%;
+  table-layout:auto;
+}
+.panel > .row,
+.panel > .section-heading,
+.panel > form,
+.panel > .settings-fields { min-width:0; max-width:100%; }
+.settings-tab-panel { min-width:0; }
+.settings-backup-config { margin-top:18px; padding-top:16px; border-top:1px solid var(--line); }
+.settings-backup-config h3 { margin:0; }
+.settings-fields { align-items:stretch; }
+.setting-field-control { flex-wrap:wrap; }
+.setting-field-control > input,
+.setting-field-control > select { width:100%; }
+@media (max-width:760px) {
+  .panel { padding:12px; }
+  .panel > table { font-size:12px; }
+  .setting-field-control { align-items:stretch; }
+}
+
+
+/* Distinct, high-contrast date and clock chips in both themes. */
+.today { gap:7px; padding:0; border-radius:11px; background:transparent; direction:rtl; align-items:center; }
+.today-date,.today-time { display:inline-flex; min-height:36px; align-items:center; justify-content:center; padding:6px 11px; border-radius:9px; font-weight:800; font-variant-numeric:tabular-nums; }
+.today-date { background:#173f35; color:#f4fff9; border:1px solid #2b6655; }
+.today-time { background:#d9eee5; color:#173f35; border:1px solid #8ebba8; direction:ltr; letter-spacing:.04em; }
+:root[data-theme="dark"] .today-date { background:#d9eee5; color:#173f35; border-color:#8ebba8; }
+:root[data-theme="dark"] .today-time { background:#263c3a; color:#f2fbf6; border-color:#58736b; }
+.today-time { font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif; }
