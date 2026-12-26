@@ -237,7 +237,9 @@ export default function App() {
               <section
                 id="expanded-navigation-panel"
                 className="nav-expanded-panel"
-                style={{ '--nav-offset': `calc((100% + 10px) / 6 * ${NAV_GROUPS.findIndex((item) => item.id === group.id) + 2})` } as CSSProperties}
+                style={{ '--nav-offset': NAV_GROUPS.findIndex((item) => item.id === group.id) < 3
+                  ? `calc((100% + 10px) / 6 * ${NAV_GROUPS.findIndex((item) => item.id === group.id) + 2})`
+                  : '0px' } as CSSProperties}
                 aria-label={`زیرصفحه‌های ${group.label}`}
               >
                 <div className="nav-expanded-heading">

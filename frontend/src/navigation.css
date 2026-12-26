@@ -6,7 +6,7 @@
 .nav-home.active,.nav-trigger.active { color:var(--brand); background:var(--brand-soft); border-color:color-mix(in srgb,var(--brand) 55%,var(--line)); }
 .nav-home-icon,.nav-trigger-icon,.nav-expanded-icon { display:inline-flex; align-items:center; justify-content:center; flex:0 0 30px; width:30px; height:30px; border-radius:9px; background:var(--surface-inset); color:var(--brand); font-size:19px; line-height:1; }
 .nav-chevron { font-size:16px; opacity:.7; }
-.nav-rail.is-expanded .nav-home,.nav-rail.is-expanded .nav-trigger:not(.active) { visibility:hidden; pointer-events:none; }
+.nav-rail.is-expanded { position:relative; z-index:3; pointer-events:none; }\n.nav-rail.is-expanded .nav-home,.nav-rail.is-expanded .nav-trigger:not(.active) { visibility:hidden; pointer-events:none; }\n.nav-rail.is-expanded .nav-trigger.active { pointer-events:auto; }
 .nav-expanded-panel { position:absolute; z-index:2; top:10px; inset-inline-start:var(--nav-offset); width:calc(100% - var(--nav-offset)); box-sizing:border-box; display:flex; align-items:stretch; height:70px; min-height:70px; gap:10px; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; animation:nav-panel-in .16s ease both; }
 .nav-expanded-heading { display:flex; flex:0 0 160px; min-width:0; align-items:center; justify-content:center; gap:8px; padding:0 10px; border:1px solid color-mix(in srgb,var(--brand) 35%,var(--line)); border-radius:14px; background:var(--brand-soft); position:relative; }
 .nav-expanded-icon { flex-basis:28px; width:28px; height:28px; font-size:17px; }
