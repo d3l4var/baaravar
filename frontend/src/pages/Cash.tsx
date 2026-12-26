@@ -326,7 +326,7 @@ export default function Cash() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack cash-page">
       <PageHelp
         title="صندوق و بانک"
         steps={[
