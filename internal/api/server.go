@@ -13,12 +13,16 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/alerts"
@@ -30,13 +34,17 @@ import (
 	"github.com/d3l4var/baaravar/internal/contacts"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/expenses"
+	"github.com/d3l4var/baaravar/internal/journal"
+	"github.com/d3l4var/baaravar/internal/partner"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/purchasing"
+	"github.com/d3l4var/baaravar/internal/reconcile"
 	"github.com/d3l4var/baaravar/internal/reporting"
 	"github.com/d3l4var/baaravar/internal/sales"
 	"github.com/d3l4var/baaravar/internal/settings"
 	"github.com/d3l4var/baaravar/internal/stockadj"
 	"github.com/d3l4var/baaravar/internal/stocktake"
+	"github.com/d3l4var/baaravar/internal/stocktransfer"
 )
 
 // Server سرور API محلی
@@ -55,12 +63,18 @@ type Server struct {
 	bk        *backup.Service
 	exp       *expenses.Service
 	adj       *stockadj.Service
+	transfer  *stocktransfer.Service
 	take      *stocktake.Service
 	chq       *cheques.Service
 	alerts    *alerts.Service
 	cat       *categories.Service
+	partner   *partner.Service
 	backupDir string
 	token     string
+
+	localBoundary bool
+	allowedHost   string
+	requireTLS    bool
 }
 
 // New ایجاد سرور
@@ -78,10 +92,12 @@ func New(db *sql.DB) *Server {
 		bk:        backup.New(db, "api"),
 		exp:       expenses.New(db),
 		adj:       stockadj.New(db),
+		transfer:  stocktransfer.New(db),
 		take:      stocktake.New(db),
 		chq:       cheques.New(db),
 		alerts:    alerts.New(db),
 		cat:       categories.New(db),
+		partner:   partner.New(db),
 		backupDir: backup.DefaultDir(),
 	}
 }
@@ -108,6 +124,16 @@ func (s *Server) WithToken(token string) *Server {
 	return s
 }
 
+// WithLocalBrowserBoundary protects the HTTP server boundary against browser
+// cross-origin requests and DNS rebinding. It is enabled only by the CLI HTTP
+// server; the embedded desktop handler intentionally does not use this guard.
+func (s *Server) WithLocalBrowserBoundary(allowedHost string, requireTLS bool) *Server {
+	s.localBoundary = true
+	s.allowedHost = normalizeRequestHost(allowedHost)
+	s.requireTLS = requireTLS
+	return s
+}
+
 // WithWebDir پوشه فایل‌های ساخته‌شده رابط کاربری را تنظیم می‌کند.
 // اگر پوشه وجود نداشته باشد، فقط API سرو می‌شود.
 func (s *Server) WithWebDir(dir string) *Server {
@@ -119,7 +145,10 @@ func (s *Server) WithWebDir(dir string) *Server {
 func (s *Server) Handler() http.Handler {
 	handler := s.routes()
 	if s.token != "" {
-		return s.requireToken(handler)
+		handler = s.requireToken(handler)
+	}
+	if s.localBoundary {
+		handler = s.localBrowserBoundary(handler)
 	}
 	return handler
 }
@@ -203,6 +232,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/cash/accounts/{id}", s.handleUpdateCashAccount)
 	mux.HandleFunc("DELETE /api/cash/accounts/{id}", s.handleDeleteCashAccount)
 	mux.HandleFunc("POST /api/cash/accounts/{id}/balance", s.handleAdjustCashBalance)
+	mux.HandleFunc("POST /api/cash/accounts/{id}/reconcile", s.handleReconcileAccount)
 	mux.HandleFunc("POST /api/cash/receipts", s.handleReceipt)
 	mux.HandleFunc("POST /api/cash/payments", s.handlePayment)
 	mux.HandleFunc("POST /api/cash/transfers", s.handleTransfer)
@@ -232,6 +262,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/stocktakes/{id}/items", s.handleSetCount)
 	mux.HandleFunc("POST /api/stocktakes/{id}/post", s.handlePostStocktake)
 	mux.HandleFunc("POST /api/stock-adjustments", s.handleCreateAdjustment)
+	mux.HandleFunc("POST /api/stock-transfers", s.handleStockTransfer)
+	mux.HandleFunc("POST /api/journal-entries", s.handleCreateJournalEntry)
 
 	mux.HandleFunc("GET /api/expenses", s.handleListExpenses)
 	mux.HandleFunc("POST /api/expenses", s.handleCreateExpense)
@@ -246,6 +278,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
 	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
 	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
+
+	// سطح شریک (مسیر A): احراز هویت مستقل با اعتبارنامهٔ شریک؛
+	// میان‌افزار توکن محلی فقط مسیرهای /api/ را می‌گیرد (قرارداد §7).
+	// الگوها متد-محورند تا با «GET /» رابط کاربری تعارض نداشته باشند.
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		mux.Handle(method+" /partner/v1/", s.partner)
+	}
 
 	// مسیر ناشناخته زیر /api باید 404 جیسون بدهد، نه صفحه HTML رابط کاربری.
 	// ثبت باید متد‌محور باشد؛ الگوی بدون متد با «GET /» تعارض دارد و ServeMux
@@ -384,17 +423,18 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 type createProductPayload struct {
-	SKU        string `json:"sku"`
-	Name       string `json:"name"`
-	BaseUnitID string `json:"baseUnitId"`
-	CostMethod string `json:"costMethod"`
-	MinStock   int64  `json:"minStock"`
-	SalePrice  int64  `json:"salePrice"`
-	Barcode    string `json:"barcode"`
-	BarcodeTyp string `json:"barcodeType"`
-	CategoryID string `json:"categoryId"`
-	SupplierID string `json:"defaultSupplierId"`
-	ExpiryDate string `json:"expiryDate"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	BaseUnitID   string `json:"baseUnitId"`
+	CostMethod   string `json:"costMethod"`
+	MinStock     int64  `json:"minStock"`
+	ReorderPoint int64  `json:"reorderPoint"`
+	SalePrice    int64  `json:"salePrice"`
+	Barcode      string `json:"barcode"`
+	BarcodeTyp   string `json:"barcodeType"`
+	CategoryID   string `json:"categoryId"`
+	SupplierID   string `json:"defaultSupplierId"`
+	ExpiryDate   string `json:"expiryDate"`
 }
 
 func (s *Server) handleImportProducts(w http.ResponseWriter, r *http.Request) {
@@ -423,6 +463,7 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		BaseUnitID:        payload.BaseUnitID,
 		CostMethod:        payload.CostMethod,
 		MinStock:          payload.MinStock,
+		ReorderPoint:      payload.ReorderPoint,
 		SalePrice:         payload.SalePrice,
 		CategoryID:        payload.CategoryID,
 		DefaultSupplierID: payload.SupplierID,
@@ -531,6 +572,10 @@ func (s *Server) handleUpcomingCheques(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload struct {
 		Direction     string `json:"direction"`
 		ContactID     string `json:"contactId"`
@@ -548,6 +593,7 @@ func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 		Direction: payload.Direction, ContactID: payload.ContactID, Amount: payload.Amount,
 		DueDate: payload.DueDate, ChequeNo: payload.ChequeNo, BankName: payload.BankName,
 		FinancialDate: payload.FinancialDate, Notes: payload.Notes,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -557,7 +603,13 @@ func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCollectCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Collect(r.Context(), r.PathValue("id"))
+	var payload struct {
+		CashAccountID string `json:"cashAccountId"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.chq.Collect(r.Context(), r.PathValue("id"), payload.CashAccountID)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -575,7 +627,13 @@ func (s *Server) handleBounceCheque(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSettleCheque(w http.ResponseWriter, r *http.Request) {
-	c, err := s.chq.Settle(r.Context(), r.PathValue("id"))
+	var payload struct {
+		CashAccountID string `json:"cashAccountId"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &payload) {
+		return
+	}
+	c, err := s.chq.Settle(r.Context(), r.PathValue("id"), payload.CashAccountID)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -619,22 +677,22 @@ func (s *Server) handleStocktakeDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSetCount(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		ProductID string `json:"productId"`
-		Counted   int64  `json:"counted"`
-		UnitCost  int64  `json:"unitCost"`
+		ProductID  string `json:"productId"`
+		LocationID string `json:"locationId"`
+		Counted    int64  `json:"counted"`
+		UnitCost   int64  `json:"unitCost"`
 	}
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
-	if err := s.take.SetCount(r.Context(), r.PathValue("id"), payload.ProductID, payload.Counted); err != nil {
+	var unitCost *int64
+	if payload.UnitCost != 0 {
+		unitCost = &payload.UnitCost
+	}
+	if err := s.take.SetCountAndUnitCostAt(r.Context(), r.PathValue("id"), payload.ProductID,
+		payload.LocationID, payload.Counted, unitCost); err != nil {
 		writeDomainError(w, err)
 		return
-	}
-	if payload.UnitCost > 0 {
-		if err := s.take.SetUnitCost(r.Context(), r.PathValue("id"), payload.ProductID, payload.UnitCost); err != nil {
-			writeDomainError(w, err)
-			return
-		}
 	}
 	d, err := s.take.Detail(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -674,19 +732,104 @@ type adjustmentPayload struct {
 	LocationID    string `json:"locationId"`
 }
 
+type stockTransferPayload struct {
+	ProductID      string `json:"productId"`
+	FromLocationID string `json:"fromLocationId"`
+	ToLocationID   string `json:"toLocationId"`
+	Quantity       int64  `json:"quantity"`
+	FinancialDate  string `json:"financialDate"`
+	Reason         string `json:"reason"`
+}
+
+// requireIdempotencyKey هدر Idempotency-Key را می‌خواند و در صورت نبود، خطای
+// 400 idempotency_key_required برمی‌گرداند. همهٔ مسیرهای POST اثرگذار مالی از
+// این قرارداد پیروی می‌کنند تا تکرار درخواست فقط یک اثر بسازد.
+func requireIdempotencyKey(w http.ResponseWriter, r *http.Request) (string, bool) {
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return "", false
+	}
+	return key, true
+}
+
+func (s *Server) handleCreateJournalEntry(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
+	var payload struct {
+		FinancialDate string `json:"financialDate"`
+		Description   string `json:"description"`
+		Lines         []struct {
+			AccountCode string `json:"accountCode"`
+			Debit       int64  `json:"debit"`
+			Credit      int64  `json:"credit"`
+		} `json:"lines"`
+	}
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	lines := make([]journal.Line, 0, len(payload.Lines))
+	for _, l := range payload.Lines {
+		lines = append(lines, journal.Line{AccountCode: l.AccountCode, Debit: l.Debit, Credit: l.Credit})
+	}
+	res, err := journal.New(s.db).Create(r.Context(), journal.Request{
+		IdempotencyKey: key,
+		FinancialDate:  payload.FinancialDate,
+		Description:    payload.Description,
+		Lines:          lines,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handleStockTransfer(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
+	var payload stockTransferPayload
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := s.transfer.Transfer(r.Context(), stocktransfer.Request{
+		ProductID:      payload.ProductID,
+		FromLocationID: payload.FromLocationID,
+		ToLocationID:   payload.ToLocationID,
+		Quantity:       payload.Quantity,
+		FinancialDate:  payload.FinancialDate,
+		Reason:         payload.Reason,
+		IdempotencyKey: key,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
 func (s *Server) handleCreateAdjustment(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload adjustmentPayload
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
 	res, err := s.adj.Create(r.Context(), stockadj.Request{
-		Kind:          stockadj.Kind(payload.Kind),
-		ProductID:     payload.ProductID,
-		Quantity:      payload.Quantity,
-		UnitCost:      payload.UnitCost,
-		FinancialDate: payload.FinancialDate,
-		Reason:        payload.Reason,
-		LocationID:    payload.LocationID,
+		Kind:           stockadj.Kind(payload.Kind),
+		ProductID:      payload.ProductID,
+		Quantity:       payload.Quantity,
+		UnitCost:       payload.UnitCost,
+		FinancialDate:  payload.FinancialDate,
+		Reason:         payload.Reason,
+		LocationID:     payload.LocationID,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -715,6 +858,10 @@ type expensePayload struct {
 }
 
 func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload expensePayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -726,6 +873,7 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		FinancialDate:      payload.FinancialDate,
 		ContactID:          payload.ContactID,
 		Description:        payload.Description,
+		IdempotencyKey:     key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -875,6 +1023,10 @@ func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload struct {
 		ActualBalance int64  `json:"actualBalance"`
 		Reason        string `json:"reason"`
@@ -885,13 +1037,26 @@ func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request)
 	}
 	a, err := s.cash.AdjustBalance(r.Context(), r.PathValue("id"), cash.AdjustRequest{
 		ActualBalance: payload.ActualBalance, Reason: payload.Reason,
-		FinancialDate: payload.FinancialDate,
+		FinancialDate: payload.FinancialDate, IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleReconcileAccount(w http.ResponseWriter, r *http.Request) {
+	var payload reconcile.Request
+	if !decodeJSON(w, r, &payload) {
+		return
+	}
+	res, err := reconcile.New(s.db).Reconcile(r.Context(), r.PathValue("id"), payload)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleDeleteCashAccount(w http.ResponseWriter, r *http.Request) {
@@ -939,17 +1104,18 @@ func (s *Server) handleProductDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		Name       *string `json:"name"`
-		CategoryID *string `json:"categoryId"`
-		MinStock   *int64  `json:"minStock"`
-		ExpiryDate *string `json:"expiryDate"`
+		Name         *string `json:"name"`
+		CategoryID   *string `json:"categoryId"`
+		MinStock     *int64  `json:"minStock"`
+		ReorderPoint *int64  `json:"reorderPoint"`
+		ExpiryDate   *string `json:"expiryDate"`
 	}
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
 	if err := s.prod.Update(r.Context(), r.PathValue("id"), products.UpdateRequest{
 		Name: payload.Name, CategoryID: payload.CategoryID,
-		MinStock: payload.MinStock, ExpiryDate: payload.ExpiryDate,
+		MinStock: payload.MinStock, ReorderPoint: payload.ReorderPoint, ExpiryDate: payload.ExpiryDate,
 	}); err != nil {
 		writeDomainError(w, err)
 		return
@@ -1230,11 +1396,14 @@ type itemPayload struct {
 }
 
 type saleDraftPayload struct {
-	CustomerID    string        `json:"customerId"`
-	FinancialDate string        `json:"financialDate"`
-	Items         []itemPayload `json:"items"`
-	PaidTotal     int64         `json:"paidTotal"`
-	Notes         string        `json:"notes"`
+	CustomerID           string        `json:"customerId"`
+	FinancialDate        string        `json:"financialDate"`
+	Items                []itemPayload `json:"items"`
+	PaidTotal            int64         `json:"paidTotal"`
+	CashAccountID        string        `json:"cashAccountId"`
+	IdempotencyKey       string        `json:"idempotencyKey"`
+	Notes                string        `json:"notes"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
 }
 
 func toSaleItems(items []itemPayload) []sales.Item {
@@ -1256,7 +1425,8 @@ func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	id, docNo, err := s.sales.CreateDraft(r.Context(), sales.SaleRequest{
 		CustomerID: payload.CustomerID, FinancialDate: payload.FinancialDate,
-		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, CashAccountID: payload.CashAccountID, IdempotencyKey: payload.IdempotencyKey, Notes: payload.Notes,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1344,6 +1514,10 @@ type purchaseReturnPayload struct {
 }
 
 func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload purchaseReturnPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1355,10 +1529,11 @@ func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	res, err := s.purch.Return(r.Context(), purchasing.ReturnRequest{
-		PurchaseID:    r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		PurchaseID:     r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		Items:          items,
+		Notes:          payload.Notes,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1417,11 +1592,16 @@ type returnItemPayload struct {
 
 type saleReturnPayload struct {
 	FinancialDate string              `json:"financialDate"`
+	CashAccountID string              `json:"cashAccountId"`
 	Items         []returnItemPayload `json:"items"`
 	Notes         string              `json:"notes"`
 }
 
 func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload saleReturnPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1433,10 +1613,12 @@ func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	res, err := s.sales.Return(r.Context(), sales.ReturnRequest{
-		SaleID:        r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		SaleID:         r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		CashAccountID:  payload.CashAccountID,
+		Items:          items,
+		Notes:          payload.Notes,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1457,12 +1639,14 @@ func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
 // --- خرید ---
 
 type purchaseDraftPayload struct {
-	SupplierID    string        `json:"supplierId"`
-	FinancialDate string        `json:"financialDate"`
-	Items         []itemPayload `json:"items"`
-	LandedCost    int64         `json:"landedCost"`
-	PaidTotal     int64         `json:"paidTotal"`
-	Notes         string        `json:"notes"`
+	SupplierID           string        `json:"supplierId"`
+	FinancialDate        string        `json:"financialDate"`
+	Items                []itemPayload `json:"items"`
+	LandedCost           int64         `json:"landedCost"`
+	PaidTotal            int64         `json:"paidTotal"`
+	CashAccountID        string        `json:"cashAccountId"`
+	Notes                string        `json:"notes"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
 }
 
 func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Request) {
@@ -1480,7 +1664,8 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 	id, docNo, err := s.purch.CreateDraft(r.Context(), purchasing.PurchaseRequest{
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
 		Items: items, LandedCost: payload.LandedCost,
-		PaidTotal: payload.PaidTotal, Notes: payload.Notes,
+		PaidTotal: payload.PaidTotal, CashAccountID: payload.CashAccountID, Notes: payload.Notes,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1533,6 +1718,10 @@ func toAllocations(in []allocationPayload) []cash.Allocation {
 }
 
 func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload cashPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1541,6 +1730,7 @@ func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
 		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1558,6 +1748,10 @@ type transferPayload struct {
 }
 
 func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload transferPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1565,7 +1759,7 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	res, err := s.cash.Transfer(r.Context(), cash.TransferRequest{
 		FromAccountID: payload.FromAccountID, ToAccountID: payload.ToAccountID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
-		Description: payload.Description,
+		Description: payload.Description, IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1584,6 +1778,10 @@ type posSettlementPayload struct {
 }
 
 func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload posSettlementPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1592,6 +1790,7 @@ func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
 		POSAccountID: payload.POSAccountID, BankAccountID: payload.BankAccountID,
 		Amount: payload.Amount, Fee: payload.Fee,
 		FinancialDate: payload.FinancialDate, Description: payload.Description,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1601,6 +1800,10 @@ func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload cashPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1609,6 +1812,7 @@ func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
 		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1786,6 +1990,117 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 		return fmt.Errorf("server error: %w", err)
 	}
 	return nil
+}
+
+// ListenAndServeTLS serves the same protected handler over HTTPS.
+func (s *Server) ListenAndServeTLS(ctx context.Context, addr, certFile, keyFile string) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+	if err := srv.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("TLS server error: %w", err)
+	}
+	return nil
+}
+
+type localRateWindow struct {
+	start time.Time
+	count int
+}
+
+func (s *Server) localBrowserBoundary(next http.Handler) http.Handler {
+	var mu sync.Mutex
+	windows := make(map[string]localRateWindow)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := normalizeRequestHost(r.Host)
+		allowed := isLoopbackRequestHost(host)
+		if s.allowedHost != "" && host == s.allowedHost {
+			allowed = true
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "invalid_host", "درخواست از میزبان مجاز ارسال نشده است")
+			return
+		}
+		if s.requireTLS && r.TLS == nil {
+			writeError(w, http.StatusUpgradeRequired, "https_required", "دسترسی شبکه فقط از طریق HTTPS مجاز است")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) ||
+				(r.TLS == nil && u.Scheme != "http") || (r.TLS != nil && u.Scheme != "https") {
+				writeError(w, http.StatusForbidden, "invalid_origin", "مبدأ درخواست مجاز نیست")
+				return
+			}
+		}
+		if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+			writeError(w, http.StatusForbidden, "cross_site_request", "درخواست بین‌مبدأیی مجاز نیست")
+			return
+		}
+		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) &&
+			(r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
+			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mediaType != "application/json" {
+				writeError(w, http.StatusUnsupportedMediaType, "json_required", "نوع محتوای درخواست باید application/json باشد")
+				return
+			}
+		}
+		// Network mode is rate-limited per remote IP. Loopback desktop/local
+		// usage is not throttled by this network-only limiter.
+		if s.requireTLS {
+			ip, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil || ip == "" {
+				ip = r.RemoteAddr
+			}
+			now := time.Now()
+			mu.Lock()
+			window := windows[ip]
+			if window.start.IsZero() || now.Sub(window.start) >= time.Minute {
+				window = localRateWindow{start: now, count: 0}
+			}
+			window.count++
+			windows[ip] = window
+			if len(windows) > 2048 {
+				for key, value := range windows {
+					if now.Sub(value.start) >= 2*time.Minute {
+						delete(windows, key)
+					}
+				}
+			}
+			limited := window.count > 600
+			mu.Unlock()
+			if limited {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate_limited", "تعداد درخواست‌ها بیش از حد مجاز است")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func normalizeRequestHost(raw string) string {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(raw, "[]")
+}
+
+func isLoopbackRequestHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // parseInt برای پارامترهای عددی اختیاری

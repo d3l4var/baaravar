@@ -35,8 +35,8 @@ func BenchmarkStockOnHand(b *testing.B) {
 			b.Fatalf("insert balance: %v", err)
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO moving_average_values (product_id, quantity_total, value_total, updated_at)
-			 VALUES (?, 5, 50000, ?)`, id, now); err != nil {
+			`INSERT INTO valuation_averages (product_id, stock_location_id, quantity_total, value_total, updated_at)
+			 VALUES (?, 'loc-main', 5, 50000, ?)`, id, now); err != nil {
 			b.Fatalf("insert average: %v", err)
 		}
 	}

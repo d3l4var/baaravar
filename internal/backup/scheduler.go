@@ -89,7 +89,9 @@ func (s *Scheduler) Start(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 
-	lastRun := time.Now()
+	// Recover the last successful run from the backup directory. Keeping this
+	// in process memory alone resets the 24h interval after every restart.
+	lastRun := s.lastSuccessfulBackup()
 	for {
 		select {
 		case <-ctx.Done():
@@ -103,7 +105,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			if !cfg.Enabled {
 				continue
 			}
-			if time.Since(lastRun) < cfg.Interval {
+			if !lastRun.IsZero() && time.Since(lastRun) < cfg.Interval {
 				continue
 			}
 			info, err := s.RunOnce(ctx)
@@ -115,4 +117,25 @@ func (s *Scheduler) Start(ctx context.Context) {
 			log.Printf("backup: created %s (%d bytes)", info.Path, info.SizeBytes)
 		}
 	}
+}
+
+// lastSuccessfulBackup recovers the latest validated backup timestamp after a
+// process restart. A missing or unreadable directory returns zero, causing an
+// enabled scheduler to create a backup on its next tick.
+func (s *Scheduler) lastSuccessfulBackup() time.Time {
+	backups, err := s.svc.List(s.dir)
+	if err != nil {
+		log.Printf("backup: cannot inspect previous backups: %v", err)
+		return time.Time{}
+	}
+	for _, item := range backups {
+		if !item.IntegrityOK {
+			continue
+		}
+		created, err := time.Parse(time.RFC3339, item.CreatedAt)
+		if err == nil {
+			return created
+		}
+	}
+	return time.Time{}
 }

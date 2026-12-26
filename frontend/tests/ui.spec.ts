@@ -658,8 +658,9 @@ test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({
   await page.getByRole('button', { name: 'چک‌ها', exact: true }).click()
 
   // ثبت چک دریافتی
-  await page.locator('select').first().selectOption('received')
-  const contactSelect = page.locator('select').nth(1)
+  const chequeForm = page.locator('#cheque-create-form')
+  await chequeForm.locator('select').first().selectOption('received')
+  const contactSelect = chequeForm.locator('select').nth(1)
   const contactValue = await contactSelect.locator('option').nth(1).getAttribute('value')
   await contactSelect.selectOption(contactValue!)
   await page.getByPlaceholder('مبلغ (ریال)').fill('75000')
@@ -910,6 +911,9 @@ test('تسویه بدهی قبلی مشتری همراه فاکتور جدید',
   await quick.getByPlaceholder('نام مشتری').fill(customerName)
   await quick.getByPlaceholder('شماره همراه').fill('09123334444')
   await quick.getByRole('button', { name: 'ثبت و انتخاب' }).click()
+  await expect(quick).toBeHidden()
+  const selectedCustomer = page.locator('label', { hasText: 'مشتری:' }).locator('select')
+  await expect(selectedCustomer.locator('option:checked')).toContainText(customerName)
   await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
   await expect(page.locator('.alert.ok')).toContainText('S-', { timeout: 15000 })
 
@@ -999,4 +1003,180 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
 
   // سند تعدیل در گزارش تراکنش‌ها دیده می‌شود
   await expect(page.locator('tbody tr', { hasText: name })).toContainText('تعدیل')
+})
+
+test('برگشت از فروش: ثبت برگشت جزئی از فاکتور قطعی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  // یک فاکتور فروش با قلم قابل برگشت پیدا می‌کنیم (دکمهٔ «برگشت» در جزئیات)
+  const rows = page.locator('table > tbody > tr.clickable')
+  const count = await rows.count()
+  let found = false
+  for (let i = 0; i < count && !found; i++) {
+    await rows.nth(i).click()
+    await expect(page.locator('.inline-detail table.inner tbody tr').first()).toBeVisible()
+    const returnButton = page.locator('.inline-detail table.inner button', { hasText: 'برگشت' })
+    if ((await returnButton.count()) > 0) {
+      await returnButton.first().click()
+      found = true
+      break
+    }
+    // بستن جزئیات این ردیف و رفتن به ردیف بعدی
+    await rows.nth(i).click()
+  }
+  expect(found, 'فاکتور فروش با قلم قابل برگشت باید در داده نمایشی باشد').toBe(true)
+
+  // جعبهٔ برگشت باز شد؛ مقدار پیش‌فرض ۱ و وضعیت «قابل فروش» است
+  const box = page.locator('div.no-print', { hasText: 'باقی‌مانده قابل برگشت' })
+  await expect(box).toBeVisible()
+  await box.locator('input[type="number"]').fill('1')
+  await box.locator('[data-testid="return-quality"]').selectOption('sellable')
+  await box.getByRole('button', { name: 'ثبت برگشت' }).click()
+
+  // اگر مطالبه قبلاً تسویه شده باشد، سرور حساب بازپرداخت می‌خواهد؛ حساب اول را
+  // انتخاب می‌کنیم و دوباره ثبت می‌کنیم.
+  const ok = page.locator('.inline-detail .alert.ok')
+  const needAccount = await page
+    .locator('.inline-detail .alert.error')
+    .isVisible({ timeout: 1500 })
+    .catch(() => false)
+  if (needAccount) {
+    await box.locator('[data-testid="refund-account"]').selectOption({ index: 1 })
+    await box.getByRole('button', { name: 'ثبت برگشت' }).click()
+  }
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('ثبت شد')
+  await expect(ok).toContainText(/SR-\d{4}-\d+/)
+
+  // ستون «برگشتی» قلم باید عدد برگشت‌خورده را نشان دهد
+  const returnedCells = page.locator('.inline-detail table.inner tbody tr td:nth-child(8)')
+  await expect(returnedCells.filter({ hasText: '1' }).first()).toBeVisible()
+})
+
+test('برگشت از خرید: ثبت برگشت جزئی از فاکتور خرید قطعی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فاکتورها' }).click()
+  await page.getByRole('button', { name: 'فاکتورهای خرید' }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  const rows = page.locator('table > tbody > tr.clickable')
+  const count = await rows.count()
+  let found = false
+  for (let i = 0; i < count && !found; i++) {
+    await rows.nth(i).click()
+    await expect(page.locator('.inline-detail table.inner tbody tr').first()).toBeVisible()
+    const returnButton = page.locator('.inline-detail table.inner button', { hasText: 'برگشت' })
+    if ((await returnButton.count()) > 0) {
+      await returnButton.first().click()
+      found = true
+      break
+    }
+    await rows.nth(i).click()
+  }
+  expect(found, 'فاکتور خرید با قلم قابل برگشت باید در داده نمایشی باشد').toBe(true)
+
+  const box = page.locator('div.no-print', { hasText: 'باقی‌مانده قابل برگشت' })
+  await expect(box).toBeVisible()
+  await box.locator('input[type="number"]').fill('1')
+  await box.getByRole('button', { name: 'ثبت برگشت' }).click()
+
+  const ok = page.locator('.inline-detail .alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('ثبت شد')
+  await expect(ok).toContainText(/PR-\d{4}-\d+/)
+})
+
+test('نمایش مبالغ به تومان با تنظیم واحد نمایش', async ({ page }) => {
+  const setMode = (value: string) =>
+    page.request.put('/api/settings', {
+      data: { category: 'ui', key: 'currency_display', value },
+    })
+  expect((await setMode('toman')).ok()).toBeTruthy()
+  try {
+    await page.goto('/')
+    await expect(page.locator('.card').first()).toContainText('تومان')
+
+    await page.getByRole('button', { name: 'تنظیمات' }).click()
+    const select = page.getByLabel('واحد نمایش مبالغ')
+    await expect(select).toHaveValue('toman')
+    await select.selectOption('rial')
+    const row = page.locator('tr', { hasText: 'واحد نمایش مبالغ' })
+    await row.getByRole('button', { name: 'ذخیره' }).click()
+    await expect(page.locator('.alert.ok')).toContainText('ذخیره شد')
+
+    await page.getByRole('button', { name: 'داشبورد', exact: true }).click()
+    await expect(page.locator('.card').first()).toContainText('ریال')
+  } finally {
+    await setMode('rial')
+  }
+})
+
+test('ثبت سند اصلاحی دستی متوازن از گزارش‌ها', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'گزارش‌ها', exact: true }).click()
+
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'سند اصلاحی دستی' })
+  await expect(panel).toBeVisible()
+
+  // ابتدا سند نامتوازن باید در سمت کلاینت رد شود
+  await panel.getByLabel('شرح سند اصلاحی').fill('سند نامتوازن آزمون')
+  await panel.getByLabel('حساب خط 1').selectOption('5101')
+  await panel.getByLabel('بدهکار خط 1').fill('1000')
+  await panel.getByLabel('حساب خط 2').selectOption('3001')
+  await panel.getByLabel('بستانکار خط 2').fill('900')
+  await panel.getByRole('button', { name: 'ثبت سند اصلاحی' }).click()
+  await expect(panel.locator('.alert.error')).toContainText('برابر باشد')
+
+  // سند متوازن ثبت می‌شود
+  await panel.getByLabel('شرح سند اصلاحی').fill('سند اصلاحی متوازن آزمون')
+  await panel.getByLabel('بستانکار خط 2').fill('1000')
+  await panel.getByRole('button', { name: 'ثبت سند اصلاحی' }).click()
+  await expect(panel.locator('.alert.ok')).toContainText('سند اصلاحی J-')
+  await expect(panel.locator('.alert.ok')).toContainText('ثبت شد')
+})
+
+test('انتقال کالا بین مکان‌ها از صفحهٔ انبارگردانی', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'انبارگردانی' }).click()
+
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'انتقال بین مکان‌ها' })
+  await expect(panel).toBeVisible()
+  await panel.getByLabel('کالای انتقال').selectOption({ index: 1 })
+  await panel.getByLabel('مکان مبدأ').selectOption('loc-main')
+  await panel.getByLabel('مکان مقصد').selectOption('loc-quarantine')
+  await panel.getByLabel('مقدار انتقال').fill('1')
+  await panel.getByRole('button', { name: 'ثبت انتقال' }).click()
+
+  const ok = panel.locator('.alert.ok')
+  await expect(ok).toBeVisible()
+  await expect(ok).toContainText('TR-')
+  await expect(ok).toContainText('ثبت شد')
+})
+
+test('مغایرت‌گیری صورت‌حساب بانک', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک', exact: true }).click()
+
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'مغایرت‌گیری بانکی' })
+  await expect(panel).toBeVisible()
+  await panel.getByLabel('ردیف‌های صورت‌حساب').fill('2026-06-15,12345,واریز آزمون')
+  await panel.getByRole('button', { name: 'تطبیق صورت‌حساب' }).click()
+  await expect(panel).toContainText('مانده دفتری:')
+  await expect(panel).toContainText('فقط در صورت‌حساب')
+  await expect(panel).toContainText('تطبیق‌خورده:')
+})
+
+test('تخفیف کل فاکتور فروش در جمع نمایشی اعمال می‌شود', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  const totals = page.locator('.totals')
+  await expect(totals).toContainText('مبلغ کالا پس از تخفیف سطری')
+  await totals.locator('.numpad-field', { hasText: 'تخفیف کل فاکتور' }).locator('input').fill('10000')
+  await expect(totals).toContainText('مبلغ کالا پس از تخفیف کل')
+  await expect(totals).toContainText('مبلغ کل')
 })

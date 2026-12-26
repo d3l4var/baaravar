@@ -58,8 +58,11 @@ func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
 	if dir == "" {
 		dir = DefaultDir()
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Info{}, fmt.Errorf("cannot create backup directory: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return Info{}, fmt.Errorf("cannot restrict backup directory permissions: %w", err)
 	}
 	if name == "" {
 		name = DefaultName(time.Now())
@@ -81,6 +84,10 @@ func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
 
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return Info{}, fmt.Errorf("cannot create backup: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = os.Remove(path)
+		return Info{}, fmt.Errorf("cannot restrict backup file permissions: %w", err)
 	}
 
 	info, err := inspectFile(path)
@@ -127,7 +134,7 @@ func writeMetadata(path string, info Info) error {
 	if err != nil {
 		return fmt.Errorf("cannot encode metadata: %w", err)
 	}
-	if err := os.WriteFile(strings.TrimSuffix(path, ".db")+".json", payload, 0o644); err != nil {
+	if err := os.WriteFile(strings.TrimSuffix(path, ".db")+".json", payload, 0o600); err != nil {
 		return fmt.Errorf("cannot write metadata: %w", err)
 	}
 	return nil
@@ -224,6 +231,10 @@ func (s *Service) CreateSafety(ctx context.Context, dbPath string) (string, erro
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, safety); err != nil {
 		return "", fmt.Errorf("cannot create safety backup: %w", err)
 	}
+	if err := os.Chmod(safety, 0o600); err != nil {
+		_ = os.Remove(safety)
+		return "", fmt.Errorf("cannot restrict safety backup permissions: %w", err)
+	}
 	return safety, nil
 }
 
@@ -258,6 +269,15 @@ func Replace(backupPath, dbPath string) (Info, error) {
 		_ = os.Remove(tmpPath)
 		return Info{}, err
 	}
+	copiedInfo, err := inspectFile(tmpPath)
+	if err != nil || !copiedInfo.IntegrityOK {
+		_ = os.Remove(tmpPath)
+		if err != nil {
+			return Info{}, fmt.Errorf("copied restore image failed validation: %w", err)
+		}
+		return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"نسخهٔ موقت بازیابی سالم نیست", tmpPath)
+	}
 	if err := os.Rename(tmpPath, dbPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return Info{}, fmt.Errorf("cannot replace database file: %w", err)
@@ -277,7 +297,7 @@ func copyFileStreaming(srcPath, dstPath string) error {
 	}
 	defer src.Close()
 
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("cannot create temporary database file: %w", err)
 	}

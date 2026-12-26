@@ -69,7 +69,8 @@ func (f *flow) purchase(t *testing.T, productID, docID string, qty, unitCost int
 		}
 		settlement, err = f.cost.Receive(ctx, tx, costing.Receipt{
 			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-			Quantity: qty, UnitCost: unitCost, SourceDocumentID: docID, SourceDocumentType: "purchase",
+			LocationID: costing.LocationMain,
+			Quantity:   qty, UnitCost: unitCost, SourceDocumentID: docID, SourceDocumentType: "purchase",
 		})
 		if err != nil {
 			return err
@@ -117,7 +118,8 @@ func (f *flow) sale(t *testing.T, productID, docID string, qty, unitPrice int64)
 		}
 		result, err = f.cost.Issue(ctx, tx, costing.IssueRequest{
 			EventID: ev, ProductID: productID, FinancialDate: testsupport.FinancialDate,
-			Quantity: qty, SourceDocumentID: docID, SourceDocumentType: "sale",
+			LocationID: costing.LocationMain,
+			Quantity:   qty, SourceDocumentID: docID, SourceDocumentType: "sale",
 		})
 		if err != nil {
 			return err
@@ -232,7 +234,7 @@ func TestNegativeInventoryScenario(t *testing.T) {
 
 	// ۹) هیچ کسری معلقی نباید باقی بماند
 	var pending int
-	if err := f.db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).Scan(&pending); err != nil {
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM valuation_shortfalls WHERE status IN ('pending', 'partial')`).Scan(&pending); err != nil {
 		t.Fatalf("cannot count pending shortfalls: %v", err)
 	}
 	if pending != 0 {

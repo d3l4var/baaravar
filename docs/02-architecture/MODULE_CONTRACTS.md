@@ -36,6 +36,14 @@
 | Audit | ردپای تغییرات | عملیات کاربر | AuditLog |
 | Backup | پشتیبان‌گیری | درخواست پشتیبان | BackupFile |
 
+> **مرز ماژولی Costing → Product (یافتهٔ H6/B5):** موتور `internal/costing` جدول
+> `products` را مستقیم نمی‌خواند؛ روش بهای تمام‌شده از قرارداد
+> `costing.CostMethodProvider` گرفته می‌شود که ماژول `internal/products`
+> پیاده می‌کند (`products.NewCostMethodProvider(db)`) و مسیر تولید (سرویس‌های
+> sales/purchasing/stockadj/stocktransfer و `cmd/baravar`) آن را از طریق
+> `costing.NewWithProvider` تزریق می‌کند. `costing.New(db)` فقط fallback
+> سازگاری برای آزمون‌ها و ابزارهای مستقل است.
+
 ---
 
 ## ۳. قراردادهای اصلی دامنه‌ای

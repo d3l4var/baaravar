@@ -15,16 +15,19 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/inventory"
+	"github.com/d3l4var/baaravar/internal/products"
 )
 
 // Kind نوع تعدیل
@@ -46,6 +49,19 @@ type Request struct {
 	FinancialDate string
 	Reason        string
 	LocationID    string // پیش‌فرض loc-main
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// adjustmentHash محتوای پایدار درخواست برای هش ایدمپوتنسی.
+type adjustmentHash struct {
+	Kind          string `json:"kind"`
+	ProductID     string `json:"productId"`
+	Quantity      int64  `json:"quantity"`
+	UnitCost      int64  `json:"unitCost"`
+	FinancialDate string `json:"financialDate"`
+	Reason        string `json:"reason"`
+	LocationID    string `json:"locationId"`
 }
 
 // Result نتیجه
@@ -77,7 +93,7 @@ type Service struct {
 
 // New ایجاد سرویس
 func New(db *sql.DB) *Service {
-	return &Service{db: db, inv: inventory.New(), cost: costing.New(db), acc: accounting.New(db)}
+	return &Service{db: db, inv: inventory.New(), cost: costing.NewWithProvider(db, products.NewCostMethodProvider(db)), acc: accounting.New(db)}
 }
 
 func docType(k Kind) (string, error) {
@@ -103,9 +119,38 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer tx.Rollback()
 
+	var opKey, hash string
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		hash, err = idempotency.Hash(adjustmentHash{
+			Kind: string(req.Kind), ProductID: req.ProductID, Quantity: req.Quantity,
+			UnitCost: req.UnitCost, FinancialDate: req.FinancialDate,
+			Reason: req.Reason, LocationID: req.LocationID,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		opKey = idempotency.Key("stock.adjusted", req.IdempotencyKey)
+		var replay Result
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Result{}, err
+		}
+	}
+
 	res, err := s.CreateTx(ctx, tx, req)
 	if err != nil {
 		return Result{}, err
+	}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, res); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit adjustment: %w", err)
@@ -136,6 +181,23 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 	location := req.LocationID
 	if location == "" {
 		location = "loc-main"
+	}
+	// تعدیل انبار فقط در مکان‌های دارایی (فروش‌پذیر یا قرنطینه) مجاز است؛
+	// loc-waste دارایی نیست و ارزش موجودی ندارد (ADR-005).
+	var locationType string
+	var locationActive int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT location_type, is_active FROM stock_locations WHERE id = ?`, location).
+		Scan(&locationType, &locationActive); err != nil {
+		if err == sql.ErrNoRows {
+			return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"مکان انبار یافت نشد", location)
+		}
+		return Result{}, fmt.Errorf("cannot validate stock location: %w", err)
+	}
+	if locationActive == 0 || locationType == "waste" {
+		return Result{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"تعدیل انبار فقط در مکان‌های دارایی (انبار اصلی یا قرنطینه) مجاز است", location)
 	}
 
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
@@ -184,6 +246,7 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 		if _, err := s.cost.Receive(ctx, tx, costing.Receipt{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
+			LocationID:         location,
 			FinancialDate:      req.FinancialDate,
 			Quantity:           req.Quantity,
 			UnitCost:           req.UnitCost,
@@ -194,9 +257,12 @@ func (s *Service) CreateTx(ctx context.Context, tx *sql.Tx, req Request) (Result
 			return Result{}, err
 		}
 	} else {
-		issue, err := s.cost.Issue(ctx, tx, costing.IssueRequest{
+		// خروج (کسری/ضایعات) از همان مکان حرکت: WriteOff خروج از قرنطینه را هم
+		// مجاز می‌کند چون فروش نیست و ارزش همان مکان به ۵۴۰۱ منتقل می‌شود.
+		issue, err := s.cost.WriteOff(ctx, tx, costing.IssueRequest{
 			EventID:            ev.EventID,
 			ProductID:          req.ProductID,
+			LocationID:         location,
 			FinancialDate:      req.FinancialDate,
 			Quantity:           req.Quantity,
 			SourceDocumentID:   stockDocID,

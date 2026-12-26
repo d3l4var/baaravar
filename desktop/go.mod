@@ -1,6 +1,6 @@
 module github.com/d3l4var/baaravar/desktop
 
-go 1.22.0
+go 1.27
 
 require (
 	github.com/d3l4var/baaravar v0.0.0

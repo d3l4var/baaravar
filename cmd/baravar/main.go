@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -19,9 +20,13 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
+	"github.com/d3l4var/baaravar/internal/cash"
+	"github.com/d3l4var/baaravar/internal/cheques"
 	"github.com/d3l4var/baaravar/internal/closing"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
+	"github.com/d3l4var/baaravar/internal/identity"
+	"github.com/d3l4var/baaravar/internal/partner"
 	"github.com/d3l4var/baaravar/internal/products"
 	"github.com/d3l4var/baaravar/internal/reporting"
 )
@@ -80,6 +85,8 @@ func main() {
 		handleBackup()
 	case "restore":
 		handleRestore()
+	case "partner-credential":
+		handlePartnerCredential()
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -121,6 +128,15 @@ func handleMigrate() {
 		if err := migrator.Up(); err != nil {
 			fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
 			os.Exit(1)
+		}
+		// پس از Migration موفق، شناسهٔ نصب Bootstrap می‌شود (KEY-SPEC-BAARAVAR-ID-001 §5)
+		// تا صدور اعتبارنامهٔ شریک و عملیات بعدی روی نصب تازه ممکن باشد.
+		if res, err := identity.New(db).Bootstrap(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار: شناسهٔ نصب نامشخص است (%v)\n", err)
+		} else if res.Created {
+			fmt.Println("وضعیت شناسهٔ نصب: ایجاد شد")
+		} else {
+			fmt.Println("وضعیت شناسهٔ نصب: تأیید شد")
 		}
 
 	case "status":
@@ -174,7 +190,7 @@ func checkStockLedgerInvariant(db *sql.DB) {
 	}
 	rows.Close()
 
-	engine := costing.New(db)
+	engine := costing.NewWithProvider(db, products.NewCostMethodProvider(db))
 	var stockValue int64
 	for _, p := range list {
 		_, value, err := engine.StockValue(ctx, p.id)
@@ -246,9 +262,9 @@ func handleHealthCheck() {
 
 	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند
 	var pendingShortfalls, pendingValuations int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+	if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_shortfalls WHERE status IN ('pending', 'partial')`).
 		Scan(&pendingShortfalls); err == nil {
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pending_valuations WHERE status = 'pending'`).
+		if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_pending WHERE status = 'pending'`).
 			Scan(&pendingValuations); err == nil {
 			if pendingShortfalls == 0 && pendingValuations == 0 {
 				fmt.Println("  ✓ ارزش‌گذاری معلق: ندارد")
@@ -259,19 +275,26 @@ func handleHealthCheck() {
 	}
 
 	// Projection مانده صندوق‌ها باید با تراکنش‌های ثبت‌شده بخواند
-	var cashMismatch int
-	if err := db.QueryRow(`
-		SELECT COUNT(*) FROM cash_accounts ca
-		 WHERE ca.current_balance <> COALESCE((
-		       SELECT SUM(CASE WHEN t.transaction_type IN ('receipt', 'transfer_in', 'pos_settlement')
-		                       THEN t.amount ELSE -t.amount END)
-		         FROM cash_transactions t
-		        WHERE t.cash_account_id = ca.id AND t.status = 'posted'), 0)`).Scan(&cashMismatch); err == nil {
-		if cashMismatch == 0 {
-			fmt.Println("  ✓ مانده صندوق‌ها با تراکنش‌ها هم‌خوان است")
-		} else {
-			fmt.Printf("  ⚠ مغایرت مانده صندوق: %d حساب\n", cashMismatch)
-		}
+	if cashMismatch, err := cash.CheckBalanceConsistency(context.Background(), db); err != nil {
+		fmt.Printf("  ⚠ بررسی مانده زیرسیستم صندوق ناموفق بود: %v\n", err)
+	} else if cashMismatch == 0 {
+		fmt.Println("  ✓ مانده صندوق‌ها با گردش تراکنش‌ها هم‌خوان است")
+	} else {
+		fmt.Printf("  ⚠ مغایرت مانده صندوق با تراکنش‌ها: %d حساب\n", cashMismatch)
+	}
+	if ledgerMismatch, err := cash.CheckLedgerReconciliation(context.Background(), db); err != nil {
+		fmt.Printf("  ⚠ بررسی تطبیق صندوق با دفتر کل ناموفق بود: %v\n", err)
+	} else if ledgerMismatch == 0 {
+		fmt.Println("  ✓ مانده صندوق/بانک با حساب‌های متناظر دفتر کل تطبیق دارد")
+	} else {
+		fmt.Printf("  ✗ مغایرت صندوق/بانک با دفتر کل: %d کد حساب\n", ledgerMismatch)
+	}
+	if chequeMismatch, err := cheques.CheckAllocationConsistency(context.Background(), db); err != nil {
+		fmt.Printf("  ⚠ بررسی تخصیص چک‌ها ناموفق بود: %v\n", err)
+	} else if chequeMismatch == 0 {
+		fmt.Println("  ✓ تخصیص چک‌ها با مطالبات و پیش‌پرداخت‌ها هم‌خوان است")
+	} else {
+		fmt.Printf("  ✗ مغایرت تخصیص چک‌ها: %d سند\n", chequeMismatch)
 	}
 
 	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)
@@ -417,6 +440,25 @@ func handleServe() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Migrationها و سپس Bootstrap شناسهٔ نصب: پس از موفقیت Migrationها و پیش از
+	// شنود HTTP (KEY-SPEC-BAARAVAR-ID-001 §5). در صورت خطای شناسه، حسابداری
+	// محلی ادامه می‌یابد ولی هیچ سطح شریکی نباید باز شود (fail-closed).
+	migDir, err := filepath.Abs(migrationsDir)
+	if err != nil {
+		migDir = migrationsDir
+	}
+	if err := sqlite.NewMigrator(db, migDir).Up(); err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در Migration: %v\n", err)
+		os.Exit(1)
+	}
+	if res, err := identity.New(db).Bootstrap(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "هشدار: شناسهٔ نصب نامشخص است (%v)؛ فقط حسابداری محلی ادامه می‌یابد.\n", err)
+	} else if res.Created {
+		fmt.Println("وضعیت شناسهٔ نصب: ایجاد شد")
+	} else {
+		fmt.Println("وضعیت شناسهٔ نصب: تأیید شد")
+	}
+
 	// نصب تازه هیچ دوره مالی ندارد و بدون آن هیچ سندی ثبت نمی‌شود؛ دوره سال
 	// جاری (شمسی) در صورت نبود، خودکار ساخته می‌شود.
 	if p, err := fiscal.EnsureYearPeriod(ctx, db, time.Now().Format("2006-01-02")); err != nil {
@@ -425,31 +467,59 @@ func handleServe() {
 		fmt.Printf("دوره مالی فعال: %s (%s تا %s)\n", p.Name, p.StartDate, p.EndDate)
 	}
 
-	// پشتیبان‌گیری خودکار (بر اساس تنظیمات backup/*)
-	go backup.NewScheduler(db, version, backup.DefaultDir()).Start(ctx)
+	// همهٔ مسیرهای پشتیبان‌گیری (خودکار، دستی و API) کنار دیتابیس قرار می‌گیرند.
+	backupDir := filepath.Join(filepath.Dir(dbPath), "backups")
+	go backup.NewScheduler(db, version, backupDir).Start(ctx)
 
 	webDir := flagValue("--web", "frontend/dist")
 
-	// امنیت (P0-1): bind غیرمحلی بدون توکن ممنوع است. دادهٔ مالی فروشگاه نباید
-	// روی شبکهٔ محلی بدون احراز هویت در دسترس باشد.
+	// Network binding is disabled unless bearer authentication and TLS are
+	// configured. publicHost is the exact Host header accepted by the guard.
 	token := flagValue("--token", os.Getenv("BARAVAR_TOKEN"))
-	loopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+	tlsCert := flagValue("--tls-cert", "")
+	tlsKey := flagValue("--tls-key", "")
+	publicHost := flagValue("--public-host", "")
+	ip := net.ParseIP(host)
+	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	if (tlsCert == "") != (tlsKey == "") {
+		fmt.Fprintln(os.Stderr, "خطا: --tls-cert و --tls-key باید با هم تنظیم شوند.")
+		os.Exit(1)
+	}
 	if !loopback {
-		if len(token) < 16 {
+		if len(token) < 32 || tlsCert == "" || tlsKey == "" || publicHost == "" {
 			fmt.Fprintln(os.Stderr,
-				"خطا: اجرای سرور روی آدرس غیرمحلی بدون کد دسترسی مجاز نیست.\n"+
-					"  یا --host را همان 127.0.0.1 بگذارید، یا توکن دست‌کم ۱۶ نویسه‌ای بدهید:\n"+
-					"  baravar serve --host 0.0.0.0 --token <کد-دسترسی>")
+				"خطا: دسترسی شبکه فقط با توکن حداقل ۳۲ نویسه‌ای، TLS و --public-host مجاز است.\n"+
+					"نمونه: baravar serve --host 0.0.0.0 --public-host accounting.example --token <secret> --tls-cert server.crt --tls-key server.key")
 			os.Exit(1)
 		}
-		fmt.Printf("هشدار: سرور روی %s باز است؛ همهٔ درخواست‌های API توکن می‌خواهند.\n", host)
 	}
-
+	allowedHost := ""
+	if !loopback {
+		allowedHost = publicHost
+	}
+	server := api.New(db).WithWebDir(webDir).WithBackupDir(backupDir).
+		WithToken(token).WithLocalBrowserBoundary(allowedHost, !loopback)
+	addr := net.JoinHostPort(host, port)
+	if tlsCert != "" {
+		fmt.Printf("بارآور — سرور API امن روی https://%s:%s (رابط کاربری: %s)\n", publicHostOrLoopback(publicHost, host), port, webDir)
+		if err := server.ListenAndServeTLS(ctx, addr, tlsCert, tlsKey); err != nil {
+			fmt.Fprintf(os.Stderr, "خطای سرور TLS: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	fmt.Printf("بارآور — سرور API محلی روی http://%s:%s (رابط کاربری: %s)\n", host, port, webDir)
-	if err := api.New(db).WithWebDir(webDir).WithToken(token).ListenAndServe(ctx, host+":"+port); err != nil {
+	if err := server.ListenAndServe(ctx, addr); err != nil {
 		fmt.Fprintf(os.Stderr, "خطای سرور: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func publicHostOrLoopback(publicHost, bindHost string) string {
+	if publicHost != "" {
+		return publicHost
+	}
+	return bindHost
 }
 
 // handleReport گزارش‌های مالی و انبار را روی خروجی استاندارد چاپ می‌کند.
@@ -622,10 +692,10 @@ func lockFilePath() string { return filepath.Join(filepath.Dir(dbPath), "baravar
 // writeLockFile نشانه اجرای سرور را می‌نویسد.
 func writeLockFile() error {
 	path := lockFilePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o644)
+	return os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600)
 }
 
 // removeLockFile نشانه اجرا را پاک می‌کند.
@@ -660,11 +730,12 @@ func handleBackup() {
 	}
 	defer db.Close()
 
-	dir := flagValue("--dir", backup.DefaultDir())
+	dir := flagValue("--dir", filepath.Join(filepath.Dir(dbPath), "backups"))
 	name := ""
-	if output := flagValue("--output", ""); output != "" {
-		dir = filepath.Dir(output)
-		name = filepath.Base(output)
+	outputPath := flagValue("--output", "")
+	if outputPath != "" {
+		dir = filepath.Dir(outputPath)
+		name = filepath.Base(outputPath)
 	}
 
 	svc := backup.New(db, version)
@@ -679,9 +750,13 @@ func handleBackup() {
 			keep = n
 		}
 	}
-	removed, err := svc.Prune(dir, keep)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "هشدار در هرس پشتیبان‌های قدیمی: %v\n", err)
+	// An explicit --output path must never trigger deletion of unrelated .db files.
+	removed := 0
+	if outputPath == "" {
+		removed, err = svc.Prune(dir, keep)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار در هرس پشتیبان‌های قدیمی: %v\n", err)
+		}
 	}
 
 	fmt.Printf("پشتیبان ساخته شد: %s\n", info.Path)
@@ -763,6 +838,62 @@ func humanSize(bytes int64) string {
 	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
+// handlePartnerCredential مدیریت اعتبارنامه‌های شریک (قرارداد Snapshot v0.2 §7).
+//
+//	baravar partner-credential issue  --integration <id> [--scopes catalog:read,price:read]
+//	baravar partner-credential rotate --id <credential-id>
+//	baravar partner-credential revoke --id <credential-id>
+//
+// توکن فقط در لحظهٔ صدور/چرخش یک‌بار روی خروجی چاپ می‌شود و در پایگاه‌داده فقط
+// هش آن می‌ماند؛ هرگز در لاگ نوشته نمی‌شود.
+func handlePartnerCredential() {
+	if len(os.Args) < 3 {
+		fmt.Println("استفاده: baravar partner-credential <issue|rotate|revoke> [flags]")
+		return
+	}
+	connector := sqlite.NewConnector(dbPath)
+	db, err := connector.Connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "خطا در اتصال به دیتابیس: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	svc := partner.New(db)
+	ctx := context.Background()
+
+	switch os.Args[2] {
+	case "issue":
+		integration := flagValue("--integration", "")
+		scopes := strings.Split(flagValue("--scopes", partner.ScopeCatalogRead+","+partner.ScopePriceRead), ",")
+		cred, token, err := svc.IssueCredential(ctx, integration, scopes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("اعتبارنامهٔ شریک ساخته شد\n  شناسه: %s\n  یکپارچگی: %s\n  scopeها: %s\n  توکن (فقط همین یک‌بار نمایش داده می‌شود): %s\n",
+			cred.ID, cred.IntegrationID, cred.Scopes, token)
+	case "rotate":
+		id := flagValue("--id", "")
+		token, err := svc.RotateCredential(ctx, id)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("اعتبارنامه %s چرخش یافت\n  توکن جدید (فقط همین یک‌بار نمایش داده می‌شود): %s\n", id, token)
+	case "revoke":
+		id := flagValue("--id", "")
+		if err := svc.RevokeCredential(ctx, id); err != nil {
+			fmt.Fprintf(os.Stderr, "خطا: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("اعتبارنامه %s ابطال شد\n", id)
+	default:
+		fmt.Fprintln(os.Stderr, "زیردستور ناشناخته؛ استفاده: issue | rotate | revoke")
+		os.Exit(1)
+	}
+}
+
 // flagValue مقدار یک فلگ ساده (--name value) را برمی‌گرداند.
 func flagValue(name, def string) string {
 	for i, a := range os.Args {
@@ -806,6 +937,7 @@ func printUsage() {
 دستورات:
   migrate       اجرای Migration پایگاه داده (up, status, down)
   serve         اجرای سرور API
+  partner-credential  مدیریت اعتبارنامهٔ شریک سطح /partner/v1 (issue, rotate, revoke)
   backup        پشتیبان‌گیری از دیتابیس
   restore       بازیابی از پشتیبان
   health-check  بررسی سلامت سیستم
