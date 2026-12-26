@@ -322,7 +322,7 @@ export default function Products() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack products-page">
       <PageHelp
         title="کالاها و انبار"
         steps={[
@@ -333,7 +333,7 @@ export default function Products() {
         ]}
         note="بدون موجودی یا بهای تمام‌شده، فروش کالا با خطا متوقف می‌شود."
       />
-      <section className="panel">
+      <section className="panel products-import">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>ایمپورت دسته‌ای از CSV</h2>
           <button
@@ -381,7 +381,7 @@ export default function Products() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel product-create">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>کالای جدید</h2>
           <button
@@ -494,7 +494,7 @@ export default function Products() {
         {message && <div className="alert ok">{message}</div>}
       </section>
 
-      <section className="panel">
+      <section className="panel products-stock-overview">
         <h2>موجودی کالاها</h2>
         {rows.length === 0 ? (
           <p className="muted">هنوز کالایی ثبت نشده است.</p>
@@ -534,7 +534,7 @@ export default function Products() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel products-adjustments">
         <h2>موجودی اولیه و تعدیل انبار</h2>
         <form onSubmit={submitAdjustment} className="stack">
           <div className="row">
@@ -626,7 +626,7 @@ export default function Products() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel products-categories">
         <h2>دسته‌بندی کالا</h2>
         <form
           className="row"
@@ -696,7 +696,7 @@ export default function Products() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel products-catalogue">
         <div className="row">
           <h2 className="grow">فهرست کالاها ({products.length})</h2>
           <select
@@ -757,7 +757,7 @@ export default function Products() {
       </section>
 
       {detail && (
-        <section className="panel" title="اطلاعات کامل کالا">
+        <section className="panel product-dossier" title="اطلاعات کامل کالا">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <h2>جزئیات کالا — {detail.name}</h2>
             <button className="ghost" onClick={() => setDetail(null)} title="بستن جزئیات">
@@ -869,7 +869,7 @@ export default function Products() {
       )}
 
       {cardex && (
-        <section className="panel">
+        <section className="panel product-cardex">
           <div className="row">
             <h2 className="grow">
               گردش کالا — {cardex.name} ({cardex.sku})
