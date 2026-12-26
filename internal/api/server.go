@@ -1361,13 +1361,14 @@ type itemPayload struct {
 }
 
 type saleDraftPayload struct {
-	CustomerID     string        `json:"customerId"`
-	FinancialDate  string        `json:"financialDate"`
-	Items          []itemPayload `json:"items"`
-	PaidTotal      int64         `json:"paidTotal"`
-	CashAccountID  string        `json:"cashAccountId"`
-	IdempotencyKey string        `json:"idempotencyKey"`
-	Notes          string        `json:"notes"`
+	CustomerID           string        `json:"customerId"`
+	FinancialDate        string        `json:"financialDate"`
+	Items                []itemPayload `json:"items"`
+	PaidTotal            int64         `json:"paidTotal"`
+	CashAccountID        string        `json:"cashAccountId"`
+	IdempotencyKey       string        `json:"idempotencyKey"`
+	Notes                string        `json:"notes"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
 }
 
 func toSaleItems(items []itemPayload) []sales.Item {
@@ -1390,6 +1391,7 @@ func (s *Server) handleCreateSaleDraft(w http.ResponseWriter, r *http.Request) {
 	id, docNo, err := s.sales.CreateDraft(r.Context(), sales.SaleRequest{
 		CustomerID: payload.CustomerID, FinancialDate: payload.FinancialDate,
 		Items: toSaleItems(payload.Items), PaidTotal: payload.PaidTotal, CashAccountID: payload.CashAccountID, IdempotencyKey: payload.IdempotencyKey, Notes: payload.Notes,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1592,13 +1594,14 @@ func (s *Server) handleDeleteSaleDraft(w http.ResponseWriter, r *http.Request) {
 // --- خرید ---
 
 type purchaseDraftPayload struct {
-	SupplierID    string        `json:"supplierId"`
-	FinancialDate string        `json:"financialDate"`
-	Items         []itemPayload `json:"items"`
-	LandedCost    int64         `json:"landedCost"`
-	PaidTotal     int64         `json:"paidTotal"`
-	CashAccountID string        `json:"cashAccountId"`
-	Notes         string        `json:"notes"`
+	SupplierID           string        `json:"supplierId"`
+	FinancialDate        string        `json:"financialDate"`
+	Items                []itemPayload `json:"items"`
+	LandedCost           int64         `json:"landedCost"`
+	PaidTotal            int64         `json:"paidTotal"`
+	CashAccountID        string        `json:"cashAccountId"`
+	Notes                string        `json:"notes"`
+	InvoiceDiscountTotal int64         `json:"invoiceDiscountTotal"`
 }
 
 func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Request) {
@@ -1617,6 +1620,7 @@ func (s *Server) handleCreatePurchaseDraft(w http.ResponseWriter, r *http.Reques
 		SupplierID: payload.SupplierID, FinancialDate: payload.FinancialDate,
 		Items: items, LandedCost: payload.LandedCost,
 		PaidTotal: payload.PaidTotal, CashAccountID: payload.CashAccountID, Notes: payload.Notes,
+		InvoiceDiscountTotal: payload.InvoiceDiscountTotal,
 	})
 	if err != nil {
 		writeDomainError(w, err)

@@ -1167,3 +1167,16 @@ test('مغایرت‌گیری صورت‌حساب بانک', async ({ page }) =>
   await expect(panel).toContainText('فقط در صورت‌حساب')
   await expect(panel).toContainText('تطبیق‌خورده:')
 })
+
+test('تخفیف کل فاکتور فروش در جمع نمایشی اعمال می‌شود', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  const totals = page.locator('.totals')
+  await expect(totals).toContainText('مبلغ کالا پس از تخفیف سطری')
+  await totals.locator('.numpad-field', { hasText: 'تخفیف کل فاکتور' }).locator('input').fill('10000')
+  await expect(totals).toContainText('مبلغ کالا پس از تخفیف کل')
+  await expect(totals).toContainText('مبلغ کل')
+})

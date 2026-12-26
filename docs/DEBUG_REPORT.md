@@ -2623,3 +2623,44 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
 - **مرور کامل**: `go build ./...`، `go vet ./...`، `gofmt -l .` تمیز؛
   `npm run build` سبز؛ `go test ./... -count=1` = **EXIT=0**؛ Playwright محلی
   ۵۴/۵۴ روی دادهٔ تازه.
+
+---
+
+## دور نودوسوم — پورت تخفیف کل فاکتور از شاخهٔ P0 (Migration 0074) (۲۰۲۶-۱۲-۲۶)
+
+- **Migration 0074_invoice_discount.sql** (بخش باقی‌ماندهٔ P0-0051): ستون‌های
+  `sales.invoice_discount_total`، `purchases.invoice_discount_total`،
+  `sale_items/purchase_items.invoice_discount_allocated`، `tax_input`،
+  `tax_rate_bp`؛ backfill `tax_input = line_tax` فقط برای پیش‌نویس‌های موجود؛
+  اسناد قطعی تاریخی دست‌نخورده.
+- **`internal/core/money`**: `AllocateProportionally` (توزیع نسبتی بدون سرریز
+  با جمع تجمعی؛ باقی‌مانده گردکردن روی آخرین قلم؛ جمع دقیقاً برابر total) و
+  `AdjustExplicitTax` (کاهش مالیات صریح ورودی متناسب با تخفیف تخصیص‌یافته؛
+  بدون تخفیف = بدون تغییر؛ خط صفر خالص در فاکتور تخفیف‌دار = مالیات صفر) —
+  با آزمون‌های `invoice_discount_test.go`.
+- **`internal/sales` و `internal/purchasing`**: `InvoiceDiscountTotal` در
+  درخواست؛ اعتبارسنجی منفی/بیشتر از جمع خالص اقلام؛ `AddItem` و `createDraftTx`
+  با `tax_input`/`tax_rate_bp` (Snapshot نرخ) و `invoice_discount_allocated=0`؛
+  `recomputeDraft` توزیع تخفیف، محاسبه مالیات (صریح تعدیل‌شده یا خودکار روی
+  مبنای پس از تخفیف)، `line_total`، جمع‌ها و `discount_total = سطری + کل فاکتور`؛
+  هش ایدمپوتنسی درخواست شامل `InvoiceDiscountTotal`؛ `postDraftTx` بدون تغییر
+  (از `discount_total`/`subtotal`/`total` استفاده می‌کند). قواعد ثبت موجود:
+  `4001` بستانکار subtotal، `4102` بدهکار discount، `2200` بستانکار tax،
+  `1101` بدهکار total → درآمد خالص = ۴۰۰۱ − ۴۱۰۲.
+- **API**: `invoiceDiscountTotal` در `saleDraftPayload` و `purchaseDraftPayload`.
+- **UI**: صفحهٔ فروش (تخفیف کل فاکتور با `NumberPadInput`، نمایش «پس از تخفیف
+  سطری/کل»، توزیع همان الگوریتم سرور، `Math.trunc` برای تطبیق مالیات نمایشی با
+  سرور، پاک شدن با خالی شدن سبد، ارسال در payload و PendingSale)؛ صفحهٔ خرید
+  (تخفیف کل + بارگذاری تنظیمات مالیات + نمایش مالیات/هزینه جانبی/جمع خالص).
+- **آزمون‌ها**: `internal/sales/invoice_discount_test.go` (توزیع ۳۳/۳۳/۳۴،
+  مالیات ۲۶۹۹۰، سند ۴۱۰۲/۲۲۰۰/۱۱۰۱/۱۲۰۱، تطبیق گزارش کالا با درآمد خالص
+  P&L، مالیات صریح تعدیل‌شده و حفظ مالیات صریح بدون تخفیف)،
+  `internal/purchasing/invoice_discount_test.go` (تخفیف پیش از هزینه جانبی:
+  موجودی ۳۲۹۹۰۰ = ۱۳۰۱، بدهی ۳۵۶۸۹۰)، `internal/api/invoice_discount_test.go`
+  (فروش/خرید + رد منفی/بیش از خالص)،
+  `tests/upgrade/invoice_discount_migration_test.go` (پایگاه ۶۹→۷۰: پیش‌نویس
+  قدیمی حفظ، `tax_input` کپی `line_tax`)، Playwright «تخفیف کل فاکتور فروش».
+- **مرور کامل**: `go build ./...`، `go vet ./...`، `gofmt -l .` تمیز؛
+  `npm run build` سبز؛ `go test ./... -count=1` = **EXIT=0**؛ Playwright محلی
+  ۵۵/۵۵؛ Migration تازه ۷۰ فایل + health-check پاک.
+- **پورت P0 با این دور کامل شد** (هیچ فایل P0 باقی نمانده که پورت نشده باشد).

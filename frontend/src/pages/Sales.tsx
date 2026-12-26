@@ -31,6 +31,7 @@ type PendingSaleSubmission = {
     items: SaleItemInput[]
     paidTotal: number
     cashAccountId?: string
+    invoiceDiscountTotal?: number
   }
 }
 
@@ -41,6 +42,7 @@ export default function Sales() {
   const [sugg, setSugg] = useState<ProductMatch[]>([])
   const [suggOpen, setSuggOpen] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
+  const [invoiceDiscount, setInvoiceDiscount] = useState(0)
   const [selected, setSelected] = useState(-1)
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
   const [paid, setPaid] = useState<number | null>(null)
@@ -157,14 +159,38 @@ export default function Sales() {
       .catch(() => undefined)
   }, [])
 
+  useEffect(() => {
+    if (cart.length === 0 && invoiceDiscount !== 0) {
+      setInvoiceDiscount(0)
+    }
+  }, [cart.length, invoiceDiscount])
+
   const netTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  // توزیع تخفیف کل فاکتور به نسبت خالص هر قلم (همان الگوریتم سرور:
+  // جمع تجمعی با تقسیم صحیح و باقی‌مانده روی آخرین قلم)
+  const discountWeights = cart.map((l) => l.quantity * l.unitPrice - l.lineDiscount)
+  const weightSum = discountWeights.reduce((sum, weight) => sum + weight, 0)
+  let cumulativeWeight = 0
+  let previousShare = 0
+  const invoiceDiscountShares = discountWeights.map((weight, index) => {
+    cumulativeWeight += weight
+    const cumulativeShare =
+      index === discountWeights.length - 1
+        ? Math.min(invoiceDiscount, weightSum)
+        : weightSum > 0
+          ? Math.floor((Math.min(invoiceDiscount, weightSum) * cumulativeWeight) / weightSum)
+          : 0
+    const share = cumulativeShare - previousShare
+    previousShare = cumulativeShare
+    return share
+  })
   const taxTotal = taxCfg.enabled
-    ? cart.reduce((sum, l) => {
-        const net = l.quantity * l.unitPrice - l.lineDiscount
-        return sum + Math.round((net * taxCfg.rateBP) / 10000)
+    ? cart.reduce((sum, l, index) => {
+        const net = l.quantity * l.unitPrice - l.lineDiscount - (invoiceDiscountShares[index] ?? 0)
+        return sum + Math.trunc((net * taxCfg.rateBP) / 10000)
       }, 0)
     : 0
-  const total = netTotal + taxTotal
+  const total = netTotal - invoiceDiscount + taxTotal
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
@@ -404,6 +430,7 @@ export default function Sales() {
           })),
           paidTotal: effectivePaid,
           cashAccountId: effectivePaid > 0 ? cashAccountId : undefined,
+          invoiceDiscountTotal: invoiceDiscount,
         }
         submission = {
           idempotencyKey: window.crypto.randomUUID(),
@@ -428,6 +455,7 @@ export default function Sales() {
       const result = await api.postSale(draftId)
       setLastSale(result)
       setCart([])
+      setInvoiceDiscount(0)
       setPaid(null)
       setPendingSale(null)
       window.localStorage.removeItem(PENDING_SALE_STORAGE_KEY)
@@ -599,7 +627,17 @@ export default function Sales() {
 
             <div className="totals">
               <div>
-                مبلغ کالا: <strong>{rial(netTotal)}</strong>
+                مبلغ کالا پس از تخفیف سطری: <strong>{rial(netTotal)}</strong>
+              </div>
+              <NumberPadInput
+                label="تخفیف کل فاکتور (ریال)"
+                value={invoiceDiscount}
+                onChange={setInvoiceDiscount}
+                max={netTotal}
+                placeholder="۰ تا جمع خالص کالا"
+              />
+              <div>
+                مبلغ کالا پس از تخفیف کل: <strong>{rial(netTotal - invoiceDiscount)}</strong>
               </div>
               {taxTotal > 0 && (
                 <div title={`نرخ ${(taxCfg.rateBP / 100).toFixed(2)}٪`}>

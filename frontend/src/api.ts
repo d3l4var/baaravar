@@ -564,6 +564,7 @@ export const api = {
     cashAccountId?: string
     idempotencyKey?: string
     notes?: string
+    invoiceDiscountTotal?: number
   }) =>
     request<{ saleId: string; documentNo: string }>('/api/sales/drafts', {
       method: 'POST',
@@ -994,6 +995,7 @@ export const api = {
     paidTotal: number
     cashAccountId?: string
     notes?: string
+    invoiceDiscountTotal?: number
   }) =>
     request<{ purchaseId: string; documentNo: string }>('/api/purchases/drafts', {
       method: 'POST',
