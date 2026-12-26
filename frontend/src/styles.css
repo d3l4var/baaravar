@@ -1387,3 +1387,91 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
 @media (max-width: 700px) {
   .dashboard-page .dashboard-kpis { grid-template-columns: 1fr; }
 }
+
+
+/* POS v2 — scan-first entry and visually distinct settlement area */
+.sales-page { gap: 16px; }
+.sales-page .pos-pending {
+  border-color: color-mix(in srgb,var(--warn) 52%,var(--line));
+  background: color-mix(in srgb,var(--warn) 7%,var(--panel));
+}
+.sales-page .pos-scan-panel {
+  border-color: color-mix(in srgb,var(--brand) 38%,var(--line));
+}
+.sales-page .pos-scan-panel form.row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 10px;
+}
+.sales-page .pos-scan-panel form.row input {
+  min-width: 0;
+  min-height: 52px;
+  font-size: 16px;
+  letter-spacing: .01em;
+}
+.sales-page .pos-scan-panel form.row button {
+  min-width: 112px;
+  min-height: 52px;
+  font-weight: 700;
+}
+.sales-page .pos-basket-panel { min-width: 0; }
+.sales-page .pos-basket-panel > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.sales-page .pos-basket-panel tbody tr.selected {
+  background: color-mix(in srgb,var(--brand-soft) 65%,transparent);
+  outline: 1px solid color-mix(in srgb,var(--brand) 35%,transparent);
+  outline-offset: -1px;
+}
+.sales-page .pos-basket-panel .qty { min-height: 44px; }
+.sales-page .pos-settlement {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(150px,1fr));
+  align-items: end;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-inset);
+}
+.sales-page .pos-settlement > * { min-width: 0; }
+.sales-page .pos-settlement .pos-grand-total {
+  grid-column: span 2;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb,var(--brand) 38%,var(--line));
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--ink);
+  font-weight: 700;
+}
+.sales-page .pos-settlement .pos-grand-total strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--brand);
+  font-size: clamp(20px,2vw,27px);
+  font-variant-numeric: tabular-nums;
+}
+.sales-page .pos-settlement .pos-credit-balance {
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--warn);
+  background: color-mix(in srgb,var(--warn) 7%,transparent);
+}
+.sales-page .pos-settlement button.primary {
+  min-height: 48px;
+  font-weight: 800;
+}
+.sales-page .pos-last-sale {
+  border-style: dashed;
+  box-shadow: none;
+}
+@media (max-width: 1180px) {
+  .sales-page .pos-settlement { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 700px) {
+  .sales-page .pos-settlement { grid-template-columns: 1fr; }
+  .sales-page .pos-settlement .pos-grand-total { grid-column: auto; }
+}
