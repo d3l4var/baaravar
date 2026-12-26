@@ -1768,3 +1768,30 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
   .cash-page .form-row,
   .settings-page .form-row { grid-template-columns: 1fr; }
 }
+
+
+/* Reports v2 — decision hierarchy: statements first, operational drill-down second */
+.reports-page .report-pnl,
+.reports-page .report-balance-sheet,
+.reports-page .report-trial-balance {
+  border-color: color-mix(in srgb,var(--brand) 34%,var(--line));
+  background: var(--surface-raised);
+}
+.reports-page .report-balance-sheet .badge,
+.reports-page .report-trial-balance .badge { font-weight: 800; }
+.reports-page .report-pnl .total-row,
+.reports-page .report-balance-sheet .total-row,
+.reports-page .report-trial-balance .total-row {
+  background: var(--brand-soft);
+  color: var(--ink);
+  font-weight: 800;
+}
+.reports-page .report-ledger,
+.reports-page .report-daily-sales,
+.reports-page .report-net-sales { background: var(--surface-raised); }
+.cash-page .cash-account-ledger { border-color: color-mix(in srgb,var(--brand) 34%,var(--line)); }
+.cash-page .cash-entry-panel { background: var(--surface-raised); border-color: color-mix(in srgb,var(--brand) 24%,var(--line)); }
+.cash-page .cash-entry-panel button.primary { min-height: 48px; }
+.cash-page .cash-transfer-panel,
+.cash-page .cash-reconciliation-panel { box-shadow: none; background: var(--surface-raised); }
+.cash-page .cash-reconciliation-panel { border-color: color-mix(in srgb,var(--warn) 35%,var(--line)); }
