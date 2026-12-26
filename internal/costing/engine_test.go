@@ -379,7 +379,10 @@ func TestCOST008TransferIntoUnresolvedShortfallIsRejected(t *testing.T) {
 				return err
 			})
 
-			transferEvent := recordEvent(t, db, "cost008:transfer:"+method, events.EventTypeStockTransferred, "stock_document", "cost008-transfer-"+method)
+			// Transfer must reject on the destination shortfall guard before
+			// consuming an event. Do not persist an orphan business event for a
+			// transfer that is expected to be rejected.
+			transferEvent := "evt-cost008-transfer-" + method
 			tx, err := db.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatalf("begin transfer transaction: %v", err)
