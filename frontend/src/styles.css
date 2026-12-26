@@ -1319,3 +1319,71 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important; }
 }
+
+
+/* Dashboard v2 — management overview, not a generic card wall */
+.dashboard-page { gap: 18px; }
+.dashboard-page > .page-help { margin-bottom: 2px; }
+.dashboard-page .dashboard-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.dashboard-page .dashboard-kpis > .card {
+  min-width: 0;
+  min-height: 104px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 18px;
+}
+.dashboard-page .dashboard-kpis .card-title {
+  color: var(--muted);
+  font-size: 12px;
+}
+.dashboard-page .dashboard-kpis .card-value {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.dashboard-page .dashboard-report,
+.dashboard-page .dashboard-stock {
+  min-width: 0;
+}
+.dashboard-page .dashboard-report > .row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dashboard-page .dashboard-stock > table,
+.dashboard-page .dashboard-stock .dashboard-expiring > table,
+.dashboard-page .dashboard-stock .dashboard-cheques > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  white-space: nowrap;
+}
+.dashboard-page .dashboard-stock .dashboard-expiring,
+.dashboard-page .dashboard-stock .dashboard-cheques {
+  margin-top: 18px;
+  background: var(--surface-raised);
+  box-shadow: none;
+}
+.dashboard-page .dashboard-stock h2,
+.dashboard-page .dashboard-stock h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dashboard-page .dashboard-stock td,
+.dashboard-page .dashboard-stock th {
+  vertical-align: middle;
+}
+.dashboard-page .dashboard-stock .bad {
+  font-weight: 700;
+}
+@media (max-width: 1180px) {
+  .dashboard-page .dashboard-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .dashboard-page .dashboard-kpis { grid-template-columns: 1fr; }
+}
