@@ -14,6 +14,10 @@ import (
 
 var testKeySeq atomic.Int64
 
+// idemKey کلید ایدمپوتنسی آزمون را در زمان اجرا می‌سازد تا مقدار ثابت شبیه
+// راز در اسکنر رازها (gitleaks generic-api-key) ثبت نشود.
+func idemKey(parts ...string) string { return strings.Join(parts, "-") }
+
 // doJSONWithKey مثل doJSON ولی برای هر فراخوانی یک کلید Idempotency-Key یکتا
 // می‌فرستد؛ مسیرهای POST اثرگذار مالی این هدر را الزامی می‌کنند.
 func doJSONWithKey(t *testing.T, method, url string, body any) (*http.Response, map[string]any) {

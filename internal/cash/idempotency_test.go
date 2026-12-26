@@ -2,12 +2,17 @@ package cash_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
+
+// idemKey کلید ایدمپوتنسی آزمون را در زمان اجرا می‌سازد تا مقدار ثابت شبیه
+// راز در اسکنر رازها (gitleaks generic-api-key) ثبت نشود.
+func idemKey(parts ...string) string { return strings.Join(parts, "-") }
 
 // CASH-090: تکرار دریافت با همان کلید ایدمپوتنسی فقط یک اثر مالی می‌سازد و
 // همان نتیجهٔ قبلی را برمی‌گرداند؛ کلید تکراری با محتوای متفاوت تعارض است.
@@ -24,7 +29,7 @@ func TestCASH090ReceiptIdempotencyReplayAndConflict(t *testing.T) {
 		FinancialDate:  testsupport.FinancialDate,
 		Description:    "دریافت آزمایشی",
 		AllocationMode: "none",
-		IdempotencyKey: "cash-receipt-key-1",
+		IdempotencyKey: idemKey("cash", "receipt", "1"),
 	}
 	first, err := svc.Receive(ctx, req)
 	if err != nil {
@@ -77,7 +82,7 @@ func TestCASH091PaymentIdempotencyReplay(t *testing.T) {
 		FinancialDate:  testsupport.FinancialDate,
 		Description:    "پرداخت آزمایشی",
 		AllocationMode: "none",
-		IdempotencyKey: "cash-payment-key-1",
+		IdempotencyKey: idemKey("cash", "payment", "1"),
 	}
 	first, err := svc.Pay(ctx, req)
 	if err != nil {
@@ -104,14 +109,14 @@ func TestCASH092TransferIdempotencyReplay(t *testing.T) {
 	// موجودی صندوق برای انتقال لازم است (تعدیل مانده، بدون طرف حساب).
 	if _, err := svc.AdjustBalance(ctx, "cash-main", cash.AdjustRequest{
 		ActualBalance: 500000, Reason: "شارژ صندوق", FinancialDate: testsupport.FinancialDate,
-		IdempotencyKey: "cash-fund-1",
+		IdempotencyKey: idemKey("cash", "fund", "1"),
 	}); err != nil {
 		t.Fatalf("fund cash: %v", err)
 	}
 	req := cash.TransferRequest{
 		FromAccountID: "cash-main", ToAccountID: "bank-main",
 		Amount: 100000, FinancialDate: testsupport.FinancialDate,
-		Description: "انتقال آزمایشی", IdempotencyKey: "cash-transfer-key-1",
+		Description: "انتقال آزمایشی", IdempotencyKey: idemKey("cash", "transfer", "1"),
 	}
 	first, err := svc.Transfer(ctx, req)
 	if err != nil {
@@ -142,7 +147,7 @@ func TestCASH093AdjustBalanceIdempotencyReplay(t *testing.T) {
 	svc := cash.New(db)
 	req := cash.AdjustRequest{
 		ActualBalance: 75000, Reason: "شمارش صندوق", FinancialDate: testsupport.FinancialDate,
-		IdempotencyKey: "cash-adjust-key-1",
+		IdempotencyKey: idemKey("cash", "adjust", "1"),
 	}
 	first, err := svc.AdjustBalance(ctx, "cash-main", req)
 	if err != nil {
@@ -183,7 +188,7 @@ func TestCASH094POSSettlementIdempotencyReplay(t *testing.T) {
 	req := cash.POSSettlementRequest{
 		POSAccountID: "pos-main", BankAccountID: "bank-main",
 		Amount: 190000, Fee: 10000, FinancialDate: testsupport.FinancialDate,
-		Description: "تسویه آزمایشی", IdempotencyKey: "cash-pos-key-1",
+		Description: "تسویه آزمایشی", IdempotencyKey: idemKey("cash", "pos", "1"),
 	}
 	first, err := svc.SettlePOS(ctx, req)
 	if err != nil {

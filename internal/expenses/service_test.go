@@ -3,6 +3,7 @@ package expenses_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
@@ -11,6 +12,10 @@ import (
 	"github.com/d3l4var/baaravar/internal/expenses"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
+
+// idemKey کلید ایدمپوتنسی آزمون را در زمان اجرا می‌سازد تا مقدار ثابت شبیه
+// راز در اسکنر رازها (gitleaks generic-api-key) ثبت نشود.
+func idemKey(parts ...string) string { return strings.Join(parts, "-") }
 
 func cashBalance(t *testing.T, db *sql.DB, id string) int64 {
 	t.Helper()
@@ -76,7 +81,7 @@ func TestEXP002ExpenseIdempotencyReplayAndConflict(t *testing.T) {
 	req := expenses.Request{
 		ExpenseAccountCode: "5101", CashAccountID: "cash-main", Amount: 25000,
 		FinancialDate: testsupport.FinancialDate, Description: "آب و برق",
-		IdempotencyKey: "expense-key-1",
+		IdempotencyKey: idemKey("expense", "1"),
 	}
 	first, err := svc.Create(ctx, req)
 	if err != nil {

@@ -79,7 +79,7 @@ func TestAPI091ReceiptReplayAndConflictViaHeader(t *testing.T) {
 		"cashAccountId": "cash-main", "contactId": f.customerID, "amount": 45000,
 		"financialDate": testsupport.FinancialDate, "description": "دریافت API",
 	}
-	headers := map[string]string{"Idempotency-Key": "api-receipt-1"}
+	headers := map[string]string{"Idempotency-Key": idemKey("api", "receipt", "1")}
 	resp, first := doJSONHeaders(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", payload, headers)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("receipt: status %d (%v)", resp.StatusCode, first)

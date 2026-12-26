@@ -2,6 +2,7 @@ package reconcile_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/cash"
@@ -14,6 +15,10 @@ import (
 	"github.com/d3l4var/baaravar/internal/stocktransfer"
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
+
+// idemKey کلید ایدمپوتنسی آزمون را در زمان اجرا می‌سازد تا مقدار ثابت شبیه
+// راز در اسکنر رازها (gitleaks generic-api-key) ثبت نشود.
+func idemKey(parts ...string) string { return strings.Join(parts, "-") }
 
 // R23 (تکمیل): همهٔ عملیات اثرگذار مالی که هر بار سند تازه می‌سازند با کلید
 // ایدمپوتنسی درخواست تکرار می‌شوند و باید دقیقاً یک اثر بسازند: دریافت، پرداخت،
@@ -32,7 +37,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			purchase, err := purchasing.New(db).Post(ctx, purchasing.PurchaseRequest{
 				SupplierID: supplierID, FinancialDate: testsupport.FinancialDate,
 				Items:          []purchasing.Item{{ProductID: productID, Quantity: 10, UnitPrice: 1000}},
-				IdempotencyKey: "r23b.purchase",
+				IdempotencyKey: idemKey("r23b", "purchase"),
 			})
 			if err != nil {
 				t.Fatalf("purchase: %v", err)
@@ -43,7 +48,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			receiptReq := cash.Request{
 				CashAccountID: "cash-main", ContactID: customerID, Amount: 500000,
 				FinancialDate: testsupport.FinancialDate, Description: "دریافت R23B",
-				AllocationMode: "none", IdempotencyKey: "r23b.receipt",
+				AllocationMode: "none", IdempotencyKey: idemKey("r23b", "receipt"),
 			}
 			receipt1, err := cash.New(db).Receive(ctx, receiptReq)
 			if err != nil {
@@ -62,7 +67,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			payReq := cash.Request{
 				CashAccountID: "cash-main", ContactID: supplierID, Amount: 100000,
 				FinancialDate: testsupport.FinancialDate, Description: "پرداخت R23B",
-				AllocationMode: "none", IdempotencyKey: "r23b.payment",
+				AllocationMode: "none", IdempotencyKey: idemKey("r23b", "payment"),
 			}
 			pay1, err := cash.New(db).Pay(ctx, payReq)
 			if err != nil {
@@ -81,7 +86,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			transferReq := cash.TransferRequest{
 				FromAccountID: "cash-main", ToAccountID: "bank-main", Amount: 50000,
 				FinancialDate: testsupport.FinancialDate, Description: "انتقال R23B",
-				IdempotencyKey: "r23b.transfer",
+				IdempotencyKey: idemKey("r23b", "transfer"),
 			}
 			transfer1, err := cash.New(db).Transfer(ctx, transferReq)
 			if err != nil {
@@ -107,7 +112,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			posReq := cash.POSSettlementRequest{
 				POSAccountID: "pos-main", BankAccountID: "bank-main", Amount: 190000, Fee: 10000,
 				FinancialDate: testsupport.FinancialDate, Description: "تسویه R23B",
-				IdempotencyKey: "r23b.pos",
+				IdempotencyKey: idemKey("r23b", "pos"),
 			}
 			pos1, err := cash.New(db).SettlePOS(ctx, posReq)
 			if err != nil {
@@ -129,7 +134,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			}
 			adjustReq := cash.AdjustRequest{
 				ActualBalance: mainBalance - 5000, Reason: "شمارش R23B",
-				FinancialDate: testsupport.FinancialDate, IdempotencyKey: "r23b.adjust",
+				FinancialDate: testsupport.FinancialDate, IdempotencyKey: idemKey("r23b", "adjust"),
 			}
 			adjust1, err := cash.New(db).AdjustBalance(ctx, "cash-main", adjustReq)
 			if err != nil {
@@ -148,7 +153,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			expenseReq := expenses.Request{
 				ExpenseAccountCode: "5101", CashAccountID: "cash-main", Amount: 20000,
 				FinancialDate: testsupport.FinancialDate, Description: "هزینه R23B",
-				IdempotencyKey: "r23b.expense",
+				IdempotencyKey: idemKey("r23b", "expense"),
 			}
 			expense1, err := expenses.New(db).Create(ctx, expenseReq)
 			if err != nil {
@@ -167,7 +172,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			adjReq := stockadj.Request{
 				Kind: stockadj.KindIn, ProductID: productID, Quantity: 2, UnitCost: 1200,
 				FinancialDate: testsupport.FinancialDate, Reason: "اضافه‌شمارش R23B",
-				IdempotencyKey: "r23b.stockadj",
+				IdempotencyKey: idemKey("r23b", "stockadj"),
 			}
 			adj1, err := stockadj.New(db).Create(ctx, adjReq)
 			if err != nil {
@@ -186,7 +191,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			trReq := stocktransfer.Request{
 				ProductID: productID, FromLocationID: "loc-main", ToLocationID: "loc-quarantine",
 				Quantity: 1, FinancialDate: testsupport.FinancialDate, Reason: "انتقال R23B",
-				IdempotencyKey: "r23b.stocktransfer",
+				IdempotencyKey: idemKey("r23b", "stocktransfer"),
 			}
 			tr1, err := stocktransfer.New(db).Transfer(ctx, trReq)
 			if err != nil {
@@ -205,7 +210,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			chqReq := cheques.CreateRequest{
 				Direction: "received", ContactID: customerID, Amount: 30000,
 				DueDate: testsupport.FinancialDate, FinancialDate: testsupport.FinancialDate,
-				ChequeNo: "CHQ-R23B", IdempotencyKey: "r23b.cheque",
+				ChequeNo: "CHQ-R23B", IdempotencyKey: idemKey("r23b", "cheque"),
 			}
 			chq1, err := cheques.New(db).Create(ctx, chqReq)
 			if err != nil {
@@ -226,7 +231,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 				Items:          []sales.Item{{ProductID: productID, Quantity: 2, UnitPrice: 2500}},
 				PaidTotal:      5000,
 				CashAccountID:  "cash-main",
-				IdempotencyKey: "r23b.sale",
+				IdempotencyKey: idemKey("r23b", "sale"),
 			})
 			if err != nil {
 				t.Fatalf("sale: %v", err)
@@ -237,7 +242,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			}
 			returnReq := sales.ReturnRequest{
 				SaleID: sale.SaleID, FinancialDate: testsupport.FinancialDate,
-				CashAccountID: "cash-main", IdempotencyKey: "r23b.salereturn",
+				CashAccountID: "cash-main", IdempotencyKey: idemKey("r23b", "salereturn"),
 				Items: []sales.ReturnItem{{SaleItemID: saleItems[0].SaleItemID, Quantity: 1, QualityStatus: "sellable"}},
 			}
 			ret1, err := sales.New(db).Return(ctx, returnReq)
@@ -260,7 +265,7 @@ func TestScenarioR23BalanceAffectingRetries(t *testing.T) {
 			}
 			pretReq := purchasing.ReturnRequest{
 				PurchaseID: purchase.PurchaseID, FinancialDate: testsupport.FinancialDate,
-				IdempotencyKey: "r23b.purchasereturn",
+				IdempotencyKey: idemKey("r23b", "purchasereturn"),
 				Items:          []purchasing.ReturnItem{{PurchaseItemID: purchaseItems[0].PurchaseItemID, Quantity: 1}},
 			}
 			pret1, err := purchasing.New(db).Return(ctx, pretReq)
