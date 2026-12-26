@@ -2244,3 +2244,101 @@ tbody tr:not(.total-row):hover td {
 @media (prefers-reduced-motion: reduce) {
   .panel { transition: none; }
 }
+
+
+/* Domain-specific refinements: distinguish workflows without recoloring data states. */
+/* Dashboard KPI order: revenue, COGS, gross profit, general-ledger balance. */
+.dashboard-kpis .card:nth-child(1)::before { background: var(--domain-sales); }
+.dashboard-kpis .card:nth-child(2)::before { background: var(--domain-purchases); }
+.dashboard-kpis .card:nth-child(3)::before { background: var(--ok); }
+.dashboard-kpis .card:nth-child(4)::before { background: var(--domain-finance); }
+.dashboard-kpis .card:nth-child(4).bad::before { background: var(--bad); }
+.dashboard-kpis .card:nth-child(4) .card-value { color: var(--ok); }
+.dashboard-kpis .card:nth-child(4).bad .card-value { color: var(--bad); }
+
+/* Sales and purchasing are high-frequency cashier workflows: keep the scan
+   action visually dominant and the grand total easy to locate. */
+.sales-page .pos-scan-panel {
+  border-top: 3px solid var(--domain-sales);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--domain-sales) 4%, var(--panel)), var(--panel) 76px);
+}
+.sales-page .pos-scan-panel input:focus {
+  outline: 2px solid color-mix(in srgb, var(--domain-sales) 22%, transparent);
+  border-color: var(--domain-sales);
+}
+.sales-page .pos-settlement .pos-grand-total {
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--domain-sales) 32%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--domain-sales) 8%, var(--panel));
+  color: var(--domain-sales);
+}
+.purchases-page .purchase-entry-panel {
+  border-top: 3px solid var(--domain-purchases);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--domain-purchases) 5%, var(--panel)), var(--panel) 76px);
+}
+.purchases-page .purchase-entry-panel input:focus {
+  outline: 2px solid color-mix(in srgb, var(--domain-purchases) 22%, transparent);
+  border-color: var(--domain-purchases);
+}
+.purchases-page .purchase-settlement .purchase-grand-total {
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--domain-purchases) 34%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--domain-purchases) 9%, var(--panel));
+  color: var(--domain-purchases);
+}
+
+/* Inventory screens: stock and product identity remain distinct from price. */
+.products-page .products-stock-overview { border-top: 2px solid var(--domain-inventory); }
+.products-page .products-catalogue .pcard {
+  text-align: start;
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.products-page .products-catalogue .pcard:hover {
+  border-color: color-mix(in srgb, var(--domain-inventory) 48%, var(--line));
+  transform: translateY(-1px);
+}
+.products-page .products-catalogue .pcard-price {
+  color: var(--domain-finance);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.products-page .product-dossier { border-top: 3px solid var(--domain-inventory); }
+.products-page .product-dossier .detail-grid strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Financial reporting: use domain color for report structure, and semantic
+   green/red only for actual financial outcomes or balance status. */
+.reports-page .report-pnl,
+.reports-page .report-balance-sheet,
+.reports-page .report-trial-balance { border-top: 2px solid var(--domain-analysis); }
+.reports-page .report-pnl .total-row td {
+  background: color-mix(in srgb, var(--domain-finance) 7%, var(--panel));
+}
+.reports-page .report-pnl .total-row:last-child td {
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+}
+.reports-page .report-balance-sheet > .row > .grow:first-child h3 { color: var(--domain-finance); }
+.reports-page .report-balance-sheet > .row > .grow:last-child h3 { color: var(--domain-purchases); }
+.reports-page .report-trial-balance .total-row td {
+  background: color-mix(in srgb, var(--domain-analysis) 8%, var(--panel));
+}
+.reports-page .report-balance-sheet .badge.ok,
+.reports-page .report-trial-balance .badge.ok {
+  background: color-mix(in srgb, var(--ok) 14%, var(--panel));
+  color: var(--ok);
+}
+.reports-page .report-balance-sheet .badge.bad,
+.reports-page .report-trial-balance .badge.bad {
+  background: color-mix(in srgb, var(--bad) 14%, var(--panel));
+  color: var(--bad);
+}
+@media (max-width: 760px) {
+  .sales-page .pos-settlement .pos-grand-total,
+  .purchases-page .purchase-settlement .purchase-grand-total {
+    width: 100%;
+    text-align: center;
+  }
+}
