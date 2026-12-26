@@ -225,7 +225,6 @@ export default function App() {
                 >
                   <span className="nav-trigger-icon" aria-hidden="true">{group.icon}</span>
                   <span>{group.label}</span>
-                  <span className="nav-chevron" aria-hidden="true">←</span>
                 </button>
               )
             })}
@@ -237,17 +236,23 @@ export default function App() {
               <section
                 id="expanded-navigation-panel"
                 className="nav-expanded-panel"
-                style={{ '--nav-offset': NAV_GROUPS.findIndex((item) => item.id === group.id) < 3
-                  ? `calc((100% + 10px) / 6 * ${NAV_GROUPS.findIndex((item) => item.id === group.id) + 2})`
-                  : '0px' } as CSSProperties}
+                style={(() => {
+                  const index = NAV_GROUPS.findIndex((item) => item.id === group.id)
+                  // پنل در سمتی باز می‌شود که فضای بیشتری دارد و با فاصلهٔ ۱۰px از گروه فعال شروع می‌شود.
+                  if (index < 3) {
+                    return {
+                      '--nav-offset': `calc((100% + 10px) / 6 * ${index + 2})`,
+                      '--nav-width': `calc(100% - (100% + 10px) / 6 * ${index + 2})`,
+                    } as CSSProperties
+                  }
+                  return {
+                    '--nav-offset': '0px',
+                    '--nav-width': `calc((100% + 10px) / 6 * ${index + 1} - 10px)`,
+                    flexDirection: 'row-reverse',
+                  } as CSSProperties
+                })()}
                 aria-label={`زیرصفحه‌های ${group.label}`}
               >
-                <div className="nav-expanded-heading">
-                  <span className="nav-expanded-icon" aria-hidden="true">{group.icon}</span>
-                  <span className="nav-expanded-title">{group.label}</span>
-                  <button type="button" className="nav-close" aria-label="بازگشت به همه گروه‌ها"
-                    onClick={() => { setOpenGroup(null); setPinnedGroup(false) }}>×</button>
-                </div>
                 <div className="nav-expanded-items">
                   {group.ids.map((id) => {
                     const item = TABS.find((entry) => entry.id === id)!
@@ -269,6 +274,8 @@ export default function App() {
                     )
                   })}
                 </div>
+                <button type="button" className="nav-close" aria-label="بازگشت به همه گروه‌ها"
+                  onClick={() => { setOpenGroup(null); setPinnedGroup(false) }}>×</button>
               </section>
             )
           })()}

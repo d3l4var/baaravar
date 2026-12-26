@@ -79,15 +79,45 @@ test('کلیک گروه، مقصد اصلی را باز و تمام عرض نا�
   expect(panelBox).not.toBeNull()
   expect(railBox).not.toBeNull()
   expect(Math.abs(panelBox!.height - railBox!.height)).toBeLessThanOrEqual(1)
-  // جایگاه گروه فعال حفظ می‌شود؛ پنل از لبهٔ دیگر نوار تا ابتدای دو جایگاه اول امتداد دارد.
-  const slot = (railBox!.width + 10) / 6
-  expect(panelBox!.width).toBeCloseTo(railBox!.width - 2 * slot, 0)
+  // جایگاه گروه فعال حفظ می‌شود؛ پنل با فاصلهٔ ۱۰px از گروه فعال تا لبهٔ دیگر نوار امتداد دارد.
+  const step = (railBox!.width + 10) / 6
+  expect(panelBox!.width).toBeCloseTo(railBox!.width - 2 * step, 0)
   expect(panelBox!.x).toBeCloseTo(railBox!.x, 0)
   expect(panelBox!.x + panelBox!.width).toBeLessThan(railBox!.x + railBox!.width)
+  await expect(nav.locator('.nav-expanded-heading')).toHaveCount(0)
+  // مقصد فعال باید با فاصلهٔ منطقی ۱۰px کنار گروه فعال قرار بگیرد.
+  const triggerBox = await rail.locator('.nav-trigger.active').boundingBox()
+  const activeItemBox = await panel.locator('.nav-menu-item.active').boundingBox()
+  expect(triggerBox).not.toBeNull()
+  expect(activeItemBox).not.toBeNull()
+  expect(triggerBox!.x - (activeItemBox!.x + activeItemBox!.width)).toBeGreaterThanOrEqual(8)
+  expect(triggerBox!.x - (activeItemBox!.x + activeItemBox!.width)).toBeLessThanOrEqual(14)
   await expect(panel.getByRole('button', { name: /خرید/ })).toBeVisible()
   await panel.getByRole('button', { name: /خرید/ }).click()
   await expect(page).toHaveURL(/#purchases$/)
   await expect(panel).toHaveCount(0)
+})
+
+test('گروه‌های سمت چپ پنل را در سمت راست و با فاصلهٔ منطقی از گروه فعال باز می‌کنند', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  await expect(nav.locator('.nav-chevron')).toHaveCount(0)
+  await nav.getByRole('button', { name: /مدیریت/ }).click()
+  const panel = nav.locator('.nav-expanded-panel')
+  await expect(panel).toBeVisible()
+  const triggerBox = await nav.locator('.nav-trigger.active').boundingBox()
+  const panelBox = await panel.boundingBox()
+  const itemBox = await panel.locator('.nav-menu-item.active').boundingBox()
+  expect(triggerBox).not.toBeNull()
+  expect(panelBox).not.toBeNull()
+  expect(itemBox).not.toBeNull()
+  expect(panelBox!.x).toBeGreaterThan(triggerBox!.x + triggerBox!.width)
+  expect(itemBox!.x - (triggerBox!.x + triggerBox!.width)).toBeGreaterThanOrEqual(8)
+  expect(itemBox!.x - (triggerBox!.x + triggerBox!.width)).toBeLessThanOrEqual(14)
+  const icon = nav.locator('.nav-trigger.active .nav-trigger-icon')
+  const iconBox = await icon.boundingBox()
+  expect(iconBox).not.toBeNull()
+  expect(iconBox!.width).toBeGreaterThanOrEqual(32)
 })
 
 test('خروج نشانگر ناوبری را نمی‌بندد؛ بستن فقط با فرمان صریح انجام می‌شود', async ({ page }) => {

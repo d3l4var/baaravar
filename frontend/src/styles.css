@@ -1208,8 +1208,6 @@ body { background: var(--bg); color: var(--ink); }
 }
 .nav-group { position: relative; }
 .nav-group > summary::-webkit-details-marker { display:none; }
-.nav-chevron { font-size: 15px; opacity: .7; transition: transform .16s ease; }
-.nav-group[open] .nav-chevron { transform: rotate(180deg); }
 .app-nav > .tab:hover, .nav-group > summary:hover {
   background: var(--surface-raised); color: var(--ink); border-color: var(--line);
 }
@@ -1360,10 +1358,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .dashboard-page .dashboard-stock > table,
 .dashboard-page .dashboard-stock .dashboard-expiring > table,
 .dashboard-page .dashboard-stock .dashboard-cheques > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
   white-space: nowrap;
 }
 .dashboard-page .dashboard-stock .dashboard-expiring,
@@ -1420,10 +1417,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 }
 .sales-page .pos-basket-panel { min-width: 0; }
 .sales-page .pos-basket-panel > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .sales-page .pos-basket-panel tbody tr.selected {
   background: color-mix(in srgb,var(--brand-soft) 65%,transparent);
@@ -1502,10 +1498,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .products-page .products-stock-overview > table,
 .products-page .products-adjustments > table,
 .products-page .product-cardex > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .products-page .products-catalogue > .row {
   align-items: center;
@@ -1590,10 +1585,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 }
 .purchases-page .purchase-basket-panel { min-width: 0; }
 .purchases-page .purchase-basket-panel > table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .purchases-page .purchase-settlement {
   display: grid;
@@ -1693,10 +1687,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .cheques-page > .panel table,
 .reports-page > .panel table,
 .settings-page > .panel table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  display: table;
+  width: 100%;
+  max-width: none;
 }
 .invoices-page .sub-row,
 .invoices-page .inline-detail {
