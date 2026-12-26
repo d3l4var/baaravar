@@ -580,8 +580,9 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	today := time.Now().In(time.Local)
 	limit := today.AddDate(0, 0, days).Format("2006-01-02")
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.expiry_date,
+		`SELECT p.id, p.sku, p.name, p.expiry_date, p.cost_method,
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(mav.value_total) FROM valuation_averages mav WHERE mav.product_id = p.id), 0),
 		        COALESCE((SELECT SUM(cl.remaining_value) FROM valuation_layers cl
 		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0)
 		   FROM products p
@@ -597,9 +598,18 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	out := []ExpiringRow{}
 	for rows.Next() {
 		var r ExpiringRow
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate,
-			&r.Quantity, &r.StockValue); err != nil {
+		var method string
+		var avgValue, fifoValue int64
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate, &method,
+			&r.Quantity, &avgValue, &fifoValue); err != nil {
 			return nil, fmt.Errorf("cannot scan expiring product: %w", err)
+		}
+		// ارزش موجودی بر اساس روش بهای تمام‌شدهٔ کالا: میانگین موزون در
+		// valuation_averages و FIFO در valuation_layers نگه داشته می‌شود.
+		if method == "fifo" {
+			r.StockValue = fifoValue
+		} else {
+			r.StockValue = avgValue
 		}
 		if r.Quantity <= 0 {
 			continue
@@ -1203,17 +1213,37 @@ type MonthRow struct {
 // MonthlySales فروش و سود را بر اساس ماه شمسی گروه‌بندی می‌کند.
 func (s *Service) MonthlySales(ctx context.Context, from, to string) ([]MonthRow, error) {
 	from, to = normalizeRange(from, to)
+	// فروش و برگشت هر دو در فعالیت روزانه جمع می‌شوند تا درآمد خالص و بهای
+	// خالص با صورت سود و زیان و گزارش کالا هم‌خوان باشد (پیش‌تر برگشت‌ها
+	// نادیده گرفته می‌شد و سود ماه بیش از واقع نمایش داده می‌شد).
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.financial_date,
-		        COUNT(DISTINCT s.id),
-		        COALESCE(SUM(si.line_total - COALESCE(si.line_tax, 0)), 0),
-		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0)
-		   FROM sales s
-		   JOIN sale_items si ON si.sale_id = s.id
-		  WHERE s.document_status = 'posted'
-		    AND s.financial_date >= ? AND s.financial_date <= ?
-		  GROUP BY s.financial_date
-		  ORDER BY s.financial_date`, from, to)
+		`SELECT activity.financial_date,
+		        SUM(activity.sale_count),
+		        SUM(activity.revenue),
+		        SUM(activity.cogs)
+		   FROM (
+		        SELECT s.financial_date,
+		               COUNT(DISTINCT s.id) AS sale_count,
+		               SUM(si.line_total - COALESCE(si.line_tax, 0)) AS revenue,
+		               SUM(COALESCE(si.cost_amount, 0)) AS cogs
+		          FROM sales s
+		          JOIN sale_items si ON si.sale_id = s.id
+		         WHERE s.document_status = 'posted'
+		           AND s.financial_date >= ? AND s.financial_date <= ?
+		         GROUP BY s.financial_date
+		        UNION ALL
+		        SELECT sr.financial_date,
+		               0 AS sale_count,
+		               -SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS revenue,
+		               -SUM(COALESCE(sri.recovered_cost, 0)) AS cogs
+		          FROM sales_returns sr
+		          JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+		         WHERE sr.document_status = 'posted'
+		           AND sr.financial_date >= ? AND sr.financial_date <= ?
+		         GROUP BY sr.financial_date
+		   ) activity
+		  GROUP BY activity.financial_date
+		  ORDER BY activity.financial_date`, from, to, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("cannot query monthly sales: %w", err)
 	}

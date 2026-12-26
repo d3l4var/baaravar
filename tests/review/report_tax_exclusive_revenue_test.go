@@ -100,12 +100,18 @@ func TestReportsExcludeSalesTaxFromRevenue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MonthlySales: %v", err)
 	}
-	var monthRevenue int64
+	// درآمد ماهانه خالص از برگشت‌ها و بدون مالیات است تا با صورت سود و زیان
+	// هم‌خوان باشد؛ پیش‌تر برگشت‌ها کسر نمی‌شد و سود ماه بیش از واقع بود.
+	var monthRevenue, monthCOGS int64
 	for _, m := range months {
 		monthRevenue += m.Revenue
+		monthCOGS += m.COGS
 	}
-	if monthRevenue != 100000 {
-		t.Fatalf("monthly sales revenue = %d, want 100000 (sale gross minus tax)", monthRevenue)
+	if monthRevenue != 50000 {
+		t.Fatalf("monthly sales revenue = %d, want 50000 (net of returns, tax-exclusive)", monthRevenue)
+	}
+	if monthCOGS != 50000 {
+		t.Fatalf("monthly COGS = %d, want 50000 (net of recovered return cost)", monthCOGS)
 	}
 
 	pnl, err := rep.ProfitAndLoss(ctx, testsupport.FinancialDate, testsupport.FinancialDate)
