@@ -171,7 +171,7 @@ export default function Contacts() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack contacts-page">
       <PageHelp
         title="طرف حساب‌ها"
         steps={[
