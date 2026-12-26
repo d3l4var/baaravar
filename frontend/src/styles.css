@@ -1135,6 +1135,7 @@ select, .amount-input, .numpad-input {
   --muted: #9aa9a4;
   --line: #2b393d;
   --brand: #b7d7c8;
+  --on-brand: #10251b;
   --brand-soft: #203d34;
   --ok: #8bd1aa;
   --warn: #e6bf77;
@@ -1151,6 +1152,7 @@ select, .amount-input, .numpad-input {
   --muted: #64736b;
   --line: #d7dfd9;
   --brand: #17684f;
+  --on-brand: #ffffff;
   --brand-soft: #e1eee7;
   --ok: #18764f;
   --warn: #91620b;
@@ -1263,7 +1265,7 @@ button { min-height: 44px; transition: background .14s ease,border-color .14s ea
 button:active { transform: translateY(1px); }
 button.primary {
   background: var(--brand); border-color: var(--brand);
-  color: #10251b; box-shadow: 0 3px 10px color-mix(in srgb,var(--brand) 18%,transparent);
+  color: var(--on-brand); box-shadow: 0 3px 10px color-mix(in srgb,var(--brand) 18%,transparent);
 }
 input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea {
   background: var(--surface-inset); color: var(--ink); border: 1px solid var(--line);
