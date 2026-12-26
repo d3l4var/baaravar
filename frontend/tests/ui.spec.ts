@@ -1245,6 +1245,7 @@ test('تمام صفحات اصلی در عرض حداقل ۱۰۲۴ پیکسل س
     await page.setViewportSize({ width, height: 768 })
     for (const destination of destinations) {
       await navigateTo(page, destination)
+      await expect(page.locator('main.content > .stack')).toBeVisible({ timeout: 10000 })
       const dimensions = await page.evaluate(() => ({
         viewport: document.documentElement.clientWidth,
         document: document.documentElement.scrollWidth,
