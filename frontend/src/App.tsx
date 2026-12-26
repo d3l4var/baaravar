@@ -46,26 +46,26 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 const NAV_GROUPS: { id: string; label: string; icon: string; primary: Tab; ids: Tab[] }[] = [
-  { id: 'operations', label: 'عملیات', icon: '🔄', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
-  { id: 'inventory', label: 'کالا و انبار', icon: '📦', primary: 'products', ids: ['products', 'stocktake'] },
-  { id: 'finance', label: 'مالی', icon: '💰', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
-  { id: 'analysis', label: 'تحلیل', icon: '📊', primary: 'reports', ids: ['reports'] },
-  { id: 'management', label: 'مدیریت', icon: '⚙️', primary: 'settings', ids: ['settings'] },
+  { id: 'operations', label: 'عملیات', icon: '⇄', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
+  { id: 'inventory', label: 'کالا و انبار', icon: '▦', primary: 'products', ids: ['products', 'stocktake'] },
+  { id: 'finance', label: 'مالی', icon: '﷼', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
+  { id: 'analysis', label: 'تحلیل', icon: '↗', primary: 'reports', ids: ['reports'] },
+  { id: 'management', label: 'مدیریت', icon: '⚙', primary: 'settings', ids: ['settings'] },
 ]
 
 const TAB_ICONS: Record<Tab, string> = {
-  dashboard: '🏠',
-  sales: '🛒',
-  invoices: '🧾',
-  purchases: '📥',
-  products: '📦',
-  stocktake: '🧮',
-  cheques: '📑',
-  contacts: '👥',
-  cash: '🏦',
-  expenses: '💸',
-  settings: '⚙️',
-  reports: '📊',
+  dashboard: '⌂',
+  sales: '◈',
+  invoices: '▤',
+  purchases: '◱',
+  products: '▦',
+  stocktake: '◫',
+  cheques: '▭',
+  contacts: '◎',
+  cash: '◉',
+  expenses: '◍',
+  settings: '⚙',
+  reports: '▥',
 }
 
 const NAV_DESCRIPTIONS: Partial<Record<Tab, string>> = {

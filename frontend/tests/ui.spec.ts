@@ -551,11 +551,11 @@ test('گردش کالا با مانده تجمعی', async ({ page }) => {
 
   // کارت کالای نمایشی (دارای گردش) را باز می‌کنیم و «گردش کالا» را می‌زنیم
   await page.locator('.pcard', { hasText: 'SKU-DEMO-1' }).first().click()
-  await page.locator('section.panel:not(.page-help)', { hasText: 'جزئیات کالا' })
+  await page.locator('.product-dossier')
     .getByRole('button', { name: 'گردش کالا' })
     .click()
 
-  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'گردش کالا —' })
+  const panel = page.locator('.product-cardex')
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('مانده پایان')
   const rows = panel.locator('table tbody tr')
@@ -1132,26 +1132,61 @@ test('کارت کالا، پنل جزئیات، ویرایش و حذف محصو�
   await expect(card).toBeVisible()
   await expect(card).toContainText('125٬000')
 
-  // کلیک → پنل جزئیات کامل
+  // کلیک → مودال جزئیات کامل در مرکز
   await card.click()
-  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'جزئیات کالا' })
+  const panel = page.locator('.product-dossier')
   await expect(panel).toBeVisible()
   await expect(panel).toContainText(sku)
   await expect(panel).toContainText('موجودی')
+  // ترتیب کلیدها: ذخیره تغییرات در جایگاه پایانی (جای بستن قبلی)
+  const actions = panel.locator('.section-heading button')
+  await expect(actions.last()).toHaveText('ذخیره تغییرات')
+  await expect(panel.getByRole('button', { name: 'بستن' })).toHaveCount(0)
 
-  // ویرایش نام
-  await panel.getByLabel('نام:').fill('کالای کارت ویرایش‌شده')
+  // ویرایش نام — پس از ذخیره، مودال بسته می‌شود
+  await panel.getByLabel('نام').fill('کالای کارت ویرایش‌شده')
   await panel.getByRole('button', { name: 'ذخیره تغییرات' }).click()
   await expect(page.getByText(/به‌روز شد/)).toBeVisible()
+  await expect(panel).toHaveCount(0)
   await expect(page.locator('.pcard', { hasText: sku })).toContainText('ویرایش‌شده')
 
-  // حذف محصول — تأیید درون‌برنامه‌ای (بدون دیالوگ مرورگر)
+  // باز کردن دوباره و بستن با Escape
+  await card.click()
+  await expect(panel).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+
+  // باز کردن دوباره و حذف — تأیید درون‌برنامه‌ای (بدون دیالوگ مرورگر)
+  await card.click()
+  await expect(panel).toBeVisible()
   await panel.getByRole('button', { name: 'حذف کالا' }).click()
   const dialog = page.locator('.confirm-dialog')
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'حذف', exact: true }).click()
   await expect(page.getByText(/حذف شد/)).toBeVisible()
   await expect(page.locator('.pcard', { hasText: sku })).toHaveCount(0)
+})
+
+test('جزئیات کالا و گردش کالا مودال مرکزی هستند و با Escape بسته می‌شوند', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  const card = page.locator('.pcard', { hasText: 'SKU-DEMO-1' }).first()
+  await card.click()
+  const dossier = page.locator('.product-dossier')
+  await expect(dossier).toBeVisible()
+  const box = await dossier.boundingBox()
+  const viewport = page.viewportSize()!
+  expect(box).not.toBeNull()
+  const centerX = box!.x + box!.width / 2
+  expect(Math.abs(centerX - viewport.width / 2)).toBeLessThan(80)
+  await dossier.getByRole('button', { name: 'گردش کالا' }).click()
+  const cardex = page.locator('.product-cardex')
+  await expect(cardex).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(cardex).toHaveCount(0)
+  await expect(dossier).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dossier).toHaveCount(0)
 })
 
 test('فیلتر و حذف دسته‌بندی از چیپ‌ها', async ({ page }) => {

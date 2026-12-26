@@ -50,3 +50,13 @@
 .date-day.today { border-color:color-mix(in srgb,var(--brand) 45%,var(--line)); color:var(--brand); }
 .date-day.selected { background:var(--brand); border-color:var(--brand); color:var(--on-brand); font-weight:800; }
 .date-blank { height:32px; }
+
+/* مودال‌های جزئیات کالا و گردش کالا */
+.product-modal { width:min(920px, 94vw); max-width:920px; max-height:88vh; overflow:auto; text-align:start; }
+.product-cardex-backdrop { z-index:70; }
+.product-edit-form .form-row { align-items:flex-end; }
+.product-edit-form .form-row > label.inline-label { flex:1 1 180px; min-width:0; display:flex; flex-direction:column; gap:6px; font-size:.8rem; color:var(--muted); }
+.product-edit-form .form-row > label.inline-label > input,
+.product-edit-form .form-row > label.inline-label > select { width:100%; min-width:0; height:44px; min-height:44px; box-sizing:border-box; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:var(--surface-inset); color:var(--ink); }
+.product-edit-form .date-field { flex:1 1 200px; }
+.confirm-dialog { width:min(460px, 92vw); max-width:460px; }
