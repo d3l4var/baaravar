@@ -114,7 +114,7 @@ export default function Cheques() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack cheques-page">
       <PageHelp
         title="چک‌ها"
         steps={[
