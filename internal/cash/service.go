@@ -19,6 +19,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
@@ -39,6 +40,9 @@ type Request struct {
 	Description    string
 	AllocationMode string // auto (default) | manual | none
 	Allocations    []Allocation
+	// IdempotencyKey کلید ایدمپوتنسی درخواست. در سطح سرویس اختیاری است
+	// (فراخوان‌های داخلی و آزمون‌ها)؛ لایهٔ API این هدر را الزامی می‌کند.
+	IdempotencyKey string
 }
 
 // Result نتیجه تراکنش نقدی
@@ -84,9 +88,44 @@ func (s *Service) post(ctx context.Context, req Request, isReceipt bool) (Result
 	}
 	defer tx.Rollback()
 
+	scope := "cash.receipt"
+	if !isReceipt {
+		scope = "cash.payment"
+	}
+	opKey, hash, err := requestKey(scope, req.IdempotencyKey, cashPostHash{
+		CashAccountID:  req.CashAccountID,
+		ContactID:      req.ContactID,
+		Amount:         req.Amount,
+		FinancialDate:  req.FinancialDate,
+		Description:    req.Description,
+		AllocationMode: req.AllocationMode,
+		Allocations:    hashAllocations(req.Allocations),
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if opKey != "" {
+		var replay Result
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Result{}, err
+		}
+	}
+
 	result, err := s.postTx(ctx, tx, req, isReceipt)
 	if err != nil {
 		return Result{}, err
+	}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit cash transaction: %w", err)
@@ -524,6 +563,8 @@ type TransferRequest struct {
 	Amount        int64
 	FinancialDate string
 	Description   string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
 }
 
 // POSSettlementRequest درخواست تسویه کارت‌خوان به بانک
@@ -534,6 +575,8 @@ type POSSettlementRequest struct {
 	Fee           int64 // کارمزد بانکی
 	FinancialDate string
 	Description   string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
 }
 
 // Transfer مبلغی را بین دو حساب نقدی جابه‌جا می‌کند (بدون اثر درآمد/هزینه).
@@ -543,15 +586,16 @@ func (s *Service) Transfer(ctx context.Context, req TransferRequest) (Result, er
 			"حساب مبدأ و مقصد باید متفاوت باشند")
 	}
 	return s.move(ctx, moveRequest{
-		fromID:        req.FromAccountID,
-		toID:          req.ToAccountID,
-		moveAmount:    req.Amount,
-		creditAmount:  req.Amount,
-		eventAmount:   req.Amount,
-		eventType:     "cash.transfer",
-		overrideCodes: map[string]string{"1101": "to", "1102": "from"},
-		financialDate: req.FinancialDate,
-		description:   req.Description,
+		fromID:         req.FromAccountID,
+		toID:           req.ToAccountID,
+		moveAmount:     req.Amount,
+		creditAmount:   req.Amount,
+		eventAmount:    req.Amount,
+		eventType:      "cash.transfer",
+		overrideCodes:  map[string]string{"1101": "to", "1102": "from"},
+		financialDate:  req.FinancialDate,
+		description:    req.Description,
+		idempotencyKey: req.IdempotencyKey,
 	})
 }
 
@@ -565,34 +609,36 @@ func (s *Service) SettlePOS(ctx context.Context, req POSSettlementRequest) (Resu
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed, "کارمزد نمی‌تواند منفی باشد")
 	}
 	return s.move(ctx, moveRequest{
-		fromID:        req.POSAccountID,
-		toID:          req.BankAccountID,
-		fromType:      "pos",
-		toType:        "bank",
-		moveAmount:    req.Amount + req.Fee,
-		creditAmount:  req.Amount,
-		eventAmount:   req.Amount,
-		fee:           req.Fee,
-		eventType:     "pos.settlement",
-		overrideCodes: map[string]string{"1103": "from", "1104": "to"},
-		financialDate: req.FinancialDate,
-		description:   req.Description,
+		fromID:         req.POSAccountID,
+		toID:           req.BankAccountID,
+		fromType:       "pos",
+		toType:         "bank",
+		moveAmount:     req.Amount + req.Fee,
+		creditAmount:   req.Amount,
+		eventAmount:    req.Amount,
+		fee:            req.Fee,
+		eventType:      "pos.settlement",
+		overrideCodes:  map[string]string{"1103": "from", "1104": "to"},
+		financialDate:  req.FinancialDate,
+		description:    req.Description,
+		idempotencyKey: req.IdempotencyKey,
 	})
 }
 
 type moveRequest struct {
-	fromID        string
-	toID          string
-	fromType      string
-	toType        string
-	moveAmount    int64 // کاهش از حساب مبدأ (شامل کارمزد)
-	creditAmount  int64 // افزایش در حساب مقصد
-	eventAmount   int64
-	fee           int64
-	eventType     string
-	overrideCodes map[string]string // کد قاعده → "from" | "to"
-	financialDate string
-	description   string
+	fromID         string
+	toID           string
+	fromType       string
+	toType         string
+	moveAmount     int64 // کاهش از حساب مبدأ (شامل کارمزد)
+	creditAmount   int64 // افزایش در حساب مقصد
+	eventAmount    int64
+	fee            int64
+	eventType      string
+	overrideCodes  map[string]string // کد قاعده → "from" | "to"
+	financialDate  string
+	description    string
+	idempotencyKey string
 }
 
 func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
@@ -608,6 +654,28 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	opKey, hash, err := requestKey("cash.move", req.idempotencyKey, cashMoveHash{
+		FromID: req.fromID, ToID: req.toID, MoveAmount: req.moveAmount,
+		CreditAmount: req.creditAmount, Fee: req.fee, EventType: req.eventType,
+		FinancialDate: req.financialDate, Description: req.description,
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if opKey != "" {
+		var replay Result
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Result{}, err
+		}
+	}
 
 	from, err := loadCashAccount(ctx, tx, req.fromID)
 	if err != nil {
@@ -713,10 +781,16 @@ func (s *Service) move(ctx context.Context, req moveRequest) (Result, error) {
 		return Result{}, fmt.Errorf("cannot update destination cash account: %w", err)
 	}
 
+	result := Result{TransactionID: moveID, EventID: ev.EventID, Allocated: req.creditAmount}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit transfer: %w", err)
 	}
-	return Result{TransactionID: moveID, EventID: ev.EventID, Allocated: req.creditAmount}, nil
+	return result, nil
 }
 
 // Account صندوق یا حساب بانکی با مانده جاری
@@ -980,6 +1054,8 @@ type AdjustRequest struct {
 	ActualBalance int64
 	Reason        string
 	FinancialDate string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
 }
 
 // AdjustBalance مانده واقعی حساب را ثبت می‌کند: اختلاف با مانده دفتری به‌صورت
@@ -1000,6 +1076,23 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 	}
 	defer tx.Rollback()
 
+	opKey, hash, err := requestKey("cash.adjust", req.IdempotencyKey, cashAdjustHash{
+		AccountID: id, ActualBalance: req.ActualBalance, Reason: req.Reason, FinancialDate: req.FinancialDate,
+	})
+	if err != nil {
+		return Account{}, err
+	}
+	if opKey != "" {
+		var replay Account
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Account{}, err
+		}
+		if found {
+			return replay, nil
+		}
+	}
+
 	var current int64
 	var code string
 	if err := tx.QueryRowContext(ctx,
@@ -1016,6 +1109,11 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 		// before accountByID acquires a connection from s.db.
 		_ = tx.Rollback()
 		return s.accountByID(ctx, id)
+	}
+	if opKey != "" {
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Account{}, err
+		}
 	}
 
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
@@ -1078,10 +1176,19 @@ func (s *Service) AdjustBalance(ctx context.Context, id string, req AdjustReques
 	}); err != nil {
 		return Account{}, err
 	}
+	result, err := accountByIDTx(ctx, tx, id)
+	if err != nil {
+		return Account{}, err
+	}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+			return Account{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Account{}, fmt.Errorf("cannot commit adjustment: %w", err)
 	}
-	return s.accountByID(ctx, id)
+	return result, nil
 }
 
 // DeactivateAccount حساب را غیرفعال می‌کند؛ همیشه مجاز است (اسناد گذشته
@@ -1151,6 +1258,25 @@ func (s *Service) DeleteAccount(ctx context.Context, id string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func accountByIDTx(ctx context.Context, tx *sql.Tx, id string) (Account, error) {
+	var a Account
+	var active int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT id, name, account_code, account_type, is_active, current_balance,
+		        COALESCE(account_no,''), COALESCE(bank_name,''), COALESCE(branch,''),
+		        COALESCE(iban,''), COALESCE(card_no,''), COALESCE(notes,'')
+		   FROM cash_accounts WHERE id = ?`, id).
+		Scan(&a.ID, &a.Name, &a.Code, &a.Type, &active, &a.Balance,
+			&a.AccountNo, &a.BankName, &a.Branch, &a.IBAN, &a.CardNo, &a.Notes); err != nil {
+		if err == sql.ErrNoRows {
+			return Account{}, domainerrors.NewWithDetail(domainerrors.CodeNotFound, "حساب یافت نشد", id)
+		}
+		return Account{}, fmt.Errorf("cannot load cash account: %w", err)
+	}
+	a.IsActive = active == 1
+	return a, nil
 }
 
 func (s *Service) accountByID(ctx context.Context, id string) (Account, error) {

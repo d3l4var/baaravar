@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
@@ -16,6 +17,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
@@ -79,6 +81,24 @@ type ReturnRequest struct {
 	CashAccountID string // حساب بازپرداخت فروش نقدی؛ برای اسناد قدیمی بدون کانال ذخیره‌شده
 	Items         []ReturnItem
 	Notes         string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// returnHashItem شکل پایدار قلم برگشت برای هش محتوا.
+type returnHashItem struct {
+	SaleItemID    string `json:"saleItemId"`
+	Quantity      int64  `json:"quantity"`
+	QualityStatus string `json:"qualityStatus"`
+}
+
+// returnHash محتوای پایدار درخواست برگشت از فروش.
+type returnHash struct {
+	SaleID        string           `json:"saleId"`
+	FinancialDate string           `json:"financialDate"`
+	CashAccountID string           `json:"cashAccountId"`
+	Notes         string           `json:"notes"`
+	Items         []returnHashItem `json:"items"`
 }
 
 // ReturnResult نتیجه برگشت
@@ -1154,6 +1174,37 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 	returnID := ids.New("sret")
 	var result ReturnResult
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		// ایدمپوتنسی درخواست: بازپخش نتیجهٔ ثبت‌شده پیش از هر اثر مالی/انباری.
+		opKey := ""
+		if strings.TrimSpace(req.IdempotencyKey) != "" {
+			hashItems := make([]returnHashItem, 0, len(req.Items))
+			for _, it := range req.Items {
+				hashItems = append(hashItems, returnHashItem{
+					SaleItemID: it.SaleItemID, Quantity: it.Quantity, QualityStatus: it.QualityStatus,
+				})
+			}
+			hash, err := idempotency.Hash(returnHash{
+				SaleID: req.SaleID, FinancialDate: req.FinancialDate,
+				CashAccountID: req.CashAccountID, Notes: req.Notes, Items: hashItems,
+			})
+			if err != nil {
+				return err
+			}
+			opKey = idempotency.Key("sale.returned", req.IdempotencyKey)
+			var replay ReturnResult
+			found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+			if err != nil {
+				return err
+			}
+			if found {
+				result = replay
+				return nil
+			}
+			if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+				return err
+			}
+		}
+
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 		if err != nil {
 			return err
@@ -1562,6 +1613,11 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 			return err
 		}
 		result = ReturnResult{ReturnID: returnID, DocumentNo: docNo, ReturnTotal: returnTotal, RecoveredCost: recoveredTotal}
+		if opKey != "" {
+			if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {

@@ -23,7 +23,7 @@ func TestReconcileAccountEndpoint(t *testing.T) {
 		t.Fatalf("missing account id: %v", body)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/receipts", map[string]any{
 		"cashAccountId": accountID,
 		"contactId":     f.customerID,
 		"amount":        100000,

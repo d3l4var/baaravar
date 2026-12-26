@@ -492,20 +492,49 @@ export function setAccessToken(token: string) {
   }
 }
 
+// کلید ایدمپوتنسی درخواست‌های POST: تا وقتی نتیجهٔ درخواست قطعی نشده (خطای
+// شبکه یا مهلت) همان کلید برای تلاش بعدیِ همان محتوا استفاده می‌شود تا سرور
+// درخواست را بازپخش کند نه اینکه اثر دوم بسازد. پس از موفقیت یا خطای 4xx کلید
+// آزاد می‌شود تا ثبت عمدیِ مشابه بعدی کلید تازه بگیرد.
+const pendingIdempotencyKeys = new Map<string, string>()
+
+function pendingKeyCacheKey(path: string, body: BodyInit | null | undefined): string {
+  return `${path}|${typeof body === 'string' ? body : ''}`
+}
+
+function idempotencyKeyFor(path: string, body: BodyInit | null | undefined): string {
+  const cacheKey = pendingKeyCacheKey(path, body)
+  const existing = pendingIdempotencyKeys.get(cacheKey)
+  if (existing) return existing
+  const key = window.crypto.randomUUID()
+  pendingIdempotencyKeys.set(cacheKey, key)
+  return key
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // بدون مهلت، درخواست معلق رابط کاربری را قفل می‌کند
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   const token = getAccessToken()
+  const explicitHeaders = (init?.headers as Record<string, string> | undefined) ?? {}
+  const isPost = (init?.method ?? 'GET').toUpperCase() === 'POST'
+  const idemKey = isPost && !explicitHeaders['Idempotency-Key']
+    ? idempotencyKeyFor(path, init?.body)
+    : ''
   const res = await fetch(path, {
     signal: controller.signal,
     ...init,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+      ...(idemKey ? { 'Idempotency-Key': idemKey } : {}),
+      ...explicitHeaders,
     },
   }).finally(() => clearTimeout(timer))
+  if (idemKey && (res.ok || res.status < 500)) {
+    // درخواست قطعی شد (موفق یا رد اعتبارسنجی)؛ کلید برای ثبت بعدی آزاد است.
+    pendingIdempotencyKeys.delete(pendingKeyCacheKey(path, init?.body))
+  }
   if (res.status === 401) {
     window.dispatchEvent(new Event('baravar:unauthorized'))
     throw new Error('کد دسترسی نامعتبر است')

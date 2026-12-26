@@ -89,7 +89,7 @@ Every scenario must check the applicable invariants at the end of the operation 
 | R20 | Damage, loss, and waste write-off | Quantity leaves the correct location; inventory asset decreases by exact value; expense is explicit. |
 | R21 | Moving-average negative-stock sale then purchase | Provisional cost, shortfall settlement, COGS adjustment, stock value, and 1301 reconcile. |
 | R22 | FIFO partial/full layer consumption and returns | Allocation order, residual layer value, return restoration, and 1301 reconcile. |
-| R23 | Duplicate/retried sale, return, purchase, receipt, and payment | One financial, stock, and cash effect per idempotency key. |
+| R23 | Duplicate/retried sale, return, purchase, receipt, payment, transfer, POS settlement, balance adjustment, expense, stock adjustment, stock transfer, cheque | One financial, stock, and cash effect per idempotency key (`Idempotency-Key` header required on every balance-affecting POST; same key + same content replays the stored result, same key + different content is 409). |
 | R24 | Fiscal close, reopen, later posting, and re-close | P&L closing entries, retained earnings, balance sheet, and historical reports reconcile. |
 | R25 | Randomized mixed-operation sequence | After every operation, all applicable subledger, stock, valuation, journal, and report invariants remain true. |
 
@@ -151,6 +151,14 @@ The current location-stock test proves quantity separation only. It does not pro
   - R23: idempotent retries — sales and purchases replay the same document id for a repeated
     IdempotencyKey with one stock/financial effect (purchases now store create_idempotency_key and
     create_request_hash, migration 0069; a key with different content is rejected).
+    `TestScenarioR23BalanceAffectingRetries` extends this to every balance-affecting operation that
+    creates a fresh document per call — cash receipt, payment, transfer, POS settlement, balance
+    adjustment, expense, stock adjustment, stock transfer, cheque creation, sale return and
+    purchase return — calling each twice with the same key under both costing methods, asserting
+    the same result id, a single row/effect, `AssertInvariants` after every step, and a conflict
+    (409) when the key is reused with a different amount. Cheque collect/bounce/settle and
+    stocktake posting are naturally fail-closed (a second call hits the status guard), so they
+    cannot double-post.
   - R03/R04: purchase partial payment then explicit payable settlement; payment without open
     payable becomes supplier prepayment 1401 with no negative payable.
   - R09/R10: a sale with PaidTotal beyond its own total settles the customer's prior receivable;

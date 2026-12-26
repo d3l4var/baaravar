@@ -9,11 +9,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
@@ -29,6 +31,18 @@ type Request struct {
 	Quantity       int64
 	FinancialDate  string
 	Reason         string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// transferHash محتوای پایدار درخواست انتقال برای هش ایدمپوتنسی.
+type transferHash struct {
+	ProductID      string `json:"productId"`
+	FromLocationID string `json:"fromLocationId"`
+	ToLocationID   string `json:"toLocationId"`
+	Quantity       int64  `json:"quantity"`
+	FinancialDate  string `json:"financialDate"`
+	Reason         string `json:"reason"`
 }
 
 // Result نتیجهٔ ثبت انتقال
@@ -63,9 +77,38 @@ func (s *Service) Transfer(ctx context.Context, req Request) (Result, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	opKey := ""
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		hash, err := idempotency.Hash(transferHash{
+			ProductID: req.ProductID, FromLocationID: req.FromLocationID,
+			ToLocationID: req.ToLocationID, Quantity: req.Quantity,
+			FinancialDate: req.FinancialDate, Reason: req.Reason,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		opKey = idempotency.Key("stock.transferred", req.IdempotencyKey)
+		var replay Result
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Result{}, err
+		}
+	}
+
 	res, err := s.TransferTx(ctx, tx, req)
 	if err != nil {
 		return Result{}, err
+	}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, res); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit transfer: %w", err)

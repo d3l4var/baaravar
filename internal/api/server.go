@@ -572,6 +572,10 @@ func (s *Server) handleUpcomingCheques(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload struct {
 		Direction     string `json:"direction"`
 		ContactID     string `json:"contactId"`
@@ -589,6 +593,7 @@ func (s *Server) handleCreateCheque(w http.ResponseWriter, r *http.Request) {
 		Direction: payload.Direction, ContactID: payload.ContactID, Amount: payload.Amount,
 		DueDate: payload.DueDate, ChequeNo: payload.ChequeNo, BankName: payload.BankName,
 		FinancialDate: payload.FinancialDate, Notes: payload.Notes,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -736,10 +741,21 @@ type stockTransferPayload struct {
 	Reason         string `json:"reason"`
 }
 
-func (s *Server) handleCreateJournalEntry(w http.ResponseWriter, r *http.Request) {
+// requireIdempotencyKey هدر Idempotency-Key را می‌خواند و در صورت نبود، خطای
+// 400 idempotency_key_required برمی‌گرداند. همهٔ مسیرهای POST اثرگذار مالی از
+// این قرارداد پیروی می‌کنند تا تکرار درخواست فقط یک اثر بسازد.
+func requireIdempotencyKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
 		writeError(w, http.StatusBadRequest, "idempotency_key_required", "هدر Idempotency-Key الزامی است")
+		return "", false
+	}
+	return key, true
+}
+
+func (s *Server) handleCreateJournalEntry(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
 		return
 	}
 	var payload struct {
@@ -772,6 +788,10 @@ func (s *Server) handleCreateJournalEntry(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleStockTransfer(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload stockTransferPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -783,6 +803,7 @@ func (s *Server) handleStockTransfer(w http.ResponseWriter, r *http.Request) {
 		Quantity:       payload.Quantity,
 		FinancialDate:  payload.FinancialDate,
 		Reason:         payload.Reason,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -792,18 +813,23 @@ func (s *Server) handleStockTransfer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateAdjustment(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload adjustmentPayload
 	if !decodeJSON(w, r, &payload) {
 		return
 	}
 	res, err := s.adj.Create(r.Context(), stockadj.Request{
-		Kind:          stockadj.Kind(payload.Kind),
-		ProductID:     payload.ProductID,
-		Quantity:      payload.Quantity,
-		UnitCost:      payload.UnitCost,
-		FinancialDate: payload.FinancialDate,
-		Reason:        payload.Reason,
-		LocationID:    payload.LocationID,
+		Kind:           stockadj.Kind(payload.Kind),
+		ProductID:      payload.ProductID,
+		Quantity:       payload.Quantity,
+		UnitCost:       payload.UnitCost,
+		FinancialDate:  payload.FinancialDate,
+		Reason:         payload.Reason,
+		LocationID:     payload.LocationID,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -832,6 +858,10 @@ type expensePayload struct {
 }
 
 func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload expensePayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -843,6 +873,7 @@ func (s *Server) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		FinancialDate:      payload.FinancialDate,
 		ContactID:          payload.ContactID,
 		Description:        payload.Description,
+		IdempotencyKey:     key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -992,6 +1023,10 @@ func (s *Server) handleUpdateCashAccount(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload struct {
 		ActualBalance int64  `json:"actualBalance"`
 		Reason        string `json:"reason"`
@@ -1002,7 +1037,7 @@ func (s *Server) handleAdjustCashBalance(w http.ResponseWriter, r *http.Request)
 	}
 	a, err := s.cash.AdjustBalance(r.Context(), r.PathValue("id"), cash.AdjustRequest{
 		ActualBalance: payload.ActualBalance, Reason: payload.Reason,
-		FinancialDate: payload.FinancialDate,
+		FinancialDate: payload.FinancialDate, IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1479,6 +1514,10 @@ type purchaseReturnPayload struct {
 }
 
 func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload purchaseReturnPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1490,10 +1529,11 @@ func (s *Server) handlePurchaseReturn(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	res, err := s.purch.Return(r.Context(), purchasing.ReturnRequest{
-		PurchaseID:    r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		Items:         items,
-		Notes:         payload.Notes,
+		PurchaseID:     r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		Items:          items,
+		Notes:          payload.Notes,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1558,6 +1598,10 @@ type saleReturnPayload struct {
 }
 
 func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload saleReturnPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1569,11 +1613,12 @@ func (s *Server) handleSaleReturn(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	res, err := s.sales.Return(r.Context(), sales.ReturnRequest{
-		SaleID:        r.PathValue("id"),
-		FinancialDate: payload.FinancialDate,
-		CashAccountID: payload.CashAccountID,
-		Items:         items,
-		Notes:         payload.Notes,
+		SaleID:         r.PathValue("id"),
+		FinancialDate:  payload.FinancialDate,
+		CashAccountID:  payload.CashAccountID,
+		Items:          items,
+		Notes:          payload.Notes,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1673,6 +1718,10 @@ func toAllocations(in []allocationPayload) []cash.Allocation {
 }
 
 func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload cashPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1681,6 +1730,7 @@ func (s *Server) handleReceipt(w http.ResponseWriter, r *http.Request) {
 		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1698,6 +1748,10 @@ type transferPayload struct {
 }
 
 func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload transferPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1705,7 +1759,7 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	res, err := s.cash.Transfer(r.Context(), cash.TransferRequest{
 		FromAccountID: payload.FromAccountID, ToAccountID: payload.ToAccountID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
-		Description: payload.Description,
+		Description: payload.Description, IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1724,6 +1778,10 @@ type posSettlementPayload struct {
 }
 
 func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload posSettlementPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1732,6 +1790,7 @@ func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
 		POSAccountID: payload.POSAccountID, BankAccountID: payload.BankAccountID,
 		Amount: payload.Amount, Fee: payload.Fee,
 		FinancialDate: payload.FinancialDate, Description: payload.Description,
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)
@@ -1741,6 +1800,10 @@ func (s *Server) handlePOSSettlement(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var payload cashPayload
 	if !decodeJSON(w, r, &payload) {
 		return
@@ -1749,6 +1812,7 @@ func (s *Server) handlePayment(w http.ResponseWriter, r *http.Request) {
 		CashAccountID: payload.CashAccountID, ContactID: payload.ContactID,
 		Amount: payload.Amount, FinancialDate: payload.FinancialDate,
 		Description: payload.Description, Allocations: toAllocations(payload.Allocations),
+		IdempotencyKey: key,
 	})
 	if err != nil {
 		writeDomainError(w, err)

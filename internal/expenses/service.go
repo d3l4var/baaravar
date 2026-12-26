@@ -8,12 +8,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
@@ -26,6 +28,18 @@ type Request struct {
 	FinancialDate      string
 	ContactID          string
 	Description        string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// expenseHash محتوای پایدار درخواست برای هش ایدمپوتنسی.
+type expenseHash struct {
+	ExpenseAccountCode string `json:"expenseAccountCode"`
+	CashAccountID      string `json:"cashAccountId"`
+	Amount             int64  `json:"amount"`
+	FinancialDate      string `json:"financialDate"`
+	ContactID          string `json:"contactId"`
+	Description        string `json:"description"`
 }
 
 // Result نتیجه ثبت هزینه
@@ -76,6 +90,30 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("cannot begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	var opKey, hash string
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		hash, err = idempotency.Hash(expenseHash{
+			ExpenseAccountCode: req.ExpenseAccountCode, CashAccountID: req.CashAccountID,
+			Amount: req.Amount, FinancialDate: req.FinancialDate,
+			ContactID: req.ContactID, Description: req.Description,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		opKey = idempotency.Key("expense.recorded", req.IdempotencyKey)
+		var replay Result
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Result{}, err
+		}
+	}
 
 	// حساب هزینه باید از نوع expense و غیرکنترلی باشد
 	var accountType string
@@ -191,10 +229,16 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}); err != nil {
 		return Result{}, err
 	}
+	result := Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit expense: %w", err)
 	}
-	return Result{ExpenseID: expenseID, DocumentNo: docNo, Amount: req.Amount}, nil
+	return result, nil
 }
 
 // List هزینه‌ها را در بازه برمی‌گرداند.

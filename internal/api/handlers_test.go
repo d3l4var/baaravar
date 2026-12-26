@@ -4,11 +4,23 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/d3l4var/baaravar/internal/testsupport"
 )
+
+var testKeySeq atomic.Int64
+
+// doJSONWithKey مثل doJSON ولی برای هر فراخوانی یک کلید Idempotency-Key یکتا
+// می‌فرستد؛ مسیرهای POST اثرگذار مالی این هدر را الزامی می‌کنند.
+func doJSONWithKey(t *testing.T, method, url string, body any) (*http.Response, map[string]any) {
+	t.Helper()
+	key := "test-" + t.Name() + "-" + strconv.FormatInt(testKeySeq.Add(1), 10)
+	return doJSONHeaders(t, method, url, body, map[string]string{"Idempotency-Key": key})
+}
 
 // doJSONHeaders مثل doJSON ولی هدرهای اضافه (مثل Idempotency-Key) می‌فرستد.
 func doJSONHeaders(t *testing.T, method, url string, body any, headers map[string]string) (*http.Response, map[string]any) {
@@ -133,7 +145,7 @@ func TestStocktakeListDetailAndTransferAPI(t *testing.T) {
 		t.Fatalf("post stocktake: status %d body %v", resp.StatusCode, body)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/stock-transfers", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stock-transfers", map[string]any{
 		"productId": f.productID, "fromLocationId": "loc-main", "toLocationId": "loc-quarantine",
 		"quantity": 1, "financialDate": testsupport.FinancialDate, "reason": "انتقال تست",
 	})
@@ -258,7 +270,7 @@ func TestChequesAPI(t *testing.T) {
 	f := newFixture(t)
 	date := testsupport.FinancialDate
 
-	resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/cheques", map[string]any{
+	resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques", map[string]any{
 		"direction": "received", "contactId": f.customerID, "amount": 50000,
 		"dueDate": "2026-07-15", "financialDate": date, "chequeNo": "1001", "bankName": "ملت",
 	})
@@ -279,7 +291,7 @@ func TestChequesAPI(t *testing.T) {
 		t.Fatalf("upcoming cheques: status %d rows %d", resp.StatusCode, len(rows))
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cheques/"+chequeID+"/collect", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques/"+chequeID+"/collect", map[string]any{
 		"cashAccountId": "cash-main",
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -290,7 +302,7 @@ func TestChequesAPI(t *testing.T) {
 	}
 
 	// چک برگشتی
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cheques", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques", map[string]any{
 		"direction": "received", "contactId": f.customerID, "amount": 20000,
 		"dueDate": "2026-07-16", "financialDate": date,
 	})
@@ -298,7 +310,7 @@ func TestChequesAPI(t *testing.T) {
 		t.Fatalf("create second cheque: status %d body %v", resp.StatusCode, body)
 	}
 	bounceID, _ := body["id"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cheques/"+bounceID+"/bounce", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques/"+bounceID+"/bounce", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("bounce cheque: status %d body %v", resp.StatusCode, body)
 	}
@@ -307,7 +319,7 @@ func TestChequesAPI(t *testing.T) {
 	}
 
 	// چک پرداختی و تسویه
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cheques", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques", map[string]any{
 		"direction": "paid", "contactId": f.supplierID, "amount": 30000,
 		"dueDate": "2026-07-20", "financialDate": date,
 	})
@@ -315,7 +327,7 @@ func TestChequesAPI(t *testing.T) {
 		t.Fatalf("create paid cheque: status %d body %v", resp.StatusCode, body)
 	}
 	paidID, _ := body["id"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cheques/"+paidID+"/settle", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cheques/"+paidID+"/settle", map[string]any{
 		"cashAccountId": "cash-main",
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -352,7 +364,7 @@ func TestCashAccountsAndPaymentAPI(t *testing.T) {
 		t.Fatalf("updated account name = %v", body["name"])
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/accounts/"+accID+"/balance", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/accounts/"+accID+"/balance", map[string]any{
 		"actualBalance": 1000, "reason": "تعدیل تست", "financialDate": date,
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -380,7 +392,7 @@ func TestCashAccountsAndPaymentAPI(t *testing.T) {
 	}
 
 	// پرداخت به تأمین‌کننده از حساب بانکی (اضافه‌برداشت مجاز) → پیش‌پرداخت
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/cash/payments", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/cash/payments", map[string]any{
 		"cashAccountId": "bank-main", "contactId": f.supplierID, "amount": 5000,
 		"financialDate": date, "description": "پرداخت تست",
 	})

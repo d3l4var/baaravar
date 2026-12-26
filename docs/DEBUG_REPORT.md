@@ -2704,3 +2704,48 @@ REVIEW-065 تأیید شد (۲۰۲۶-۱۱-۲۰ در آبان و ۲۰۲۶-۱۱-۲
   ناموجود، مسیر تراکنشی). پوشش products: **۲۹٫۳٪ → ۸۰٫۷٪**.
 - **مرور کامل**: `go build ./...`، `go vet ./...`، `gofmt -l .` تمیز؛
   `go test ./... -count=1` = **EXIT=0**.
+
+## دور نودوچهارم — ایدِمپوتنسی سطح درخواست برای همهٔ عملیات اثرگذار مالی (R23) (۲۰۲۶-۱۲-۲۶)
+
+- **شکاف:** بند باز Issue #4 («request-level idempotency … روی cash receive/pay،
+  expenses، stock adjustments، cheques، cash adjustments، transfers، POS settlements
+  و همهٔ مسیرهای اثرگذار مانده») فقط برای فروش/خرید/سند اصلاحی/سطح شریک پیاده بود.
+  دریافت، پرداخت، انتقال، تسویهٔ کارت‌خوان، تعدیل مانده، هزینه، تعدیل انبار، انتقال
+  بین مکان‌ها، ثبت چک و برگشت فروش/خرید هر فراخوانی سند تازه می‌ساختند؛ تکرار درخواست
+  (تلاش مجدد پس از مهلت شبکه یا دوبار کلیک) اثر مالی دوم می‌ساخت.
+- **سرویس‌ها:** هر عملیات کلید عملیات (`idempotency.Key(scope, clientKey)`) و هش
+  محتوای پایدار (ساختار صریح با برچسب json، بدون شناسهٔ تولیدی/زمان) را در همان
+  تراکنش با `operation_idempotency` ثبت می‌کند: `Replay` پیش از هر اثر → بازپخش نتیجهٔ
+  ذخیره‌شده، `Begin` → کار، `Complete` → ذخیرهٔ نتیجه. کلید تکراری با محتوای متفاوت
+  → ۴۰۹ (`CodeConflict`). فایل‌های تغییر‌یافته: `internal/cash/service.go` +
+  `internal/cash/idempotency.go` (جدید؛ `Receive`/`Pay`/`Transfer`/`SettlePOS`/
+  `AdjustBalance` و `accountByIDTx`)، `internal/expenses/service.go`،
+  `internal/stockadj/service.go`، `internal/stocktransfer/service.go`،
+  `internal/cheques/service.go` (`Create` + `getChequeTx`)، `internal/sales/service.go`
+  (`Return`)، `internal/purchasing/service.go` (`Return`).
+- **API:** هدر `Idempotency-Key` روی همهٔ این مسیرها الزامی شد
+  (`requireIdempotencyKey` → ۴۰۰ `idempotency_key_required`، هم‌قرارداد با
+  `POST /api/journal-entries`): `/api/cash/receipts`، `/api/cash/payments`،
+  `/api/cash/transfers`، `/api/cash/pos-settlements`،
+  `/api/cash/accounts/{id}/balance`، `/api/expenses`، `/api/stock-adjustments`،
+  `/api/stock-transfers`، `/api/cheques`، `/api/sales/{id}/returns`،
+  `/api/purchases/{id}/returns`. مسیرهای fail-closed بدون کلید می‌مانند چون تکرارشان
+  اثر دوم ندارد: `cheques/{id}/collect|bounce|settle`، `stocktakes/{id}/post`،
+  `sales|purchases/{id}/post`، `periods/{id}/close|reopen`.
+- **رابط کاربری:** `frontend/src/api.ts` برای هر POST کلید `Idempotency-Key` می‌سازد و
+  کلید درخواست‌های تأییدنشده (خطای شبکه یا مهلت) را برای تلاش مجدد همان محتوا نگه
+  می‌دارد؛ پس از موفقیت یا خطای 4xx کلید آزاد می‌شود تا ثبت عمدیِ مشابه بعدی کلید تازه
+  بگیرد. `npm run build` سبز.
+- **آزمون‌ها:** `internal/cash/idempotency_test.go` (CASH-090..094: بازپخش دریافت/پرداخت/
+  انتقال/تعدیل مانده/تسویه کارت‌خوان، تعارض کلید، شمارش ردیف‌ها)،
+  `internal/expenses/service_test.go` (EXP-001..003 — این پکیج پیش‌تر هیچ آزمونی نداشت)،
+  `internal/api/idempotency_test.go` (API-090: ۴۰۰ برای هر ۱۱ مسیر بدون هدر؛ API-091:
+  بازپخش با همان هدر و ۴۰۹ برای محتوای متفاوت)،
+  `TestScenarioR23BalanceAffectingRetries` (`tests/reconcile/idempotency_test.go`): هر ۱۱
+  عملیات دو بار با همان کلید تحت هر دو روش میانگین موزون و FIFO، با `AssertInvariants`
+  پس از هر گام، یکسان بودن شناسهٔ نتیجه، تک‌بودن ردیف‌ها و تعارض ۴۰۹.
+  به‌روزرسانی آزمون‌های API موجود با `doJSONWithKey` (۲۵ فراخوانی).
+- **مرور کامل:** `go build ./...`، `go vet ./...`، `gofmt -l .` تمیز؛
+  `go test -race -count=1 -timeout 90m ./...` = **EXIT=0** (شامل `internal/api` و
+  `tests/review` که در اجرای پایه به سقف ۳۰ دقیقه خورده بودند)؛ `npm run build` سبز؛
+  Migration تازه ۷۰ فایل + `health-check` پاک.

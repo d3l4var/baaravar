@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
@@ -12,6 +13,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 )
@@ -56,6 +58,20 @@ type CreateRequest struct {
 	BankName      string
 	FinancialDate string
 	Notes         string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// chequeCreateHash محتوای پایدار درخواست ثبت چک برای هش ایدمپوتنسی.
+type chequeCreateHash struct {
+	Direction     string `json:"direction"`
+	ContactID     string `json:"contactId"`
+	Amount        int64  `json:"amount"`
+	DueDate       string `json:"dueDate"`
+	ChequeNo      string `json:"chequeNo"`
+	BankName      string `json:"bankName"`
+	FinancialDate string `json:"financialDate"`
+	Notes         string `json:"notes"`
 }
 
 // Create چک را ثبت می‌کند. چک تا وصول/تسویه نقد نیست و فقط سند تعهد می‌خورد.
@@ -304,6 +320,30 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 	}
 	defer tx.Rollback()
 
+	var opKey, hash string
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		hash, err = idempotency.Hash(chequeCreateHash{
+			Direction: req.Direction, ContactID: req.ContactID, Amount: req.Amount,
+			DueDate: req.DueDate, ChequeNo: req.ChequeNo, BankName: req.BankName,
+			FinancialDate: req.FinancialDate, Notes: req.Notes,
+		})
+		if err != nil {
+			return Cheque{}, err
+		}
+		opKey = idempotency.Key("cheque.create", req.IdempotencyKey)
+		var replay Cheque
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Cheque{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Cheque{}, err
+		}
+	}
+
 	period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 	if err != nil {
 		return Cheque{}, err
@@ -370,10 +410,19 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Cheque, error)
 	}); err != nil {
 		return Cheque{}, err
 	}
+	created, err := getChequeTx(ctx, tx, id)
+	if err != nil {
+		return Cheque{}, err
+	}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, created); err != nil {
+			return Cheque{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Cheque{}, fmt.Errorf("cannot commit cheque: %w", err)
 	}
-	return s.Get(ctx, id)
+	return created, nil
 }
 
 // transition وضعیت چک را با سند حسابداری متناظر تغییر می‌دهد.
@@ -529,6 +578,29 @@ func (s *Service) Settle(ctx context.Context, id string, accountID ...string) (C
 		selected = accountID[0]
 	}
 	return s.transition(ctx, id, "settle", selected)
+}
+
+// getChequeTx چک را داخل تراکنش جاری می‌خواند (برای ذخیرهٔ نتیجهٔ ایدمپوتنسی
+// پیش از Commit).
+func getChequeTx(ctx context.Context, tx *sql.Tx, id string) (Cheque, error) {
+	var c Cheque
+	var chequeNo, bankName, notes sql.NullString
+	if err := tx.QueryRowContext(ctx,
+		`SELECT c.id, c.direction, c.contact_id, COALESCE(ct.name, ''), c.amount,
+		        c.allocated_amount, c.unallocated_amount, c.allocation_state, c.due_date,
+		        c.cheque_no, c.bank_name, c.status, c.financial_date, c.notes, c.created_at
+		   FROM cheques c LEFT JOIN contacts ct ON ct.id = c.contact_id
+		  WHERE c.id = ?`, id).
+		Scan(&c.ID, &c.Direction, &c.ContactID, &c.ContactName, &c.Amount,
+			&c.AllocatedAmount, &c.UnallocatedAmount, &c.AllocationState, &c.DueDate,
+			&chequeNo, &bankName, &c.Status, &c.FinancialDate, &notes, &c.CreatedAt); err != nil {
+		if err == sql.ErrNoRows {
+			return Cheque{}, domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "چک یافت نشد", id)
+		}
+		return Cheque{}, fmt.Errorf("cannot load cheque: %w", err)
+	}
+	c.ChequeNo, c.BankName, c.Notes = chequeNo.String, bankName.String, notes.String
+	return c, nil
 }
 
 // Get یک چک

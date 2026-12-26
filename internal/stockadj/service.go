@@ -15,12 +15,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
 	"github.com/d3l4var/baaravar/internal/audit"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
@@ -47,6 +49,19 @@ type Request struct {
 	FinancialDate string
 	Reason        string
 	LocationID    string // پیش‌فرض loc-main
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// adjustmentHash محتوای پایدار درخواست برای هش ایدمپوتنسی.
+type adjustmentHash struct {
+	Kind          string `json:"kind"`
+	ProductID     string `json:"productId"`
+	Quantity      int64  `json:"quantity"`
+	UnitCost      int64  `json:"unitCost"`
+	FinancialDate string `json:"financialDate"`
+	Reason        string `json:"reason"`
+	LocationID    string `json:"locationId"`
 }
 
 // Result نتیجه
@@ -104,9 +119,38 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer tx.Rollback()
 
+	var opKey, hash string
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		hash, err = idempotency.Hash(adjustmentHash{
+			Kind: string(req.Kind), ProductID: req.ProductID, Quantity: req.Quantity,
+			UnitCost: req.UnitCost, FinancialDate: req.FinancialDate,
+			Reason: req.Reason, LocationID: req.LocationID,
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		opKey = idempotency.Key("stock.adjusted", req.IdempotencyKey)
+		var replay Result
+		found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+		if err != nil {
+			return Result{}, err
+		}
+		if found {
+			return replay, nil
+		}
+		if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+			return Result{}, err
+		}
+	}
+
 	res, err := s.CreateTx(ctx, tx, req)
 	if err != nil {
 		return Result{}, err
+	}
+	if opKey != "" {
+		if err := idempotency.Complete(ctx, tx, opKey, res); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Result{}, fmt.Errorf("cannot commit adjustment: %w", err)

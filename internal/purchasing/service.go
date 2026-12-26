@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/d3l4var/baaravar/internal/accounting"
@@ -15,6 +16,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/events"
+	"github.com/d3l4var/baaravar/internal/core/idempotency"
 	"github.com/d3l4var/baaravar/internal/core/ids"
 	"github.com/d3l4var/baaravar/internal/core/money"
 	"github.com/d3l4var/baaravar/internal/costing"
@@ -197,6 +199,22 @@ type ReturnRequest struct {
 	FinancialDate string
 	Items         []ReturnItem
 	Notes         string
+	// IdempotencyKey کلید ایدمپوتنسی درخواست (API الزامی می‌کند).
+	IdempotencyKey string
+}
+
+// returnHashItem شکل پایدار قلم برگشت خرید برای هش محتوا.
+type returnHashItem struct {
+	PurchaseItemID string `json:"purchaseItemId"`
+	Quantity       int64  `json:"quantity"`
+}
+
+// returnHash محتوای پایدار درخواست برگشت به تأمین‌کننده.
+type returnHash struct {
+	PurchaseID    string           `json:"purchaseId"`
+	FinancialDate string           `json:"financialDate"`
+	Notes         string           `json:"notes"`
+	Items         []returnHashItem `json:"items"`
 }
 
 // ReturnResult نتیجه برگشت خرید
@@ -226,6 +244,35 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 	returnID := ids.New("pret")
 	var result ReturnResult
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		// ایدمپوتنسی درخواست: بازپخش نتیجهٔ ثبت‌شده پیش از هر اثر مالی/انباری.
+		opKey := ""
+		if strings.TrimSpace(req.IdempotencyKey) != "" {
+			hashItems := make([]returnHashItem, 0, len(req.Items))
+			for _, it := range req.Items {
+				hashItems = append(hashItems, returnHashItem{PurchaseItemID: it.PurchaseItemID, Quantity: it.Quantity})
+			}
+			hash, err := idempotency.Hash(returnHash{
+				PurchaseID: req.PurchaseID, FinancialDate: req.FinancialDate,
+				Notes: req.Notes, Items: hashItems,
+			})
+			if err != nil {
+				return err
+			}
+			opKey = idempotency.Key("purchase.returned", req.IdempotencyKey)
+			var replay ReturnResult
+			found, err := idempotency.Replay(ctx, tx, opKey, hash, &replay)
+			if err != nil {
+				return err
+			}
+			if found {
+				result = replay
+				return nil
+			}
+			if err := idempotency.Begin(ctx, tx, opKey, hash); err != nil {
+				return err
+			}
+		}
+
 		period, err := fiscal.RequireOpen(ctx, tx, req.FinancialDate)
 		if err != nil {
 			return err
@@ -496,6 +543,11 @@ func (s *Service) Return(ctx context.Context, req ReturnRequest) (ReturnResult, 
 		result = ReturnResult{
 			ReturnID: returnID, DocumentNo: docNo,
 			ReturnTotal: returnTotal, RemovedValue: removedTotal,
+		}
+		if opKey != "" {
+			if err := idempotency.Complete(ctx, tx, opKey, result); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
