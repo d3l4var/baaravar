@@ -1118,7 +1118,7 @@ test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو 
   await page.goto('/')
   const ratios = async () => page.evaluate(() => {
     const luminance = (color: string) => {
-      const channels = color.match(/[\\d.]+/g)?.slice(0, 3).map(Number) ?? []
+      const channels = color.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? []
       const linear = channels.map((value) => {
         const channel = value / 255
         return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
