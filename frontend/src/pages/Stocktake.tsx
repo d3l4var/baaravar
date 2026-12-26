@@ -281,11 +281,11 @@ export default function Stocktake() {
       )}
 
       <section className="panel">
-        <h2>انتقال بین مکان‌ها</h2>
+        <div className="section-heading"><h2>انتقال بین مکان‌ها</h2><button className="primary" type="submit" form="stock-transfer-form" disabled={trBusy}>{trBusy ? 'در حال ثبت…' : 'ثبت انتقال'}</button></div>
         <p className="muted">
           جابه‌جایی کالا بین مکان‌ها با همان بهای دفتری؛ سند حسابداری/سود و زیانی صادر نمی‌شود.
         </p>
-        <form onSubmit={submitTransfer} className="stack">
+        <form id="stock-transfer-form" onSubmit={submitTransfer} className="stack">
           <div className="row">
             <label>
               کالا
@@ -335,9 +335,6 @@ export default function Stocktake() {
               value={trReason}
               onChange={(e) => setTrReason(e.target.value)}
             />
-            <button className="primary" type="submit" disabled={trBusy}>
-              {trBusy ? 'در حال ثبت…' : 'ثبت انتقال'}
-            </button>
           </div>
           {trError && <div className="alert error">{trError}</div>}
           {trMessage && <div className="alert ok">{trMessage}</div>}

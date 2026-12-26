@@ -1,4 +1,5 @@
 import PageHelp from '../components/PageHelp'
+import ConfirmDialog from '../components/ConfirmDialog'
 import { useEffect, useState } from 'react'
 import { api, rial, type Contact, type ContactBalance } from '../api'
 
@@ -18,6 +19,7 @@ export default function Contacts() {
   const [groupFilter, setGroupFilter] = useState<string>('all')
   const [selected, setSelected] = useState<Contact | null>(null)
   const [editBusy, setEditBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [eName, setEName] = useState('')
   const [eType, setEType] = useState('individual')
   const [eRoles, setERoles] = useState<string[]>([])
@@ -146,8 +148,6 @@ export default function Contacts() {
 
   async function removeContact() {
     if (!selected) return
-    if (!window.confirm(`طرف حساب «${selected.name}» حذف شود؟ اسناد مالی گذشته دست‌نخورده می‌مانند.`))
-      return
     setEditBusy(true)
     try {
       await api.deleteContact(selected.id)
@@ -403,13 +403,23 @@ export default function Contacts() {
                 className="ghost"
                 disabled={editBusy}
                 title="طرف حساب غیرفعال می‌شود؛ اسناد گذشته دست‌نخورده می‌مانند"
-                onClick={() => void removeContact()}
+                onClick={() => setConfirmDelete(true)}
               >
                 حذف طرف حساب
               </button>
             </div>
           </form>
         </section>
+      )}
+      {confirmDelete && selected && (
+        <ConfirmDialog
+          title="حذف طرف حساب"
+          message={`طرف حساب «${selected.name}» حذف شود؟ اسناد مالی گذشته دست‌نخورده می‌مانند.`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { setConfirmDelete(false); void removeContact() }}
+          onCancel={() => setConfirmDelete(false)}
+        />
       )}
     </div>
   )

@@ -1,4 +1,5 @@
 import PageHelp from '../components/PageHelp'
+import ConfirmDialog from '../components/ConfirmDialog'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -34,6 +35,7 @@ function expiryTitle(iso?: string): string | undefined {
 }
 
 export default function Products() {
+  const [activeTab, setActiveTab] = useState<'create' | 'stock' | 'catalogue'>('catalogue')
   const [rows, setRows] = useState<StockRow[]>([])
   const [products, setProducts] = useState<ProductListItem[]>([])
   const [units, setUnits] = useState<Unit[]>([])
@@ -43,6 +45,8 @@ export default function Products() {
   const [importBusy, setImportBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pendingCategoryDelete, setPendingCategoryDelete] = useState<Category | null>(null)
+  const [confirmProductDelete, setConfirmProductDelete] = useState(false)
 
   // فرم کالای جدید
   const [sku, setSku] = useState('')
@@ -243,7 +247,6 @@ export default function Products() {
       setError(`دسته‌بندی «${c.name}» ${c.productCount} کالای فعال دارد و قابل حذف نیست`)
       return
     }
-    if (!window.confirm(`دسته‌بندی «${c.name}» حذف شود؟`)) return
     try {
       await api.deleteCategory(c.id)
       setMessage(`دسته‌بندی «${c.name}» حذف شد`)
@@ -253,6 +256,22 @@ export default function Products() {
       setError((err as Error).message)
     }
   }
+
+  function closeDetail() {
+    setDetail(null)
+    setCardex(null)
+  }
+
+  useEffect(() => {
+    if (!detail) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (cardex) setCardex(null)
+      else closeDetail()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detail, cardex])
 
   async function openDetail(id: string) {
     try {
@@ -290,11 +309,8 @@ export default function Products() {
           amount: editPrice,
         })
       }
-      setDetail(d)
       setMessage(`کالای «${d.name}» به‌روز شد`)
-      if (editPrice !== detail.salePrice) {
-        void openDetail(detail.id)
-      }
+      closeDetail()
       reloadProducts()
       reloadCategories()
     } catch (err) {
@@ -306,7 +322,6 @@ export default function Products() {
 
   async function removeProduct() {
     if (!detail) return
-    if (!window.confirm(`کالای «${detail.name}» حذف شود؟ اسناد گذشته تغییر نمی‌کنند.`)) return
     setDetailBusy(true)
     try {
       await api.deleteProduct(detail.id)
@@ -333,6 +348,27 @@ export default function Products() {
         ]}
         note="بدون موجودی یا بهای تمام‌شده، فروش کالا با خطا متوقف می‌شود."
       />
+      <div className="settings-tabs products-tabs" role="tablist" aria-label="بخش‌های کالا و انبار">
+        {([
+          { id: 'create', label: 'ایمپورت و کالای جدید' },
+          { id: 'stock', label: 'موجودی و انبار' },
+          { id: 'catalogue', label: 'دسته‌بندی و فهرست کالاها' },
+        ] as const).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            className={activeTab === item.id ? 'settings-tab active' : 'settings-tab'}
+            onClick={() => setActiveTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {error && <div className="alert error">{error}</div>}
+      {message && <div className="alert ok">{message}</div>}
+      {activeTab === 'create' && (<>
       <section className="panel products-import">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>ایمپورت دسته‌ای از CSV</h2>
@@ -445,9 +481,7 @@ export default function Products() {
                 </option>
               ))}
             </select>
-            <label className="inline-label">
-              <JalaliDateInput value={expiry} onChange={setExpiry} label="" placeholder="تاریخ انقضا" />
-            </label>
+            <JalaliDateInput value={expiry} onChange={setExpiry} label="" placeholder="تاریخ انقضا" />
           </div>
 
           <div className="form-row">
@@ -490,10 +524,10 @@ export default function Products() {
             </label>
           </div>
         </form>
-        {error && <div className="alert error">{error}</div>}
-        {message && <div className="alert ok">{message}</div>}
       </section>
 
+      </>)}
+      {activeTab === 'stock' && (<>
       <section className="panel products-stock-overview">
         <h2>موجودی کالاها</h2>
         {rows.length === 0 ? (
@@ -535,8 +569,8 @@ export default function Products() {
       </section>
 
       <section className="panel products-adjustments">
-        <h2>موجودی اولیه و تعدیل انبار</h2>
-        <form onSubmit={submitAdjustment} className="stack">
+        <div className="section-heading"><h2>موجودی اولیه و تعدیل انبار</h2><button className="primary" type="submit" form="stock-adjustment-form" disabled={busy}>ثبت تعدیل</button></div>
+        <form id="stock-adjustment-form" onSubmit={submitAdjustment} className="stack">
           <div className="row">
             <label>
               نوع:{' '}
@@ -589,9 +623,6 @@ export default function Products() {
               value={adjReason}
               onChange={(e) => setAdjReason(e.target.value)}
             />
-            <button className="primary" type="submit" disabled={busy}>
-              ثبت تعدیل
-            </button>
           </div>
         </form>
         <p className="muted">
@@ -626,9 +657,12 @@ export default function Products() {
         )}
       </section>
 
+      </>)}
+      {activeTab === 'catalogue' && (<>
       <section className="panel products-categories">
-        <h2>دسته‌بندی کالا</h2>
+        <div className="section-heading"><h2>دسته‌بندی کالا</h2><button className="primary" type="submit" form="product-category-form" disabled={busy}>افزودن دسته</button></div>
         <form
+          id="product-category-form"
           className="row"
           onSubmit={async (e) => {
             e.preventDefault()
@@ -656,9 +690,6 @@ export default function Products() {
             value={newCatName}
             onChange={(e) => setNewCatName(e.target.value)}
           />
-          <button className="primary" type="submit" disabled={busy}>
-            افزودن دسته
-          </button>
         </form>
         {categories.length > 0 && (
           <div className="chips">
@@ -685,7 +716,7 @@ export default function Products() {
                   }
                   onClick={(e) => {
                     e.stopPropagation()
-                    void deleteCategory(c)
+                    setPendingCategoryDelete(c)
                   }}
                 >
                   ×
@@ -727,7 +758,7 @@ export default function Products() {
                 <button
                   key={p.id}
                   className={detail?.id === p.id ? 'pcard active' : 'pcard'}
-                  onClick={() => void openDetail(p.id)}
+                  onClick={() => (detail?.id === p.id ? closeDetail() : void openDetail(p.id))}
                   title="کلیک برای نمایش کامل اطلاعات، ویرایش و حذف"
                 >
                   <div className="pcard-img" aria-hidden="true">
@@ -756,13 +787,17 @@ export default function Products() {
         )}
       </section>
 
+      </>)}
       {detail && (
-        <section className="panel product-dossier" title="اطلاعات کامل کالا">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div className="modal-backdrop" role="presentation" onClick={closeDetail}>
+        <section className="modal product-modal product-dossier" role="dialog" aria-modal="true" aria-label={`جزئیات کالا — ${detail.name}`} title="اطلاعات کامل کالا" onClick={(e) => e.stopPropagation()}>
+          <div className="section-heading">
             <h2>جزئیات کالا — {detail.name}</h2>
-            <button className="ghost" onClick={() => setDetail(null)} title="بستن جزئیات">
-              بستن
-            </button>
+            <div className="row">
+              <button type="button" className="ghost" disabled={detailBusy} onClick={() => setConfirmProductDelete(true)}>حذف کالا</button>
+              <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>گردش کالا</button>
+              <button className="primary" type="button" disabled={detailBusy} onClick={() => void saveDetail()}>{detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}</button>
+            </div>
           </div>
 
           <div className="detail-grid">
@@ -789,87 +824,73 @@ export default function Products() {
 
           <h3>ویرایش اطلاعات</h3>
           <form
-            className="row"
+            className="stack form-grid product-edit-form"
             onSubmit={(e) => {
               e.preventDefault()
               void saveDetail()
             }}
           >
-            <label>
-              نام:{' '}
-              <input className="grow" value={editName} onChange={(e) => setEditName(e.target.value)} />
-            </label>
-            <label>
-              دسته:{' '}
-              <select value={editCategory} onChange={(e) => setEditCategory(e.target.value)}>
-                <option value="">بدون دسته</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="inline-label">
-              قیمت فروش (ریال)
-              <AmountInput
-                value={editPrice}
-                onChange={setEditPrice}
-                max={999999999}
-                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
-                ariaLabel="قیمت فروش"
-              />
-            </label>
-            <label className="inline-label">
-              حداقل موجودی
-              <AmountInput
-                value={editMin}
-                onChange={setEditMin}
-                max={9999}
-                placeholder="۰ تا ۹۹۹۹"
-                ariaLabel="حداقل موجودی"
-              />
-            </label>
-            <label className="inline-label">
-              نقطهٔ سفارش
-              <AmountInput
-                value={editReorder}
-                onChange={setEditReorder}
-                max={9999}
-                placeholder="۰ تا ۹۹۹۹"
-                ariaLabel="نقطهٔ سفارش"
-              />
-            </label>
-            <label>
-              انقضا:{' '}
-              <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="" />
-            </label>
+            <div className="form-row">
+              <label className="inline-label">
+                نام
+                <input value={editName} onChange={(e) => setEditName(e.target.value)} />
+              </label>
+              <label className="inline-label">
+                دسته
+                <select value={editCategory} onChange={(e) => setEditCategory(e.target.value)}>
+                  <option value="">بدون دسته</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="form-row">
+              <label className="inline-label">
+                قیمت فروش (ریال)
+                <AmountInput
+                  value={editPrice}
+                  onChange={setEditPrice}
+                  max={999999999}
+                  placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+                  ariaLabel="قیمت فروش"
+                />
+              </label>
+              <label className="inline-label">
+                حداقل موجودی
+                <AmountInput
+                  value={editMin}
+                  onChange={setEditMin}
+                  max={9999}
+                  placeholder="۰ تا ۹۹۹۹"
+                  ariaLabel="حداقل موجودی"
+                />
+              </label>
+              <label className="inline-label">
+                نقطهٔ سفارش
+                <AmountInput
+                  value={editReorder}
+                  onChange={setEditReorder}
+                  max={9999}
+                  placeholder="۰ تا ۹۹۹۹"
+                  ariaLabel="نقطهٔ سفارش"
+                />
+              </label>
+              <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="انقضا:" />
+            </div>
           </form>
-          <div className="row" style={{ marginTop: 10 }}>
-            <button className="primary" type="button" disabled={detailBusy} onClick={() => void saveDetail()}>
-              {detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={detailBusy}
-              title="کالا از فهرست فعال حذف می‌شود؛ اسناد گذشته دست‌نخورده می‌مانند"
-              onClick={() => void removeProduct()}
-            >
-              حذف کالا
-            </button>
-            <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>
-              گردش کالا
-            </button>
-          </div>
           <p className="muted">
             قیمت فروش از ستون «تغییر قیمت» در فهرست یا صفحهٔ فروش به‌روز می‌شود تا تاریخچهٔ قیمت حفظ شود.
           </p>
         </section>
+        </div>
       )}
 
-      {cardex && (
-        <section className="panel product-cardex">
+      {detail && cardex && (
+        <div className="modal-backdrop product-cardex-backdrop" role="presentation" onClick={() => setCardex(null)}>
+        <section className="modal product-modal product-cardex" role="dialog" aria-modal="true" aria-label={`گردش کالا — ${cardex.name}`} onClick={(e) => e.stopPropagation()}>
           <div className="row">
             <h2 className="grow">
               گردش کالا — {cardex.name} ({cardex.sku})
@@ -927,6 +948,27 @@ export default function Products() {
             </>
           )}
         </section>
+        </div>
+      )}
+      {pendingCategoryDelete && (
+        <ConfirmDialog
+          title="حذف دسته‌بندی"
+          message={`دسته‌بندی «${pendingCategoryDelete.name}» حذف شود؟`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { const c = pendingCategoryDelete; setPendingCategoryDelete(null); void deleteCategory(c) }}
+          onCancel={() => setPendingCategoryDelete(null)}
+        />
+      )}
+      {confirmProductDelete && detail && (
+        <ConfirmDialog
+          title="حذف کالا"
+          message={`کالای «${detail.name}» حذف شود؟ اسناد گذشته تغییر نمی‌کنند.`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { setConfirmProductDelete(false); void removeProduct() }}
+          onCancel={() => setConfirmProductDelete(false)}
+        />
       )}
     </div>
   )

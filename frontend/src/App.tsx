@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import './navigation.css'
 import { api, setAccessToken, setCurrencyDisplay } from './api'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
@@ -44,6 +45,43 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
+const NAV_GROUPS: { id: string; label: string; icon: string; primary: Tab; ids: Tab[] }[] = [
+  { id: 'operations', label: 'عملیات', icon: '⇄', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
+  { id: 'inventory', label: 'کالا و انبار', icon: '▦', primary: 'products', ids: ['products', 'stocktake'] },
+  { id: 'finance', label: 'مالی', icon: '﷼', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
+  { id: 'analysis', label: 'تحلیل', icon: '↗', primary: 'reports', ids: ['reports'] },
+  { id: 'management', label: 'مدیریت', icon: '⚙', primary: 'settings', ids: ['settings'] },
+]
+
+const TAB_ICONS: Record<Tab, string> = {
+  dashboard: '⌂',
+  sales: '◈',
+  invoices: '▤',
+  purchases: '◱',
+  products: '▦',
+  stocktake: '◫',
+  cheques: '▭',
+  contacts: '◎',
+  cash: '◉',
+  expenses: '◍',
+  settings: '⚙',
+  reports: '▥',
+}
+
+const NAV_DESCRIPTIONS: Partial<Record<Tab, string>> = {
+  sales: 'ثبت و تکمیل فروش روزانه',
+  purchases: 'ثبت خرید و دریافت کالا',
+  invoices: 'مشاهده و پیگیری اسناد',
+  products: 'مدیریت کالا، قیمت و بارکد',
+  stocktake: 'شمارش و کنترل موجودی',
+  cash: 'حساب صندوق، بانک و گردش وجوه',
+  contacts: 'مدیریت مشتریان و تأمین‌کنندگان',
+  expenses: 'ثبت و پیگیری هزینه‌ها',
+  cheques: 'مدیریت چک‌های دریافتی و پرداختی',
+  reports: 'گزارش‌های مالی و عملیاتی',
+  settings: 'تنظیمات فروشگاه و برنامه',
+}
+
 function tabFromHash(): Tab {
   const id = window.location.hash.slice(1)
   return TABS.some((item) => item.id === id) ? (id as Tab) : 'dashboard'
@@ -51,6 +89,26 @@ function tabFromHash(): Tab {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => tabFromHash())
+  const [openGroup, setOpenGroup] = useState<string | null>(null)
+  const [pinnedGroup, setPinnedGroup] = useState(false)
+  const navRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (openGroup && pinnedGroup) {
+      navRef.current?.querySelector<HTMLButtonElement>('.nav-menu-item')?.focus()
+    }
+  }, [openGroup, pinnedGroup])
+
+  useEffect(() => {
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        setOpenGroup(null)
+        setPinnedGroup(false)
+      }
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePointer)
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer)
+  }, [])
 
   useEffect(() => {
     const syncTab = () => setTab(tabFromHash())
@@ -119,36 +177,97 @@ export default function App() {
         <div className="topbar-top">
           <div className="brand">
             <span className="brand-name">بارآور</span>
-            <span className="brand-sub">حسابداری و مدیریت فروشگاه</span>
+            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'شب' : 'روز'} aria-pressed={theme === 'dark'}>
+              {theme === 'light' ? 'شب ☾' : 'روز ☼'}
+            </button>
           </div>
           <div className="topbar-actions">
-            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'فعال‌سازی تم تیره' : 'فعال‌سازی تم روشن'} aria-pressed={theme === 'dark'}>
-              {theme === 'light' ? 'تم تیره ☾' : 'تم روشن ☼'}
-            </button>
             <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
             <span className="today-time">
-              {String(now.getHours()).padStart(2, '0')}:{String(now.getMinutes()).padStart(2, '0')}
+              {new Intl.DateTimeFormat('fa-IR-u-nu-arabext', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now)}
             </span>
             </div>
           </div>
         </div>
-        <nav className="tabs app-nav" aria-label="ناوبری اصلی">
-          <button className={tab === 'dashboard' ? 'tab active' : 'tab'} aria-current={tab === 'dashboard' ? 'page' : undefined} onClick={() => setTab('dashboard')}>میزکار</button>
-          {[
-            { label: 'عملیات', ids: ['sales', 'purchases', 'invoices'] as Tab[] },
-            { label: 'کالا و انبار', ids: ['products', 'stocktake'] as Tab[] },
-            { label: 'مالی', ids: ['cash', 'contacts', 'expenses', 'cheques'] as Tab[] },
-            { label: 'تحلیل', ids: ['reports'] as Tab[] },
-            { label: 'مدیریت', ids: ['settings'] as Tab[] },
-          ].map((group) => {
-            const active = group.ids.includes(tab)
+        <nav
+          ref={navRef}
+          className={openGroup ? 'tabs app-nav is-expanded' : 'tabs app-nav'}
+          aria-label="ناوبری اصلی"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setOpenGroup(null)
+              setPinnedGroup(false)
+            }
+          }}
+        >
+          <div className={openGroup ? 'nav-rail is-expanded' : 'nav-rail'}>
+            <button
+              type="button"
+              className={tab === 'dashboard' ? 'nav-home active' : 'nav-home'}
+              aria-current={tab === 'dashboard' ? 'page' : undefined}
+              onClick={() => {
+                setTab('dashboard')
+                setOpenGroup(null)
+                setPinnedGroup(false)
+              }}
+            >
+              <span className="nav-home-icon" aria-hidden="true">{TAB_ICONS.dashboard}</span>
+              <span>میزکار</span>
+            </button>
+            {NAV_GROUPS.map((group) => {
+              const active = group.ids.includes(tab)
+              const expanded = openGroup === group.id
+              return (
+                <button
+                  type="button"
+                  key={group.id}
+                  className={active ? 'nav-trigger active' : 'nav-trigger'}
+                  aria-current={active ? 'page' : undefined}
+                  aria-expanded={expanded}
+                  aria-controls="expanded-navigation-panel"
+                  onClick={() => {
+                    if (openGroup === group.id && pinnedGroup) {
+                      setOpenGroup(null)
+                      setPinnedGroup(false)
+                    } else {
+                      setTab(group.primary)
+                      setOpenGroup(group.id)
+                      setPinnedGroup(true)
+                    }
+                  }}
+                >
+                  <span className="nav-trigger-icon" aria-hidden="true">{group.icon}</span>
+                  <span>{group.label}</span>
+                </button>
+              )
+            })}
+          </div>
+          {openGroup && (() => {
+            const group = NAV_GROUPS.find((item) => item.id === openGroup)
+            if (!group) return null
             return (
-              <details name="primary-navigation" className={active ? 'nav-group active' : 'nav-group'} key={group.label}>
-                <summary aria-current={active ? 'page' : undefined}>
-                  {group.label}<span className="nav-chevron" aria-hidden="true">⌄</span>
-                </summary>
-                <div className="nav-menu">
+              <section
+                id="expanded-navigation-panel"
+                className={NAV_GROUPS.findIndex((item) => item.id === group.id) < 2 ? 'nav-expanded-panel' : 'nav-expanded-panel is-right'}
+                style={(() => {
+                  const index = NAV_GROUPS.findIndex((item) => item.id === group.id)
+                  // پنل در سمتی باز می‌شود که فضای بیشتری دارد و با فاصلهٔ ۱۰px از گروه فعال شروع می‌شود.
+                  if (index < 2) {
+                    return {
+                      '--nav-offset': `calc((100% + 10px) / 6 * ${index + 2})`,
+                      '--nav-width': `calc(100% - (100% + 10px) / 6 * ${index + 2})`,
+                    } as CSSProperties
+                  }
+                  return {
+                    '--nav-offset': '0px',
+                    '--nav-width': `calc((100% + 10px) / 6 * ${index + 1} - 10px)`,
+                    flexDirection: 'row-reverse',
+                  } as CSSProperties
+                })()}
+                aria-label={`زیرصفحه‌های ${group.label}`}
+              >
+                <div className="nav-expanded-items">
                   {group.ids.map((id) => {
                     const item = TABS.find((entry) => entry.id === id)!
                     return (
@@ -157,20 +276,24 @@ export default function App() {
                         key={id}
                         className={tab === id ? 'nav-menu-item active' : 'nav-menu-item'}
                         aria-current={tab === id ? 'page' : undefined}
-                        onClick={(event) => {
+                        onClick={() => {
                           setTab(id)
-                          event.currentTarget.closest('details')?.removeAttribute('open')
+                          setOpenGroup(null)
+                          setPinnedGroup(false)
                         }}
                       >
-                        <span>{item.label}</span>
-                        {tab === id && <span aria-hidden="true">●</span>}
+                        <span className="nav-menu-item-icon" aria-hidden="true">{TAB_ICONS[id]}</span>
+                        <span className="nav-menu-item-text">
+                          <span className="nav-menu-item-title">{item.label}</span>
+                          <span className="nav-menu-item-description">{NAV_DESCRIPTIONS[id] ?? 'مدیریت و مشاهده اطلاعات'}</span>
+                        </span>
                       </button>
                     )
                   })}
                 </div>
-              </details>
+              </section>
             )
-          })}
+          })()}
         </nav>
       </header>
 

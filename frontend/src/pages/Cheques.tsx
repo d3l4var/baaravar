@@ -125,6 +125,7 @@ export default function Cheques() {
         ]}
       />
       <section className="panel">
+        <div className="section-heading"><h2>ثبت چک</h2><button className="primary" type="submit" form="cheque-create-form" disabled={busy}>{busy ? 'در حال ثبت…' : 'ثبت چک'}</button></div>
         <label>
           حساب بانکی برای وصول/تسویه:{' '}
           <select
@@ -138,12 +139,6 @@ export default function Cheques() {
             ))}
           </select>
         </label>
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ margin: 0 }}>ثبت چک</h2>
-          <button className="primary" type="submit" form="cheque-create-form" disabled={busy}>
-            {busy ? 'در حال ثبت…' : 'ثبت چک'}
-          </button>
-        </div>
         <form id="cheque-create-form" onSubmit={create} className="stack">
           <div className="row">
             <select

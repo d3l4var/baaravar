@@ -1,8 +1,9 @@
 import PageHelp from '../components/PageHelp'
+import ConfirmDialog from '../components/ConfirmDialog'
 import AmountInput from '../components/AmountInput'
 import { useEffect, useState } from 'react'
 import { api, rial, type CashAccount, type Contact, type ReconcileResult } from '../api'
-import { todayISO } from '../jalali'
+import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
 
 type Mode = 'receipt' | 'payment'
@@ -31,6 +32,7 @@ export default function Cash() {
   const [adjReason, setAdjReason] = useState('')
   const [adjDate, setAdjDate] = useState(todayISO())
   const [accError, setAccError] = useState<string | null>(null)
+  const [pendingAccountDelete, setPendingAccountDelete] = useState<CashAccount | null>(null)
   const [accMessage, setAccMessage] = useState<string | null>(null)
   const [contacts, setContacts] = useState<Contact[]>([])
   const [mode, setMode] = useState<Mode>('receipt')
@@ -313,7 +315,6 @@ export default function Cash() {
   }
 
   async function removeAccount(a: CashAccount) {
-    if (!window.confirm(`حساب «${a.name}» برای همیشه حذف شود؟`)) return
     setAccError(null)
     setAccMessage(null)
     try {
@@ -556,7 +557,7 @@ export default function Cash() {
                     <button
                       className="ghost"
                       title="حذف کامل حساب (فقط بدون مانده و بدون تراکنش)"
-                      onClick={() => void removeAccount(a)}
+                      onClick={() => setPendingAccountDelete(a)}
                     >
                       حذف
                     </button>
@@ -730,12 +731,12 @@ export default function Cash() {
       </section>
 
       <section className="panel cash-reconciliation-panel">
-        <h2>مغایرت‌گیری بانکی</h2>
+        <div className="section-heading"><h2>مغایرت‌گیری بانکی</h2><button className="primary" type="submit" form="bank-reconciliation-form" disabled={recBusy}>{recBusy ? 'در حال تطبیق…' : 'تطبیق صورت‌حساب'}</button></div>
         <p className="muted">
           ردیف‌های صورت‌حساب بانک را به شکل «تاریخ,مبلغ,شرح» (هر ردیف یک خط؛ واریز مثبت، برداشت منفی)
           وارد کنید. تطبیق فقط‌خواندنی است و سندی نمی‌سازد.
         </p>
-        <form onSubmit={submitReconcile} className="stack">
+        <form id="bank-reconciliation-form" onSubmit={submitReconcile} className="stack">
           <div className="row">
             <label className="inline-label">
               حساب
@@ -781,11 +782,6 @@ export default function Cash() {
             dir="ltr"
           />
           {recError && <div className="alert error">{recError}</div>}
-          <div className="row">
-            <button className="primary" type="submit" disabled={recBusy}>
-              {recBusy ? 'در حال تطبیق…' : 'تطبیق صورت‌حساب'}
-            </button>
-          </div>
         </form>
         {recResult && (
           <div className="stack" style={{ marginTop: 12 }}>
@@ -826,10 +822,10 @@ export default function Cash() {
                   <tbody>
                     {recResult.matched.map((m, i) => (
                       <tr key={`${m.transactionId}-${i}`}>
-                        <td>{m.date}</td>
+                        <td>{gregorianToJalali(m.date)}</td>
                         <td>{rial(m.amount)}</td>
                         <td>{m.description || '—'}</td>
-                        <td>{m.bookDate}</td>
+                        <td>{gregorianToJalali(m.bookDate)}</td>
                         <td>{m.bookDescription || '—'}</td>
                       </tr>
                     ))}
@@ -851,7 +847,7 @@ export default function Cash() {
                   <tbody>
                     {recResult.statementOnly.map((l, i) => (
                       <tr key={i}>
-                        <td>{l.date}</td>
+                        <td>{gregorianToJalali(l.date)}</td>
                         <td>{rial(l.amount)}</td>
                         <td>{l.description || '—'}</td>
                       </tr>
@@ -875,7 +871,7 @@ export default function Cash() {
                   <tbody>
                     {recResult.bookOnly.map((l) => (
                       <tr key={l.transactionId}>
-                        <td>{l.date}</td>
+                        <td>{gregorianToJalali(l.date)}</td>
                         <td>{rial(l.amount)}</td>
                         <td>{l.type}</td>
                         <td>{l.description || '—'}</td>
@@ -888,6 +884,16 @@ export default function Cash() {
           </div>
         )}
       </section>
+      {pendingAccountDelete && (
+        <ConfirmDialog
+          title="حذف حساب"
+          message={`حساب «${pendingAccountDelete.name}» برای همیشه حذف شود؟`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { const a = pendingAccountDelete; setPendingAccountDelete(null); void removeAccount(a) }}
+          onCancel={() => setPendingAccountDelete(null)}
+        />
+      )}
     </div>
   )
 }

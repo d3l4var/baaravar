@@ -583,12 +583,12 @@ export default function Reports() {
       </section>
 
       <section className="panel">
-        <h2>سند اصلاحی دستی</h2>
+        <div className="section-heading"><h2>سند اصلاحی دستی</h2><button className="primary" type="submit" form="manual-journal-form" disabled={jvBusy}>{jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}</button></div>
         <p className="muted">
           برای اصلاحات و ثبت‌های دستی؛ سند باید متوازن باشد و در دورهٔ باز ثبت می‌شود.
           پس از ثبت، سند تغییرناپذیر است.
         </p>
-        <form onSubmit={submitJournal} className="stack">
+        <form id="manual-journal-form" onSubmit={submitJournal} className="stack">
           <div className="row">
             <JalaliDateInput value={jvDate} onChange={setJvDate} label="تاریخ سند" />
             <input
@@ -681,11 +681,6 @@ export default function Reports() {
           </div>
           {jvError && <div className="alert error">{jvError}</div>}
           {jvMessage && <div className="alert ok">{jvMessage}</div>}
-          <div className="row">
-            <button className="primary" type="submit" disabled={jvBusy}>
-              {jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}
-            </button>
-          </div>
         </form>
       </section>
     </div>
