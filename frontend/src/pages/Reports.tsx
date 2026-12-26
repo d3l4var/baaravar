@@ -142,7 +142,7 @@ export default function Reports() {
   if (!pnl || !tb) return <div className="muted">در حال بارگذاری…</div>
 
   return (
-    <div className="stack">
+    <div className="stack reports-page">
       <PageHelp
         title="گزارش‌ها"
         steps={[
@@ -152,7 +152,7 @@ export default function Reports() {
       "گزارش‌ها فقط‌خواندنی‌اند و هیچ سندی نمی‌سازند.",
         ]}
       />
-      <section className="panel">
+      <section className="panel report-pnl">
         <h2>صورت سود و زیان</h2>
         <table>
           <tbody>
@@ -170,7 +170,7 @@ export default function Reports() {
       </section>
 
       {bs && (
-        <section className="panel">
+        <section className="panel report-balance-sheet">
           <h2>
             ترازنامه{' '}
             {bs.balanced ? (
@@ -239,7 +239,7 @@ export default function Reports() {
         </section>
       )}
 
-      <section className="panel">
+      <section className="panel report-trial-balance">
         <h2>
           تراز آزمایشی{' '}
           {tb.balanced ? (
@@ -275,7 +275,7 @@ export default function Reports() {
         </table>
       </section>
 
-      <section className="panel">
+      <section className="panel report-net-sales">
         <h2>فروش خالص به تفکیک کالا</h2>
         {byProduct.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
@@ -328,7 +328,7 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel report-category-profit">
         <h2>سود به تفکیک دسته</h2>
         {byCategory.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
@@ -364,7 +364,7 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel report-monthly">
         <h2>مقایسه ماهانه (شمسی)</h2>
         {monthly.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>
@@ -444,7 +444,7 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel report-cashflow">
         <h2>صورت جریان نقدی</h2>
         {cashFlow ? (
           <>
@@ -493,7 +493,7 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel report-ledger">
         <h2>دفتر کل حساب</h2>
         <div className="row">
           <select
@@ -556,7 +556,7 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel report-daily-sales">
         <h2>فروش روزانه</h2>
         {daily.length === 0 ? (
           <p className="muted">فروشی ثبت نشده است.</p>

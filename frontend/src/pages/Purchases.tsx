@@ -348,7 +348,7 @@ export default function Purchases() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack purchases-page">
       <PageHelp
         title="خرید"
         steps={[
@@ -359,7 +359,7 @@ export default function Purchases() {
         ]}
         note="ترتیب ستون‌های اکسل: کد یا بارکد، مقدار، قیمت خرید."
       />
-      <section className="panel">
+      <section className="panel purchase-entry-panel">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>ثبت فاکتور خرید</h2>
           <label className="inline-label" style={{ margin: 0 }}>
@@ -415,7 +415,7 @@ export default function Purchases() {
         {message && <div className="alert ok">{message}</div>}
       </section>
 
-      <section className="panel">
+      <section className="panel purchase-import-panel">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2>ورود اقلام از اکسل / صفحه‌گسترده</h2>
           <button
@@ -489,7 +489,7 @@ export default function Purchases() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel purchase-basket-panel">
         <h2>اقلام خرید</h2>
         {cart.length === 0 ? (
           <p className="muted">فاکتور خالی است.</p>
@@ -556,7 +556,7 @@ export default function Purchases() {
               </tbody>
             </table>
 
-            <div className="totals">
+            <div className="totals purchase-settlement">
               <div>جمع خالص اقلام: <strong>{rial(goodsTotal)}</strong></div>
               <NumberPadInput
                 label="تخفیف کل فاکتور (ریال)"
@@ -568,7 +568,7 @@ export default function Purchases() {
               <div>مبلغ کالا پس از تخفیف کل: <strong>{rial(goodsTotal - invoiceDiscount)}</strong></div>
               {taxTotal > 0 && <div>مالیات: <strong>{rial(taxTotal)}</strong></div>}
               <div>هزینه جانبی: <strong>{rial(Math.max(landedCost, 0))}</strong></div>
-              <div>
+              <div className="purchase-grand-total">
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
               <JalaliDateInput value={date} onChange={setDate} />
@@ -602,7 +602,7 @@ export default function Purchases() {
                 max={999999999}
                 placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
               />
-              <div className="muted">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
+              <div className="muted purchase-credit-balance">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
               <button title="فاکتور خرید را قطعی می‌کند: انبار، بدهی تأمین‌کننده و سند حسابداری" className="primary" disabled={busy} onClick={finish}>
                 {busy ? 'در حال ثبت…' : 'ثبت خرید'}
               </button>
@@ -612,7 +612,7 @@ export default function Purchases() {
       </section>
 
       {last && (
-        <section className="panel">
+        <section className="panel purchase-last-document">
           <h2>آخرین خرید</h2>
           <p>
             شماره {last.documentNo} — مبلغ {rial(last.total)}

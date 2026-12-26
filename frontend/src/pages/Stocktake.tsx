@@ -139,7 +139,7 @@ export default function Stocktake() {
   const isDraft = detail?.header.status === 'draft'
 
   return (
-    <div className="stack">
+    <div className="stack stocktake-page">
       <PageHelp
         title="انبارگردانی"
         steps={[

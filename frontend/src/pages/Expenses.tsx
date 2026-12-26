@@ -80,7 +80,7 @@ export default function Expenses() {
   const total = rows.reduce((sum, r) => sum + r.amount, 0)
 
   return (
-    <div className="stack">
+    <div className="stack expenses-page">
       <PageHelp
         title="هزینه‌ها"
         steps={[

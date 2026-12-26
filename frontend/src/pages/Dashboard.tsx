@@ -55,7 +55,7 @@ export default function Dashboard() {
   if (!pnl) return <div className="muted">در حال بارگذاری…</div>
 
   return (
-    <div className="stack">
+    <div className="stack dashboard-page">
       <PageHelp
         title="داشبورد"
         steps={[
@@ -66,7 +66,7 @@ export default function Dashboard() {
         ]}
         note="این صفحه فقط گزارش‌خوان است و هیچ سندی ثبت نمی‌کند."
       />
-      <div className="cards">
+      <div className="cards dashboard-kpis" aria-label="خلاصه مالی">
         <Card title="درآمد خالص" value={rial(pnl.netRevenue)} />
         <Card title="بهای تمام‌شده" value={rial(pnl.cogs)} />
         <Card title="سود ناخالص" value={rial(pnl.grossProfit)} highlight />
@@ -83,7 +83,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <section className="panel">
+      <section className="panel dashboard-report">
         <div className="row no-print" style={{ justifyContent: 'space-between' }}>
           <h2>گزارش پایان روز</h2>
           <button title="خلاصهٔ امروز: تعداد فاکتور، نقدی، نسیه، سود روز و مانده صندوق — قابل چاپ" className="primary" disabled={zBusy} onClick={openZReport}>
@@ -119,7 +119,7 @@ export default function Dashboard() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel dashboard-stock">
         <h2>هشدار کاهش موجودی</h2>
         <div className="row no-print">
           <button title="اعلان‌های کمبود موجودی را با موجودی فعلی همگام می‌کند"
@@ -187,7 +187,7 @@ export default function Dashboard() {
         )}
 
         {expiring.length > 0 && (
-          <section className="panel" title="کالاهای منقضی‌شده و کالاهایی که تا ۷ روز آینده منقضی می‌شوند">
+          <section className="panel dashboard-expiring" title="کالاهای منقضی‌شده و کالاهایی که تا ۷ روز آینده منقضی می‌شوند">
             <h2>کالاهای نزدیک انقضا</h2>
             <table>
               <thead>
@@ -217,7 +217,7 @@ export default function Dashboard() {
         )}
 
         {cheques.length > 0 && (
-          <section className="panel" title="چک‌های در جریان با سررسید تا ۷ روز آینده">
+          <section className="panel dashboard-cheques" title="چک‌های در جریان با سررسید تا ۷ روز آینده">
             <h2>چک‌های نزدیک سررسید</h2>
             <table>
               <thead>

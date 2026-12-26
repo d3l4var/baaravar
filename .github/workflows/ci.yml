@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Keep only the newest validation run for a given PR branch. A long-lived
+# redesign branch may receive many small review commits; stale queued runs
+# should not starve the current head commit of CI capacity.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   go:
     name: Go — vet و تست

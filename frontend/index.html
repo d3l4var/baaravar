@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>بارآور — حسابداری و مدیریت فروشگاه</title>
+    <script>
+      // Apply the persisted theme before stylesheets and React mount to avoid a light-theme flash.
+      (() => {
+        let theme = 'dark'
+        try {
+          const saved = localStorage.getItem('baaravar:theme')
+          if (saved === 'light' || saved === 'dark') theme = saved
+        } catch { /* Storage may be unavailable in private or restricted contexts. */ }
+        document.documentElement.dataset.theme = theme
+        document.documentElement.style.colorScheme = theme
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -133,17 +133,44 @@ export default function App() {
             </div>
           </div>
         </div>
-        <nav className="tabs">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              className={t.id === tab ? 'tab active' : 'tab'}
-              aria-current={t.id === tab ? 'page' : undefined}
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
+        <nav className="tabs app-nav" aria-label="ناوبری اصلی">
+          <button className={tab === 'dashboard' ? 'tab active' : 'tab'} aria-current={tab === 'dashboard' ? 'page' : undefined} onClick={() => setTab('dashboard')}>میزکار</button>
+          {[
+            { label: 'عملیات', ids: ['sales', 'purchases', 'invoices'] as Tab[] },
+            { label: 'کالا و انبار', ids: ['products', 'stocktake'] as Tab[] },
+            { label: 'مالی', ids: ['cash', 'contacts', 'expenses', 'cheques'] as Tab[] },
+            { label: 'تحلیل', ids: ['reports'] as Tab[] },
+            { label: 'مدیریت', ids: ['settings'] as Tab[] },
+          ].map((group) => {
+            const active = group.ids.includes(tab)
+            return (
+              <details name="primary-navigation" className={active ? 'nav-group active' : 'nav-group'} key={group.label}>
+                <summary aria-current={active ? 'page' : undefined}>
+                  {group.label}<span className="nav-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div className="nav-menu">
+                  {group.ids.map((id) => {
+                    const item = TABS.find((entry) => entry.id === id)!
+                    return (
+                      <button
+                        type="button"
+                        key={id}
+                        className={tab === id ? 'nav-menu-item active' : 'nav-menu-item'}
+                        aria-current={tab === id ? 'page' : undefined}
+                        onClick={(event) => {
+                          setTab(id)
+                          event.currentTarget.closest('details')?.removeAttribute('open')
+                        }}
+                      >
+                        <span>{item.label}</span>
+                        {tab === id && <span aria-hidden="true">●</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              </details>
+            )
+          })}
         </nav>
       </header>
 

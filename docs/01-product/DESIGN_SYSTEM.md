@@ -93,7 +93,7 @@ Status colors are semantic and must always be paired with text or an icon; never
 - RTL is the default. Mixed LTR identifiers (barcode, SKU, invoice number, phone) must use isolated directionality so they do not disturb surrounding Persian layout.
 
 ## Theme behavior
-The theme toggle changes semantic token values only. It must not change component geometry, information hierarchy, spacing, typography, or interaction behavior. Theme preference persistence belongs to the application settings layer; this standalone prototype toggle is intentionally ephemeral.
+The theme toggle changes semantic token values only. It must not change component geometry, information hierarchy, spacing, typography, or interaction behavior. The selected theme is persisted under `baaravar:theme` in local storage when storage is available. The HTML bootstrap applies the saved theme before the first paint to avoid a flash of the default theme; React remains the source of truth after mount.
 
 ## Module-specific application
 - Dashboard: alert-first hierarchy, restrained KPIs, actionable exceptions; avoid vanity metrics.
@@ -133,3 +133,169 @@ The theme toggle changes semantic token values only. It must not change componen
 
 ## Scope boundary
 This design system changes presentation and interaction contracts only. It does not authorize changes to accounting postings, tax calculations, inventory valuation, document finalization, or migration behavior. Those remain governed by their domain contracts and tests.
+
+
+## Visual Redesign v2 — Premium dark, task-led workspace
+
+### Design thesis
+
+Baaravar is an operational instrument for a shop owner, not a generic admin template. The interface should feel calm, deliberate and dependable during long daily sessions. Its visual identity uses a near-black graphite canvas, mineral/forest surfaces and a restrained warm-mint accent. Avoid the familiar dashboard-template look: no wall of identical cards, no ornamental gradients, no oversized empty hero panels, and no decorative charts without a decision attached.
+
+The design language is based on three visual layers:
+1. **Workspace canvas:** deep graphite, visually quiet and broad.
+2. **Work surfaces:** elevated panels with subtle borders, not heavy shadows.
+3. **Action surfaces:** high-contrast accent only for the next meaningful action.
+
+A warm mineral accent communicates progress and confirmation without turning the whole product green. Amber is reserved for attention and upcoming obligations; red is reserved for actual errors, overdue items and destructive operations. Profit/loss and debit/credit must always be accompanied by explicit labels and signs.
+
+### Global shell
+
+- The top bar is a compact command/navigation rail, not a row of twelve peer tabs.
+- Primary groups: Desk; Operations (Sales, Purchases, Invoices); Inventory (Products, Stocktake); Finance (Cash & Bank, Contacts, Expenses, Cheques); Analysis (Reports); Management (Settings).
+- The current group and current destination must both be explicit. A dropdown is opened by click/tap and keyboard, never hover alone.
+- Keep the shop identity and Jalali date/time in the masthead. The selected financial period belongs near reports and financial views, not as decorative global chrome unless it is a real global filter.
+- Do not add a search box until it is wired to real product/invoice/contact search. A visual affordance that does nothing is prohibited.
+- Main content width is fluid up to 1600px. Dense tables own their horizontal overflow; the application viewport must not.
+- Minimum supported width remains 1024 CSS px. Do not spend implementation effort on phone-specific navigation or promise mobile support.
+
+### Distinctive visual patterns
+
+- **Operational ledger:** tables use a clear header band, tabular numerals, restrained row separators and a visible selected-row state. Avoid enclosing every row in a card.
+- **Financial summary strip:** related totals share one aligned baseline and unit; the primary balance receives typographic emphasis, not a giant colored tile.
+- **Action dock:** high-frequency commit actions stay in a stable location inside the work panel. This is especially important in POS and purchase entry.
+- **Exception-first list:** shortages, overdue cheques, negative balances and failed imports surface as a short prioritized queue with a direct resolution action.
+- **Progressive disclosure:** secondary metadata, audit details and historical breakdowns open in a detail panel or tab; do not crowd the primary workflow.
+- **Touch geometry:** 44px minimum interactive targets; 48px for scanner entry and primary POS actions. Keep 8px minimum separation between adjacent high-frequency actions.
+- **Contrast contract:** normal text and interactive labels target WCAG 2.2 AA (4.5:1); large text and non-text focus indicators must meet their applicable contrast requirements. Primary button foreground is theme-aware (`--on-brand`) rather than hard-coded, so the light theme remains legible on its darker green accent.
+- **Responsive navigation:** grouped menus must remain fully visible and keyboard-operable at 1024px and wider. Do not solve a fit problem by clipping dropdowns inside a horizontally scrolling navigation rail.
+
+### Module-specific composition and interaction contract
+
+| Module | Signature composition | Primary action | Secondary information |
+|---|---|---|---|
+| Dashboard | Editorial overview: compact financial strip + exception queue + activity ledger | New sale | Trend and recent document details |
+| Sales / POS | Split workbench: searchable scan lane + editable basket + fixed settlement dock | Complete sale | Customer balance, item margin, tax breakdown |
+| Purchases | Supplier context rail + receiving basket + landed-cost settlement | Post purchase | Tax allocation, supplier balance, inventory impact |
+| Products | Search-first catalogue with compact table/list and a contextual product dossier | Add product / scan barcode | Price history, margin, movements, supplier contact |
+| Stocktake | Count session board with scan queue and variance review | Save count / approve adjustment | Previous counts and audit trail |
+| Invoices | Document register with status filters and a side detail inspector | Open / print / return | Payment allocation, source documents, audit events |
+| Contacts | Counterparty register with balance-first identity and transaction timeline | Receive / pay | Credit ceiling, contact details, aging |
+| Cash & Bank | Account switcher + balance reconciliation + transaction ledger | Receive / pay / transfer | Reconciliation differences and linked documents |
+| Expenses | Quick-entry form paired with a categorized expense ledger | Record expense | Period impact and account source |
+| Cheques | Due-date queue separated into incoming/outgoing with lifecycle states | Register / settle / return | Bank, counterparty and source invoice |
+| Reports | Report launcher organized by decision domain, then focused report workspace | Run report | Drill-down, export and calculation notes |
+| Settings | Grouped configuration sections with a clear setup state and impact previews | Save setting / backup | Advanced options and diagnostics |
+
+### Module-specific design rules
+
+#### Dashboard
+- Use a single strong page heading and a compact period selector.
+- First row: sales, gross profit, cash/bank position and inventory value. Keep stock alerts and due cheques in an exception queue immediately below.
+- Recent activity is a ledger, not a decorative feed; each row opens its source document.
+- Do not imply net profit when only gross margin is available. Label the accounting basis and period.
+
+#### Sales / POS
+- Give the barcode/search lane the strongest visual affordance; scanner readiness is a status, not an animation.
+- Basket rows are dense but touch-editable. Quantity and price are inline; destructive remove is separated from quantity controls.
+- Settlement dock stays visible within the POS work area and shows subtotal, discounts, tax, paid amount, remaining amount and payment method.
+- Cash, card, mixed and credit flows expose only relevant fields. Credit requires a selected customer.
+- Unknown or ambiguous barcode never inserts an arbitrary item. Preserve the entered code and show explicit candidates.
+- On the supported 1024px width, adapt to stacked columns inside the viewport; do not hide the finalization action below a page scroll.
+
+#### Purchases
+- The supplier and document metadata are a compact context header.
+- Product receiving uses the same scan interaction as POS but highlights purchase quantity, purchase unit cost and unit conversion.
+- Discount, tax and landed cost are a distinct cost-composition panel; explain which amounts affect inventory valuation and which are payable.
+- Final action states the effect: post inventory and supplier payable. Do not use a generic “Save” label for a financial commit.
+
+#### Products and stock
+- Catalogue is search-first with fast filters for low stock, inactive and category.
+- Product dossier uses tabs: Overview, Barcodes & units, Pricing & costing, Stock, Movements & profitability.
+- The overview should show on-hand quantity, reorder threshold, selling price, cost basis and last movement.
+- Supplier/marketer phone is only shown when explicitly recorded and linked to that SKU. Never fabricate a contact.
+- Deactivation is the normal lifecycle action; physical deletion is exceptional and must be blocked when referenced by financial documents.
+
+#### Stocktake
+- Separate counting from adjustment posting. A saved count session is not an inventory mutation.
+- Variance review displays system quantity, counted quantity and delta together; approval is an explicit second step.
+- Make scan progress and uncounted items visible without requiring the operator to navigate away.
+
+#### Invoices
+- Treat the invoice register as an operational ledger with type, number, date, counterparty, total, paid and remaining balance.
+- Status and action depend on document lifecycle. Return, void and correction must not appear as interchangeable actions.
+- The detail inspector links payment, inventory movement and journal/source records where supported.
+
+#### Contacts
+- Balance is the key first-line datum, but show “بدهکار/بستانکار” text and signed amount, never color alone.
+- Profile includes role, contact methods, balance, recent documents and aging/settlement context.
+- Receive/pay from a profile preselects the counterparty without silently choosing the cash account.
+
+#### Cash & bank
+- Account cards are compact selectors, not KPI tiles. Selecting an account filters the ledger and reconciliation context.
+- Receive, pay and transfer are separate actions with explicit direction and source/destination.
+- Reconciliation distinguishes book balance, counted/bank statement balance and difference.
+
+#### Expenses
+- The quick form prioritizes date, category, amount, account and description; advanced allocation/attachment is secondary.
+- The ledger groups by period/category and links each row to its financial source.
+- Do not treat transfers as expenses or income.
+
+#### Cheques
+- Incoming and outgoing cheques are distinct queues. Due date and lifecycle status drive the hierarchy.
+- Actions are constrained by valid state transitions; never show a generic “settle” action for a cheque in an incompatible state.
+- Near-due items appear in dashboard exceptions with a direct route to the cheque record.
+
+#### Reports
+- Start with decision-oriented groups: Sales & Margin, Financial Position, Inventory, Counterparties, Cash Flow.
+- Each report has a compact filter bar, a summary strip, optional lightweight visualization and a drillable ledger.
+- Display date range, currency unit, calculation basis and generation timestamp.
+- Charts must not replace the exact values or the underlying records.
+
+#### Settings and backup
+- Group settings by Store, Fiscal & Accounting, Tax, Barcode & Printing, Interface & Accessibility, Backup & Recovery.
+- Explain the effect of accounting settings before saving.
+- Backup creation and restore are separate workflows. Restore requires explicit confirmation, integrity verification and a clear completion report.
+
+### Quality gates for visual acceptance
+
+1. Inspect every module at 1366×768, 1280×720, 1024×768 and 1024×600 with realistic data density.
+2. No page-level horizontal overflow; tables may scroll only inside their own region.
+3. Every primary action is reachable by touch and keyboard; no hover-only behavior.
+4. Verify WCAG 2.2 AA contrast in dark and light themes with measured values, not visual intuition.
+5. Check Persian labels, long product names, large monetary values, zero/negative balances and empty/error/loading states.
+6. Verify all financial totals still come from the same authoritative API calculations. Styling must not duplicate business calculations.
+7. Do not merge the visual redesign until build, Go tests, E2E and the 57 existing UI scenarios pass on the final commit SHA.
+
+
+## V2 implementation progress — 2026-12-26
+
+This section distinguishes implemented frontend composition from the broader module design contract above.
+
+### Implemented in the current draft branch
+
+- **Application shell:** grouped top navigation, explicit active destination, theme switch and shared visual tokens.
+- **Dashboard:** compact four-metric financial overview, clearer report/exception hierarchy and horizontally contained data tables.
+- **Sales / POS:** scan-first entry lane, distinct basket surface, selected-row treatment and a separated settlement grid. Existing barcode hook, keyboard shortcuts, pending-sale recovery and idempotency payload flow are preserved.
+- **Products:** clearer product creation form, stock overview, catalogue cards and contextual product dossier; stock cardex remains a separate detail surface.
+- **Purchases:** supplier-aware receiving surface, spreadsheet import disclosure, receiving basket and distinct landed-cost/payment settlement area.
+- **Invoices:** dedicated page scope for document list, expanded document details and print area.
+- **Stocktake:** clearer separation of count sheets, variance review and transfer workflow.
+- **Contacts:** consistent contact-list and edit/create form hierarchy.
+- **Cash & Bank:** improved grouping for receipt/payment, transfer/POS settlement and bank reconciliation panels.
+- **Expenses:** more distinct entry and history surfaces.
+- **Cheques:** improved table readability and touch target sizing.
+- **Reports:** consistent financial-table hierarchy and emphasis for totals/balances.
+- **Settings:** consistent grouped controls and touch target sizing.
+
+### Remaining design and verification work
+
+The current pass applies shared hierarchy and component styling to all twelve major page areas. It is not yet a completed high-fidelity redesign: detailed visual review of each page's real data density, empty/loading/error states, keyboard navigation, and exact tablet/desktop fit is still required.
+
+### Verification gates
+
+- TypeScript/Vite production build.
+- Existing Playwright browser suite at the supported desktop/tablet widths (minimum 1024 CSS px).
+- Go tests and desktop packaging smoke tests, to detect accidental cross-layer regressions.
+- Manual visual review of 1024px, 1280px and 1440px viewports, including open navigation menus, dense tables, empty/loading/error states and long Persian labels.
+- POS regression review: scanner input focus, keyboard shortcuts, cart editing, settlement fields, pending submission recovery and duplicate-submit protection.
+- Confirm no accounting API, posting, tax, inventory valuation, persistence or migration code changed in this UI-only PR.

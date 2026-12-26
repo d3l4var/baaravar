@@ -158,7 +158,7 @@ export default function Settings() {
   }, {})
 
   return (
-    <div className="stack">
+    <div className="stack settings-page">
       <PageHelp
         title="تنظیمات"
         steps={[
