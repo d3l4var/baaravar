@@ -170,7 +170,7 @@ tests/                     آزمون‌های سناریوی واقعی و مر
 ## آزمون و کیفیت
 
 ```bash
-go test -race -count=1 -timeout 30m ./...   # مجموعه کامل آزمون‌های Go
+go test -race -count=1 -timeout 90m ./...   # مجموعه کامل آزمون‌های Go (روی میزبان ۴ هسته‌ای تا ~۶۰ دقیقه)
 cd frontend && npx playwright test # آزمون‌های E2E رابط کاربری
 ./bin/baravar health-check        # بررسی یکپارچگی داده روی دیتابیس
 ```
