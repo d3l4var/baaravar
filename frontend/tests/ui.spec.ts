@@ -166,8 +166,14 @@ test('تاریخ و ساعت ارقام فارسی و کنتراست مستقل 
   await expect(page.locator('.today-date')).toBeVisible()
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
-    const dateStyle = await page.locator('.today-date').evaluate((el) => getComputedStyle(el))
-    const timeStyle = await time.evaluate((el) => getComputedStyle(el))
+    const dateStyle = await page.locator('.today-date').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return { backgroundColor: style.backgroundColor, color: style.color }
+    })
+    const timeStyle = await time.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return { backgroundColor: style.backgroundColor, color: style.color }
+    })
     expect(dateStyle.backgroundColor).not.toBe(timeStyle.backgroundColor)
     expect(dateStyle.color).not.toBe(timeStyle.color)
   }
