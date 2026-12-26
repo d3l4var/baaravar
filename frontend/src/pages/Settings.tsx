@@ -186,7 +186,7 @@ export default function Settings() {
       </div>
       <section id="settings-tab-panel" className="panel settings-tab-panel" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`}>
         {activeTab === 'periods' ? <>
-          <h2>دوره‌های مالی</h2>
+          <div className="section-heading"><h2>دوره‌های مالی</h2></div>
           {periodError && <div className="alert error">{periodError}</div>}
           {periodMessage && <div className="alert ok">{periodMessage}</div>}
           {periods.length === 0 ? <p className="muted">دوره‌ای ثبت نشده است.</p> : (
@@ -213,8 +213,25 @@ export default function Settings() {
               <tbody>{backups.map((b) => <tr key={b.path}><td>{b.path}</td><td>{b.createdAt.slice(0, 19).replace('T', ' ')}</td><td>{humanSize(b.sizeBytes)}</td></tr>)}</tbody>
             </table>
           )}
+          <div className="settings-backup-config">
+            <div className="section-heading"><h3>تنظیمات پشتیبان‌گیری</h3></div>
+            <div className="settings-fields">
+              {visibleRows.map((s) => {
+                const id = `${s.category}/${s.key}`, value = draft[id] ?? s.value
+                const changed = value !== s.value
+                return <div className="setting-field" key={id}>
+                  <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>{s.description && <span className="muted">{s.description}</span>}</div>
+                  <div className="setting-field-control">
+                    {s.valueType === 'bool' ? <select aria-label={KEY_LABEL[s.key] ?? s.key} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}><option value="1">فعال</option><option value="0">غیرفعال</option></select> :
+                      <input aria-label={KEY_LABEL[s.key] ?? s.key} type="number" min="1" max={s.key === 'interval_hours' ? 720 : 1000} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />}
+                    <button className={changed ? 'primary' : 'ghost'} disabled={!changed || busyKey === id} onClick={() => save(s)}>{busyKey === id ? 'در حال ذخیره…' : 'ذخیره'}</button>
+                  </div>
+                </div>
+              })}
+            </div>
+          </div>
         </> : <>
-          <h2>{CATEGORY_LABEL[activeTab] ?? 'تنظیمات'}</h2>
+          <div className="section-heading"><h2>{CATEGORY_LABEL[activeTab] ?? 'تنظیمات'}</h2></div>
           {activeTab === 'ui' && <p className="muted">رابط فعلی فارسی و تقویم عملیاتی شمسی است. گزینه‌های جایگزین تا پشتیبانی کامل در موتور تاریخ و ترجمه غیرفعال‌اند.</p>}
           {error && <div className="alert error">{error}</div>}{message && <div className="alert ok">{message}</div>}
           {visibleRows.length === 0 ? <p className="muted">تنظیمی در این دسته وجود ندارد.</p> : (
@@ -245,21 +262,6 @@ export default function Settings() {
           )}
         </>}
       </section>
-      {activeTab === 'backup' && visibleRows.length > 0 && <section className="panel">
-        <h2>تنظیمات پشتیبان‌گیری</h2><div className="settings-fields">
-          {visibleRows.map((s) => {
-            const id = `${s.category}/${s.key}`, value = draft[id] ?? s.value, changed = value !== s.value
-            return <div className="setting-field" key={id}>
-              <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>{s.description && <span className="muted">{s.description}</span>}</div>
-              <div className="setting-field-control">
-                {s.valueType === 'bool' ? <select aria-label={KEY_LABEL[s.key] ?? s.key} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}><option value="1">فعال</option><option value="0">غیرفعال</option></select> :
-                  <input aria-label={KEY_LABEL[s.key] ?? s.key} type="number" min="1" max={s.key === 'interval_hours' ? 720 : 1000} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />}
-                <button className={changed ? 'primary' : 'ghost'} disabled={!changed || busyKey === id} onClick={() => save(s)}>{busyKey === id ? 'در حال ذخیره…' : 'ذخیره'}</button>
-              </div>
-            </div>
-          })}
-        </div>
-      </section>}
       {rows.length === 0 && !error && <p className="muted">تنظیمی یافت نشد.</p>}
     </div>
   )

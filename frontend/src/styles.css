@@ -1809,3 +1809,31 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .setting-field-control { display:flex; align-items:center; gap:8px; min-width:0; }
 .setting-field-control input,.setting-field-control select { flex:1 1 auto; min-width:0; }
 @media (max-width:760px) { .settings-fields { grid-template-columns:minmax(0,1fr); } .section-heading { align-items:flex-start; } }
+
+
+/* Consistent section/table sizing: tables occupy their panel's content width and
+   overflow only inside the owning panel when their columns genuinely require it. */
+.panel { min-width:0; width:100%; }
+.panel > table,
+.panel table.inner {
+  width:100%;
+  min-width:100%;
+  max-width:100%;
+  table-layout:auto;
+}
+.panel > .row,
+.panel > .section-heading,
+.panel > form,
+.panel > .settings-fields { min-width:0; max-width:100%; }
+.settings-tab-panel { min-width:0; }
+.settings-backup-config { margin-top:18px; padding-top:16px; border-top:1px solid var(--line); }
+.settings-backup-config h3 { margin:0; }
+.settings-fields { align-items:stretch; }
+.setting-field-control { flex-wrap:wrap; }
+.setting-field-control > input,
+.setting-field-control > select { width:100%; }
+@media (max-width:760px) {
+  .panel { padding:12px; }
+  .panel > table { font-size:12px; }
+  .setting-field-control { align-items:stretch; }
+}

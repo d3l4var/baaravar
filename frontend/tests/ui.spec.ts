@@ -1583,3 +1583,81 @@ test('تنظیمات رابط کاربری کنترل‌های معنادار و
   await field.getByRole('button', { name: 'ذخیره' }).click()
   await expect(field.getByRole('button', { name: 'ذخیره' })).toBeDisabled()
 })
+
+
+test('ناوبری بازشده اندازه ثابت نوار را در دسکتاپ و موبایل حفظ می‌کند', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1024, height: 768 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport)
+    const before = await nav.boundingBox()
+    await nav.getByRole('button', { name: /کالا و انبار/ }).click()
+    const after = await nav.boundingBox()
+    expect(before).not.toBeNull()
+    expect(after).not.toBeNull()
+    expect(after!.height).toBeCloseTo(before!.height, 0)
+    expect(after!.width).toBeCloseTo(before!.width, 0)
+    const panel = nav.locator('.nav-expanded-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('button', { name: /کالاها و انبار/ })).toBeVisible()
+    await nav.getByRole('button', { name: 'بازگشت به همه گروه‌ها' }).click()
+  }
+})
+
+test('اقدام اصلی سکشن‌ها کنار عنوان سکشن قرار دارد', async ({ page }) => {
+  await page.goto('/')
+  const checks = [
+    { tab: 'کالاها', heading: 'موجودی اولیه و تعدیل انبار', action: 'ثبت تعدیل' },
+    { tab: 'کالاها', heading: 'دسته‌بندی کالا', action: 'افزودن دسته' },
+    { tab: 'انبارگردانی', heading: 'انتقال بین مکان‌ها', action: 'ثبت انتقال' },
+    { tab: 'صندوق و بانک', heading: 'مغایرت‌گیری بانکی', action: 'تطبیق صورت‌حساب' },
+    { tab: 'هزینه‌ها', heading: 'ثبت هزینه', action: 'ثبت هزینه' },
+    { tab: 'چک‌ها', heading: 'ثبت چک', action: 'ثبت چک' },
+    { tab: 'گزارش‌ها', heading: 'سند اصلاحی دستی', action: 'ثبت سند اصلاحی' },
+  ]
+  for (const item of checks) {
+    await navigateTo(page, item.tab)
+    const heading = page.locator('.section-heading').filter({ has: page.getByRole('heading', { name: item.heading, exact: true }) }).first()
+    await expect(heading).toBeVisible()
+    await expect(heading.getByRole('button', { name: item.action })).toBeVisible()
+  }
+  await navigateTo(page, 'تنظیمات')
+  await page.getByRole('tab', { name: 'پشتیبان‌گیری' }).click()
+  const backupHeading = page.locator('.settings-tab-panel .section-heading').first()
+  await expect(backupHeading.getByRole('heading', { name: 'پشتیبان‌گیری' })).toBeVisible()
+  await expect(backupHeading.getByRole('button', { name: 'پشتیبان‌گیری اکنون' })).toBeVisible()
+})
+
+test('تنظیمات پشتیبان‌گیری در همان تب و بدون کارت تکراری نمایش داده می‌شود', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'تنظیمات')
+  await page.getByRole('tab', { name: 'پشتیبان‌گیری' }).click()
+  await expect(page.locator('.settings-tab-panel')).toContainText('تنظیمات پشتیبان‌گیری')
+  await expect(page.locator('.settings-page > .panel')).toHaveCount(1)
+  await expect(page.getByLabel('پشتیبان‌گیری خودکار')).toBeVisible()
+  await expect(page.getByLabel('فاصله پشتیبان‌گیری (ساعت)')).toBeVisible()
+})
+
+test('جدول‌های مستقیم داخل سکشن از عرض سکشن تجاوز نمی‌کنند', async ({ page }) => {
+  await page.goto('/')
+  for (const tab of ['صندوق و بانک', 'چک‌ها', 'گزارش‌ها', 'تنظیمات']) {
+    await navigateTo(page, tab)
+    const panels = page.locator('.content .panel:visible')
+    const count = await panels.count()
+    for (let i = 0; i < count; i++) {
+      const panel = panels.nth(i)
+      const table = panel.locator(':scope > table').first()
+      if (await table.count()) {
+        const panelBox = await panel.boundingBox()
+        const tableBox = await table.boundingBox()
+        expect(panelBox).not.toBeNull()
+        expect(tableBox).not.toBeNull()
+        expect(tableBox!.width).toBeLessThanOrEqual(panelBox!.width + 1)
+      }
+    }
+  }
+})
