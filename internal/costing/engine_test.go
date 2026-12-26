@@ -242,8 +242,9 @@ func TestCOST005ReceiptValueOverflowIsRejected(t *testing.T) {
 	var receiveErr error
 	testsupport.WithTx(t, db, func(tx *sql.Tx) error {
 		_, receiveErr = e.Receive(context.Background(), tx, costing.Receipt{
-			EventID: overflowEvent, ProductID: productID, LocationID: costing.LocationMain,
-			FinancialDate: testsupport.FinancialDate, Quantity: int64(^uint64(0) >> 1), UnitCost: 2,
+			EventID: overflowEvent, ProductID: productID, FinancialDate: testsupport.FinancialDate,
+			LocationID: costing.LocationMain,
+			Quantity:   int64(^uint64(0) >> 1), UnitCost: 2,
 			SourceDocumentID: "purchase-overflow", SourceDocumentType: "purchase",
 		})
 		return nil
