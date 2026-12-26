@@ -1131,18 +1131,26 @@ test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو 
     }
     const button = document.querySelector('button.primary')!
     const muted = document.querySelector('.muted')!
+    const placeholder = document.createElement('input')
+    placeholder.placeholder = 'contrast probe'
+    document.body.appendChild(placeholder)
     const buttonStyle = getComputedStyle(button)
     const mutedStyle = getComputedStyle(muted)
-    return {
+    const placeholderStyle = getComputedStyle(placeholder, '::placeholder')
+    const result = {
       button: ratio(buttonStyle.color, buttonStyle.backgroundColor),
       muted: ratio(mutedStyle.color, getComputedStyle(muted.closest('.panel, .card, .page-help') ?? document.body).backgroundColor),
+      placeholder: ratio(placeholderStyle.color, getComputedStyle(placeholder).backgroundColor),
     }
+    placeholder.remove()
+    return result
   })
   for (const theme of ['dark', 'light'] as const) {
     if (theme === 'light') await page.getByRole('button', { name: 'فعال‌سازی تم روشن' }).click()
     const result = await ratios()
     expect(result.button, `primary button contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
     expect(result.muted, `muted text contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
+    expect(result.placeholder, `placeholder contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
   }
 })
 
