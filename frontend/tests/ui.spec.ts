@@ -1,5 +1,37 @@
 import { expect, test } from '@playwright/test'
 
+async function navigateTo(page: import('@playwright/test').Page, label: string) {
+  const destinations: Record<string, { group?: string; item: string }> = {
+    داشبورد: { item: 'میزکار' },
+    میزکار: { item: 'میزکار' },
+    فروش: { group: 'عملیات', item: 'فروش' },
+    خرید: { group: 'عملیات', item: 'خرید' },
+    فاکتورها: { group: 'عملیات', item: 'فاکتورها' },
+    کالاها: { group: 'کالا و انبار', item: 'کالاها و انبار' },
+    'کالاها و انبار': { group: 'کالا و انبار', item: 'کالاها و انبار' },
+    انبارگردانی: { group: 'کالا و انبار', item: 'انبارگردانی' },
+    'صندوق و بانک': { group: 'مالی', item: 'صندوق و بانک' },
+    'طرف حساب‌ها': { group: 'مالی', item: 'طرف حساب‌ها' },
+    هزینه‌ها: { group: 'مالی', item: 'هزینه‌ها' },
+    چک‌ها: { group: 'مالی', item: 'چک‌ها' },
+    گزارش‌ها: { group: 'تحلیل', item: 'گزارش‌ها' },
+    تنظیمات: { group: 'مدیریت', item: 'تنظیمات' },
+  }
+  const destination = destinations[label]
+  if (!destination) throw new Error(`Unknown navigation destination: ${label}`)
+
+  if (!destination.group) {
+    await page.locator('nav.app-nav').getByRole('button', { name: destination.item, exact: true }).click()
+    return
+  }
+
+  const group = page.locator('details.nav-group').filter({
+    has: page.locator('summary', { hasText: destination.group }),
+  })
+  await group.locator('summary').click()
+  await group.getByRole('button', { name: destination.item, exact: true }).click()
+}
+
 // آزمون دود رابط کاربری: رندر واقعی React، ناوبری، و مسیرهای اصلی.
 // داده‌های نمایشی با scripts/demo ساخته می‌شوند.
 
