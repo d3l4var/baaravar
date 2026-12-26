@@ -252,7 +252,7 @@ export default function Invoices() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack invoices-page">
       <PageHelp
         title="فاکتورها"
         steps={[
