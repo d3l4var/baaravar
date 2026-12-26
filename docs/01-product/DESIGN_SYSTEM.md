@@ -263,3 +263,29 @@ A warm mineral accent communicates progress and confirmation without turning the
 5. Check Persian labels, long product names, large monetary values, zero/negative balances and empty/error/loading states.
 6. Verify all financial totals still come from the same authoritative API calculations. Styling must not duplicate business calculations.
 7. Do not merge the visual redesign until build, Go tests, E2E and the 57 existing UI scenarios pass on the final commit SHA.
+
+
+## V2 implementation progress — 2026-12-26
+
+This section distinguishes implemented frontend composition from the broader module design contract above.
+
+### Implemented in the current draft branch
+
+- **Application shell:** grouped top navigation, explicit active destination, theme switch and shared visual tokens.
+- **Dashboard:** compact four-metric financial overview, clearer report/exception hierarchy and horizontally contained data tables.
+- **Sales / POS:** scan-first entry lane, distinct basket surface, selected-row treatment and a separated settlement grid. Existing barcode hook, keyboard shortcuts, pending-sale recovery and idempotency payload flow are preserved.
+- **Products:** clearer product creation form, stock overview, catalogue cards and contextual product dossier; stock cardex remains a separate detail surface.
+- **Purchases:** supplier-aware receiving surface, spreadsheet import disclosure, receiving basket and distinct landed-cost/payment settlement area.
+
+### Not yet implemented
+
+The module-specific contracts for Invoices, Stocktake, Contacts, Cash & Bank, Expenses, Cheques, Reports and Settings remain design targets, not completed page redesigns. Their current behavior and layout must be inspected before implementation. This draft must not be described as a complete application-wide redesign.
+
+### Verification gates
+
+- TypeScript/Vite production build.
+- Existing Playwright browser suite at the supported desktop/tablet widths (minimum 1024 CSS px).
+- Go tests and desktop packaging smoke tests, to detect accidental cross-layer regressions.
+- Manual visual review of 1024px, 1280px and 1440px viewports, including open navigation menus, dense tables, empty/loading/error states and long Persian labels.
+- POS regression review: scanner input focus, keyboard shortcuts, cart editing, settlement fields, pending submission recovery and duplicate-submit protection.
+- Confirm no accounting API, posting, tax, inventory valuation, persistence or migration code changed in this UI-only PR.
