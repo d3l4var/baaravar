@@ -206,6 +206,8 @@ export default function Settings() {
             <button className="primary" disabled={backupBusy} onClick={createBackup}>{backupBusy ? 'در حال پشتیبان‌گیری…' : 'پشتیبان‌گیری اکنون'}</button>
           </div>
           <p className="muted">پشتیبان‌گیری خودکار بر اساس تنظیمات همین زبانه انجام می‌شود.</p>
+          {error && <div className="alert error">{error}</div>}
+          {message && <div className="alert ok">{message}</div>}
           {backupError && <div className="alert error">{backupError}</div>}
           {backupMessage && <div className="alert ok">{backupMessage}</div>}
           {backups.length === 0 ? <p className="muted">هنوز پشتیبانی ساخته نشده است.</p> : (
