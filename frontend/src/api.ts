@@ -127,6 +127,43 @@ export interface CashAccount {
   notes?: string
 }
 
+export interface ReconcileStatementLine {
+  date: string
+  amount: number
+  description?: string
+  reference?: string
+}
+
+export interface ReconcileMatch extends ReconcileStatementLine {
+  transactionId: string
+  bookDate: string
+  bookAmount: number
+  bookDescription?: string
+}
+
+export interface ReconcileBookLine {
+  transactionId: string
+  date: string
+  amount: number
+  type: string
+  description?: string
+}
+
+export interface ReconcileResult {
+  accountId: string
+  accountName: string
+  statementDate: string
+  bookBalance: number
+  hasClosingBalance: boolean
+  statementClosingBalance: number
+  difference: number
+  statementTotal: number
+  bookTotal: number
+  matched: ReconcileMatch[]
+  statementOnly: ReconcileStatementLine[]
+  bookOnly: ReconcileBookLine[]
+}
+
 export interface CashResult {
   transactionId: string
   eventId: string
@@ -601,6 +638,18 @@ export const api = {
     payload: { actualBalance: number; reason?: string; financialDate: string },
   ) =>
     request<CashAccount>(`/api/cash/accounts/${id}/balance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reconcileAccount: (
+    id: string,
+    payload: {
+      statementDate: string
+      closingBalance?: number
+      lines: ReconcileStatementLine[]
+    },
+  ) =>
+    request<ReconcileResult>(`/api/cash/accounts/${id}/reconcile`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

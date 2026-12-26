@@ -1154,3 +1154,16 @@ test('انتقال کالا بین مکان‌ها از صفحهٔ انبارگ�
   await expect(ok).toContainText('TR-')
   await expect(ok).toContainText('ثبت شد')
 })
+
+test('مغایرت‌گیری صورت‌حساب بانک', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'صندوق و بانک', exact: true }).click()
+
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'مغایرت‌گیری بانکی' })
+  await expect(panel).toBeVisible()
+  await panel.getByLabel('ردیف‌های صورت‌حساب').fill('2026-06-15,12345,واریز آزمون')
+  await panel.getByRole('button', { name: 'تطبیق صورت‌حساب' }).click()
+  await expect(panel).toContainText('مانده دفتری:')
+  await expect(panel).toContainText('فقط در صورت‌حساب')
+  await expect(panel).toContainText('تطبیق‌خورده:')
+})
