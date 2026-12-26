@@ -1114,6 +1114,38 @@ test('تم روشن و تیره انتخاب کاربر را حفظ می‌کن�
   await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toBeVisible()
 })
 
+test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو تم حداقل WCAG AA را دارد', async ({ page }) => {
+  await page.goto('/')
+  const ratios = async () => page.evaluate(() => {
+    const luminance = (color: string) => {
+      const channels = color.match(/[\\d.]+/g)?.slice(0, 3).map(Number) ?? []
+      const linear = channels.map((value) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+    const ratio = (foreground: string, background: string) => {
+      const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+      return (values[0] + 0.05) / (values[1] + 0.05)
+    }
+    const button = document.querySelector('button.primary')!
+    const muted = document.querySelector('.muted')!
+    const buttonStyle = getComputedStyle(button)
+    const mutedStyle = getComputedStyle(muted)
+    return {
+      button: ratio(buttonStyle.color, buttonStyle.backgroundColor),
+      muted: ratio(mutedStyle.color, getComputedStyle(muted.parentElement!).backgroundColor),
+    }
+  })
+  for (const theme of ['dark', 'light'] as const) {
+    if (theme === 'light') await page.getByRole('button', { name: 'فعال‌سازی تم روشن' }).click()
+    const result = await ratios()
+    expect(result.button, `primary button contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
+    expect(result.muted, `muted text contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
 test('کنترل‌های متنی هندسهٔ مشترک دارند و چک‌باکس به اندازهٔ ورودی کشیده نمی‌شود', async ({ page }) => {
   await page.goto('/')
   const geometry = await page.evaluate(() => {
