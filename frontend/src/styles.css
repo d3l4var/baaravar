@@ -1638,3 +1638,129 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
   .purchases-page .purchase-settlement { grid-template-columns: 1fr; }
   .purchases-page .purchase-settlement .purchase-grand-total { grid-column: auto; }
 }
+
+
+/* Finance & control surfaces v2 — consistent hierarchy without changing workflows */
+.invoices-page, .stocktake-page, .contacts-page, .cash-page,
+.expenses-page, .cheques-page, .reports-page, .settings-page { gap: 16px; }
+.invoices-page > .panel,
+.stocktake-page > .panel,
+.contacts-page > .panel,
+.cash-page > .panel,
+.expenses-page > .panel,
+.cheques-page > .panel,
+.reports-page > .panel,
+.settings-page > .panel {
+  min-width: 0;
+  border-color: var(--line);
+}
+.invoices-page > .panel:first-of-type,
+.stocktake-page > .panel:first-of-type,
+.contacts-page > .panel:first-of-type,
+.cash-page > .panel:first-of-type,
+.expenses-page > .panel:first-of-type,
+.cheques-page > .panel:first-of-type,
+.settings-page > .panel:first-of-type {
+  background: var(--surface-raised);
+}
+.invoices-page .row,
+.stocktake-page .row,
+.contacts-page .row,
+.cash-page .row,
+.expenses-page .row,
+.cheques-page .row,
+.reports-page .row,
+.settings-page .row { align-items: center; }
+.invoices-page table,
+.stocktake-page table,
+.contacts-page table,
+.cash-page table,
+.expenses-page table,
+.cheques-page table,
+.reports-page table,
+.settings-page table {
+  font-variant-numeric: tabular-nums;
+}
+.invoices-page > .panel table,
+.stocktake-page > .panel table,
+.contacts-page > .panel table,
+.cash-page > .panel table,
+.expenses-page > .panel table,
+.cheques-page > .panel table,
+.reports-page > .panel table,
+.settings-page > .panel table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.invoices-page .sub-row,
+.invoices-page .inline-detail {
+  background: var(--surface-inset);
+  border-inline-start: 2px solid var(--brand);
+}
+.stocktake-page .qty,
+.cheques-page .qty {
+  min-height: 44px;
+  min-width: 84px;
+  font-variant-numeric: tabular-nums;
+}
+.stocktake-page .print-area,
+.invoices-page .print-area,
+.reports-page .print-area { border-radius: 12px; }
+.contacts-page .chips { gap: 7px; }
+.contacts-page .badge,
+.cheques-page .badge { white-space: nowrap; }
+.cash-page .totals,
+.expenses-page .totals,
+.cheques-page .totals {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-inset);
+}
+.cash-page .inner,
+.settings-page .inner {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+.reports-page > .panel { overflow: hidden; }
+.reports-page .total-row {
+  background: var(--surface-inset);
+  font-weight: 800;
+}
+.reports-page .total-row td { border-top: 1px solid var(--line); }
+.settings-page .form-row,
+.cash-page .form-row,
+.contacts-page .form-row { gap: 10px; }
+.settings-page input,
+.settings-page select,
+.settings-page button,
+.cash-page input,
+.cash-page select,
+.cash-page button,
+.contacts-page input,
+.contacts-page select,
+.contacts-page button,
+.stocktake-page input,
+.stocktake-page select,
+.stocktake-page button,
+.cheques-page input,
+.cheques-page select,
+.cheques-page button,
+.expenses-page input,
+.expenses-page select,
+.expenses-page button {
+  min-height: 42px;
+}
+@media (max-width: 1180px) {
+  .contacts-page .form-row,
+  .cash-page .form-row,
+  .settings-page .form-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 700px) {
+  .contacts-page .form-row,
+  .cash-page .form-row,
+  .settings-page .form-row { grid-template-columns: 1fr; }
+}
