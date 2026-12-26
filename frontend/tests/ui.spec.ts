@@ -99,6 +99,9 @@ test('ناوبری با لمس واقعی باز می‌ماند و با Escape 
     isMobile: true,
   })
   const page = await context.newPage()
+  await page.addInitScript(() => {
+    try { localStorage.setItem('baravar.onboarding.v1', 'done') } catch { /* noop */ }
+  })
   try {
     await page.goto('/')
     const nav = page.locator('nav.app-nav')
