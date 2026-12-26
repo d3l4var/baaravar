@@ -1245,7 +1245,7 @@ body { background: var(--bg); color: var(--ink); }
 .card { transition: border-color .16s ease, transform .16s ease; }
 .card:hover { border-color: color-mix(in srgb,var(--brand) 32%,var(--line)); }
 .card.highlight {
-  background: linear-gradient(135deg,var(--brand-soft),var(--panel) 72%);
+  background: var(--brand-soft);
   border-color: color-mix(in srgb,var(--brand) 32%,var(--line));
 }
 .card-title { font-size: 12px; font-weight: 600; letter-spacing: -.1px; }
@@ -1305,7 +1305,11 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
 :root[data-theme="light"] .modal { background:var(--panel); color:var(--ink); }
 @media (max-width: 1180px) {
   .topbar { padding-inline:16px; }
-  .app-nav { overflow-x:auto; scrollbar-width:thin; padding-bottom:3px; }
+  .app-nav {
+    flex-wrap:wrap;
+    overflow:visible;
+    padding-bottom:3px;
+  }
   .content { width:calc(100% - 32px); }
 }
 @media (max-width: 1023px) {
@@ -1313,8 +1317,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
   .topbar-top { align-items:flex-start; }
   .brand { min-width:0; }
   .brand-sub { max-width:180px; }
-  .app-nav { flex-wrap:wrap; }
-  .nav-menu { position:fixed; top:auto; inset-inline:16px; width:auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important; }
