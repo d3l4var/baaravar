@@ -142,7 +142,7 @@ export default function Reports() {
   if (!pnl || !tb) return <div className="muted">در حال بارگذاری…</div>
 
   return (
-    <div className="stack">
+    <div className="stack reports-page">
       <PageHelp
         title="گزارش‌ها"
         steps={[
