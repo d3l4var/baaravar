@@ -535,8 +535,8 @@ export default function Products() {
       </section>
 
       <section className="panel products-adjustments">
-        <h2>موجودی اولیه و تعدیل انبار</h2>
-        <form onSubmit={submitAdjustment} className="stack">
+        <div className="section-heading"><h2>موجودی اولیه و تعدیل انبار</h2><button className="primary" type="submit" form="stock-adjustment-form" disabled={busy}>ثبت تعدیل</button></div>
+        <form id="stock-adjustment-form" onSubmit={submitAdjustment} className="stack">
           <div className="row">
             <label>
               نوع:{' '}
@@ -589,9 +589,6 @@ export default function Products() {
               value={adjReason}
               onChange={(e) => setAdjReason(e.target.value)}
             />
-            <button className="primary" type="submit" disabled={busy}>
-              ثبت تعدیل
-            </button>
           </div>
         </form>
         <p className="muted">
@@ -627,8 +624,9 @@ export default function Products() {
       </section>
 
       <section className="panel products-categories">
-        <h2>دسته‌بندی کالا</h2>
+        <div className="section-heading"><h2>دسته‌بندی کالا</h2><button className="primary" type="submit" form="product-category-form" disabled={busy}>افزودن دسته</button></div>
         <form
+          id="product-category-form"
           className="row"
           onSubmit={async (e) => {
             e.preventDefault()
@@ -656,9 +654,6 @@ export default function Products() {
             value={newCatName}
             onChange={(e) => setNewCatName(e.target.value)}
           />
-          <button className="primary" type="submit" disabled={busy}>
-            افزودن دسته
-          </button>
         </form>
         {categories.length > 0 && (
           <div className="chips">
@@ -758,11 +753,14 @@ export default function Products() {
 
       {detail && (
         <section className="panel product-dossier" title="اطلاعات کامل کالا">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="section-heading">
             <h2>جزئیات کالا — {detail.name}</h2>
-            <button className="ghost" onClick={() => setDetail(null)} title="بستن جزئیات">
-              بستن
-            </button>
+            <div className="row">
+              <button className="primary" type="button" disabled={detailBusy} onClick={() => void saveDetail()}>{detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}</button>
+              <button type="button" className="ghost" disabled={detailBusy} onClick={() => void removeProduct()}>حذف کالا</button>
+              <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>گردش کالا</button>
+              <button className="ghost" onClick={() => setDetail(null)} title="بستن جزئیات">بستن</button>
+            </div>
           </div>
 
           <div className="detail-grid">
@@ -845,23 +843,6 @@ export default function Products() {
               <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="" />
             </label>
           </form>
-          <div className="row" style={{ marginTop: 10 }}>
-            <button className="primary" type="button" disabled={detailBusy} onClick={() => void saveDetail()}>
-              {detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={detailBusy}
-              title="کالا از فهرست فعال حذف می‌شود؛ اسناد گذشته دست‌نخورده می‌مانند"
-              onClick={() => void removeProduct()}
-            >
-              حذف کالا
-            </button>
-            <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>
-              گردش کالا
-            </button>
-          </div>
           <p className="muted">
             قیمت فروش از ستون «تغییر قیمت» در فهرست یا صفحهٔ فروش به‌روز می‌شود تا تاریخچهٔ قیمت حفظ شود.
           </p>

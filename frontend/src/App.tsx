@@ -180,9 +180,6 @@ export default function App() {
           ref={navRef}
           className={openGroup ? 'tabs app-nav is-expanded' : 'tabs app-nav'}
           aria-label="ناوبری اصلی"
-          onPointerLeave={() => {
-            if (!pinnedGroup) setOpenGroup(null)
-          }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               setOpenGroup(null)
@@ -215,14 +212,12 @@ export default function App() {
                   aria-current={active ? 'page' : undefined}
                   aria-expanded={expanded}
                   aria-controls="expanded-navigation-panel"
-                  onPointerEnter={(event) => {
-                    if (event.pointerType === 'mouse' && !pinnedGroup) setOpenGroup(group.id)
-                  }}
                   onClick={() => {
                     if (openGroup === group.id && pinnedGroup) {
                       setOpenGroup(null)
                       setPinnedGroup(false)
                     } else {
+                      setTab(group.ids[0])
                       setOpenGroup(group.id)
                       setPinnedGroup(true)
                     }
@@ -230,7 +225,7 @@ export default function App() {
                 >
                   <span className="nav-trigger-icon" aria-hidden="true">{group.icon}</span>
                   <span>{group.label}</span>
-                  <span className="nav-chevron" aria-hidden="true">⌄</span>
+                  <span className="nav-chevron" aria-hidden="true">←</span>
                 </button>
               )
             })}
@@ -247,16 +242,8 @@ export default function App() {
                 <div className="nav-expanded-heading">
                   <span className="nav-expanded-icon" aria-hidden="true">{group.icon}</span>
                   <span className="nav-expanded-title">{group.label}</span>
-                  <span className="nav-expanded-caption">انتخاب بخش مورد نظر</span>
-                  <button
-                    type="button"
-                    className="nav-close"
-                    aria-label="بستن ناوبری"
-                    onClick={() => {
-                      setOpenGroup(null)
-                      setPinnedGroup(false)
-                    }}
-                  >×</button>
+                  <button type="button" className="nav-close" aria-label="بازگشت به همه گروه‌ها"
+                    onClick={() => { setOpenGroup(null); setPinnedGroup(false) }}>×</button>
                 </div>
                 <div className="nav-expanded-items">
                   {group.ids.map((id) => {

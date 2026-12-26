@@ -1795,3 +1795,17 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .cash-page .cash-transfer-panel,
 .cash-page .cash-reconciliation-panel { box-shadow: none; background: var(--surface-raised); }
 .cash-page .cash-reconciliation-panel { border-color: color-mix(in srgb,var(--warn) 35%,var(--line)); }
+
+/* Shared section action row and structured settings tabs */
+.section-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:14px; }
+.section-heading h2 { margin:0; }
+.settings-tabs { display:flex; flex-wrap:wrap; gap:8px; padding:8px; border:1px solid var(--line); border-radius:14px; background:var(--surface-raised); }
+.settings-tab { min-height:42px; padding:8px 16px; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--ink); font-weight:700; }
+.settings-tab.active { color:var(--brand); background:var(--brand-soft); border-color:color-mix(in srgb,var(--brand) 45%,var(--line)); }
+.settings-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.setting-field { display:flex; flex-direction:column; gap:12px; min-width:0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface-raised); }
+.setting-field-copy { display:flex; flex-direction:column; gap:5px; }
+.setting-field-copy label { font-weight:800; }
+.setting-field-control { display:flex; align-items:center; gap:8px; min-width:0; }
+.setting-field-control input,.setting-field-control select { flex:1 1 auto; min-width:0; }
+@media (max-width:760px) { .settings-fields { grid-template-columns:minmax(0,1fr); } .section-heading { align-items:flex-start; } }
