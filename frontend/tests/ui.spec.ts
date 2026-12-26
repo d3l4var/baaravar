@@ -1110,19 +1110,19 @@ test('کنترل‌های متنی هندسهٔ مشترک دارند و چک‌
 
 test('صفحه از URL باز می‌شود و پیمایش مرورگر وضعیت ناوبری را بازیابی می‌کند', async ({ page }) => {
   await page.goto('/#products')
-  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('details.nav-group.active > summary', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: /فهرست کالاها/ })).toBeVisible()
 
   await navigateTo(page, 'فروش')
   await expect(page).toHaveURL(/#sales$/)
-  await expect(page.getByRole('button', { name: 'فروش' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('details.nav-group.active > summary', { hasText: 'عملیات' })).toHaveAttribute('aria-current', 'page')
 
   await page.goBack()
   await expect(page).toHaveURL(/#products$/)
-  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('details.nav-group.active > summary', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
 
   await page.reload()
-  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('details.nav-group.active > summary', { hasText: 'کالا و انبار' })).toHaveAttribute('aria-current', 'page')
 })
 
 test('چیدمان داشبورد و صندوق فروش در اندازه‌های تبلت بزرگ و مینی‌لپ‌تاپ از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
