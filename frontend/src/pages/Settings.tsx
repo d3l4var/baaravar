@@ -1,4 +1,5 @@
 import PageHelp from '../components/PageHelp'
+import ConfirmDialog from '../components/ConfirmDialog'
 import { useEffect, useState } from 'react'
 import { api, rial, setCurrencyDisplay, type BackupInfo, type FiscalPeriod, type Setting } from '../api'
 import { gregorianToJalali } from '../jalali'
@@ -67,6 +68,7 @@ export default function Settings() {
   // دوره‌های مالی
   const [periods, setPeriods] = useState<FiscalPeriod[]>([])
   const [periodBusy, setPeriodBusy] = useState<string | null>(null)
+  const [periodDialog, setPeriodDialog] = useState<{ mode: 'close' | 'reopen'; period: FiscalPeriod } | null>(null)
   const [periodError, setPeriodError] = useState<string | null>(null)
   const [periodMessage, setPeriodMessage] = useState<string | null>(null)
 
@@ -77,9 +79,7 @@ export default function Settings() {
       .catch((e: Error) => setPeriodError(e.message))
   }
 
-  async function closePeriod(p: FiscalPeriod) {
-    const reason = window.prompt('دلیل بستن دوره:', 'پایان دوره مالی')
-    if (reason === null) return
+  async function closePeriod(p: FiscalPeriod, reason: string) {
     setPeriodBusy(p.id)
     setPeriodError(null)
     setPeriodMessage(null)
@@ -96,9 +96,7 @@ export default function Settings() {
     }
   }
 
-  async function reopenPeriod(p: FiscalPeriod) {
-    const reason = window.prompt('دلیل بازگشایی دوره (الزامی):', '')
-    if (reason === null) return
+  async function reopenPeriod(p: FiscalPeriod, reason: string) {
     if (!reason.trim()) {
       setPeriodError('برای بازگشایی، دلیل الزامی است')
       return
@@ -195,8 +193,8 @@ export default function Settings() {
                 <td>{p.name}{p.isCurrent && <span className="badge ok" style={{ marginInlineStart: 6 }}>جاری</span>}</td>
                 <td title={p.startDate}>{gregorianToJalali(p.startDate)}</td><td title={p.endDate}>{gregorianToJalali(p.endDate)}</td>
                 <td><span className={p.status === 'open' ? 'badge ok' : 'badge warn'}>{p.status === 'open' ? 'باز' : 'بسته'}</span></td>
-                <td>{p.status === 'open' ? <button className="ghost" disabled={periodBusy === p.id} onClick={() => closePeriod(p)}>{periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}</button> :
-                  <button className="ghost" disabled={periodBusy === p.id} onClick={() => reopenPeriod(p)}>{periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}</button>}</td>
+                <td>{p.status === 'open' ? <button className="ghost" disabled={periodBusy === p.id} onClick={() => setPeriodDialog({ mode: 'close', period: p })}>{periodBusy === p.id ? 'در حال بستن…' : 'بستن دوره'}</button> :
+                  <button className="ghost" disabled={periodBusy === p.id} onClick={() => setPeriodDialog({ mode: 'reopen', period: p })}>{periodBusy === p.id ? 'در حال بازگشایی…' : 'بازگشایی'}</button>}</td>
               </tr>)}</tbody>
             </table>
           )}
@@ -212,7 +210,7 @@ export default function Settings() {
           {backupMessage && <div className="alert ok">{backupMessage}</div>}
           {backups.length === 0 ? <p className="muted">هنوز پشتیبانی ساخته نشده است.</p> : (
             <table><thead><tr><th>فایل</th><th>تاریخ</th><th>حجم</th></tr></thead>
-              <tbody>{backups.map((b) => <tr key={b.path}><td>{b.path}</td><td>{b.createdAt.slice(0, 19).replace('T', ' ')}</td><td>{humanSize(b.sizeBytes)}</td></tr>)}</tbody>
+              <tbody>{backups.map((b) => <tr key={b.path}><td>{b.path}</td><td>{gregorianToJalali(b.createdAt.slice(0, 10))} {b.createdAt.slice(11, 16)}</td><td>{humanSize(b.sizeBytes)}</td></tr>)}</tbody>
             </table>
           )}
           <div className="settings-backup-config">
@@ -265,6 +263,29 @@ export default function Settings() {
         </>}
       </section>
       {rows.length === 0 && !error && <p className="muted">تنظیمی یافت نشد.</p>}
+      {periodDialog && (
+        <ConfirmDialog
+          title={periodDialog.mode === 'close' ? 'بستن دوره مالی' : 'بازگشایی دوره مالی'}
+          message={periodDialog.mode === 'close'
+            ? `دوره «${periodDialog.period.name}» بسته شود؟ سند اختتامیه صادر می‌شود.`
+            : `دوره «${periodDialog.period.name}» بازگشایی شود؟ دلیل بازگشایی الزامی است.`}
+          confirmLabel={periodDialog.mode === 'close' ? 'بستن دوره' : 'بازگشایی'}
+          danger={periodDialog.mode === 'close'}
+          input={{
+            label: periodDialog.mode === 'close' ? 'دلیل بستن دوره' : 'دلیل بازگشایی دوره (الزامی)',
+            defaultValue: periodDialog.mode === 'close' ? 'پایان دوره مالی' : '',
+            required: true,
+            placeholder: 'دلیل را بنویسید',
+          }}
+          onConfirm={(reason) => {
+            const d = periodDialog
+            setPeriodDialog(null)
+            if (d.mode === 'close') void closePeriod(d.period, reason)
+            else void reopenPeriod(d.period, reason)
+          }}
+          onCancel={() => setPeriodDialog(null)}
+        />
+      )}
     </div>
   )
 }

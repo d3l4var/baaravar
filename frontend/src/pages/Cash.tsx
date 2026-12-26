@@ -1,8 +1,9 @@
 import PageHelp from '../components/PageHelp'
+import ConfirmDialog from '../components/ConfirmDialog'
 import AmountInput from '../components/AmountInput'
 import { useEffect, useState } from 'react'
 import { api, rial, type CashAccount, type Contact, type ReconcileResult } from '../api'
-import { todayISO } from '../jalali'
+import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
 
 type Mode = 'receipt' | 'payment'
@@ -31,6 +32,7 @@ export default function Cash() {
   const [adjReason, setAdjReason] = useState('')
   const [adjDate, setAdjDate] = useState(todayISO())
   const [accError, setAccError] = useState<string | null>(null)
+  const [pendingAccountDelete, setPendingAccountDelete] = useState<CashAccount | null>(null)
   const [accMessage, setAccMessage] = useState<string | null>(null)
   const [contacts, setContacts] = useState<Contact[]>([])
   const [mode, setMode] = useState<Mode>('receipt')
@@ -313,7 +315,6 @@ export default function Cash() {
   }
 
   async function removeAccount(a: CashAccount) {
-    if (!window.confirm(`حساب «${a.name}» برای همیشه حذف شود؟`)) return
     setAccError(null)
     setAccMessage(null)
     try {
@@ -556,7 +557,7 @@ export default function Cash() {
                     <button
                       className="ghost"
                       title="حذف کامل حساب (فقط بدون مانده و بدون تراکنش)"
-                      onClick={() => void removeAccount(a)}
+                      onClick={() => setPendingAccountDelete(a)}
                     >
                       حذف
                     </button>
@@ -821,10 +822,10 @@ export default function Cash() {
                   <tbody>
                     {recResult.matched.map((m, i) => (
                       <tr key={`${m.transactionId}-${i}`}>
-                        <td>{m.date}</td>
+                        <td>{gregorianToJalali(m.date)}</td>
                         <td>{rial(m.amount)}</td>
                         <td>{m.description || '—'}</td>
-                        <td>{m.bookDate}</td>
+                        <td>{gregorianToJalali(m.bookDate)}</td>
                         <td>{m.bookDescription || '—'}</td>
                       </tr>
                     ))}
@@ -846,7 +847,7 @@ export default function Cash() {
                   <tbody>
                     {recResult.statementOnly.map((l, i) => (
                       <tr key={i}>
-                        <td>{l.date}</td>
+                        <td>{gregorianToJalali(l.date)}</td>
                         <td>{rial(l.amount)}</td>
                         <td>{l.description || '—'}</td>
                       </tr>
@@ -870,7 +871,7 @@ export default function Cash() {
                   <tbody>
                     {recResult.bookOnly.map((l) => (
                       <tr key={l.transactionId}>
-                        <td>{l.date}</td>
+                        <td>{gregorianToJalali(l.date)}</td>
                         <td>{rial(l.amount)}</td>
                         <td>{l.type}</td>
                         <td>{l.description || '—'}</td>
@@ -883,6 +884,16 @@ export default function Cash() {
           </div>
         )}
       </section>
+      {pendingAccountDelete && (
+        <ConfirmDialog
+          title="حذف حساب"
+          message={`حساب «${pendingAccountDelete.name}» برای همیشه حذف شود؟`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { const a = pendingAccountDelete; setPendingAccountDelete(null); void removeAccount(a) }}
+          onCancel={() => setPendingAccountDelete(null)}
+        />
+      )}
     </div>
   )
 }

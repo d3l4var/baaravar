@@ -46,12 +46,27 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 const NAV_GROUPS: { id: string; label: string; icon: string; primary: Tab; ids: Tab[] }[] = [
-  { id: 'operations', label: 'عملیات', icon: '⇄', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
-  { id: 'inventory', label: 'کالا و انبار', icon: '▦', primary: 'products', ids: ['products', 'stocktake'] },
-  { id: 'finance', label: 'مالی', icon: '◈', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
-  { id: 'analysis', label: 'تحلیل', icon: '▥', primary: 'reports', ids: ['reports'] },
-  { id: 'management', label: 'مدیریت', icon: '⚙', primary: 'settings', ids: ['settings'] },
+  { id: 'operations', label: 'عملیات', icon: '🔄', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
+  { id: 'inventory', label: 'کالا و انبار', icon: '📦', primary: 'products', ids: ['products', 'stocktake'] },
+  { id: 'finance', label: 'مالی', icon: '💰', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
+  { id: 'analysis', label: 'تحلیل', icon: '📊', primary: 'reports', ids: ['reports'] },
+  { id: 'management', label: 'مدیریت', icon: '⚙️', primary: 'settings', ids: ['settings'] },
 ]
+
+const TAB_ICONS: Record<Tab, string> = {
+  dashboard: '🏠',
+  sales: '🛒',
+  invoices: '🧾',
+  purchases: '📥',
+  products: '📦',
+  stocktake: '🧮',
+  cheques: '📑',
+  contacts: '👥',
+  cash: '🏦',
+  expenses: '💸',
+  settings: '⚙️',
+  reports: '📊',
+}
 
 const NAV_DESCRIPTIONS: Partial<Record<Tab, string>> = {
   sales: 'ثبت و تکمیل فروش روزانه',
@@ -198,7 +213,7 @@ export default function App() {
                 setPinnedGroup(false)
               }}
             >
-              <span className="nav-home-icon" aria-hidden="true">⌂</span>
+              <span className="nav-home-icon" aria-hidden="true">{TAB_ICONS.dashboard}</span>
               <span>میزکار</span>
             </button>
             {NAV_GROUPS.map((group) => {
@@ -235,11 +250,11 @@ export default function App() {
             return (
               <section
                 id="expanded-navigation-panel"
-                className="nav-expanded-panel"
+                className={NAV_GROUPS.findIndex((item) => item.id === group.id) < 2 ? 'nav-expanded-panel' : 'nav-expanded-panel is-right'}
                 style={(() => {
                   const index = NAV_GROUPS.findIndex((item) => item.id === group.id)
                   // پنل در سمتی باز می‌شود که فضای بیشتری دارد و با فاصلهٔ ۱۰px از گروه فعال شروع می‌شود.
-                  if (index < 3) {
+                  if (index < 2) {
                     return {
                       '--nav-offset': `calc((100% + 10px) / 6 * ${index + 2})`,
                       '--nav-width': `calc(100% - (100% + 10px) / 6 * ${index + 2})`,
@@ -268,14 +283,15 @@ export default function App() {
                           setPinnedGroup(false)
                         }}
                       >
-                        <span className="nav-menu-item-title">{item.label}</span>
-                        <span className="nav-menu-item-description">{NAV_DESCRIPTIONS[id] ?? 'مدیریت و مشاهده اطلاعات'}</span>
+                        <span className="nav-menu-item-icon" aria-hidden="true">{TAB_ICONS[id]}</span>
+                        <span className="nav-menu-item-text">
+                          <span className="nav-menu-item-title">{item.label}</span>
+                          <span className="nav-menu-item-description">{NAV_DESCRIPTIONS[id] ?? 'مدیریت و مشاهده اطلاعات'}</span>
+                        </span>
                       </button>
                     )
                   })}
                 </div>
-                <button type="button" className="nav-close" aria-label="بازگشت به همه گروه‌ها"
-                  onClick={() => { setOpenGroup(null); setPinnedGroup(false) }}>×</button>
               </section>
             )
           })()}

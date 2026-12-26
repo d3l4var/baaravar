@@ -29,6 +29,10 @@ async function navigateTo(page: import('@playwright/test').Page, label: string) 
   await page.locator('.nav-expanded-panel').getByRole('button', { name: new RegExp(destination.item) }).click()
 }
 
+async function openProductsTab(page: import('@playwright/test').Page, label: string) {
+  await page.getByRole('tab', { name: label }).click()
+}
+
 // آزمون دود رابط کاربری: رندر واقعی React، ناوبری، و مسیرهای اصلی.
 // داده‌های نمایشی با scripts/demo ساخته می‌شوند.
 
@@ -98,23 +102,32 @@ test('کلیک گروه، مقصد اصلی را باز و تمام عرض نا�
   await expect(panel).toHaveCount(0)
 })
 
-test('گروه‌های سمت چپ پنل را در سمت راست و با فاصلهٔ منطقی از گروه فعال باز می‌کنند', async ({ page }) => {
+test('گروه‌های مالی و سمت چپ پنل را در سمت راست و با فاصلهٔ منطقی از گروه فعال باز می‌کنند', async ({ page }) => {
   await page.goto('/')
   const nav = page.locator('nav.app-nav')
   await expect(nav.locator('.nav-chevron')).toHaveCount(0)
-  await nav.getByRole('button', { name: /مدیریت/ }).click()
-  const panel = nav.locator('.nav-expanded-panel')
-  await expect(panel).toBeVisible()
-  const triggerBox = await nav.locator('.nav-trigger.active').boundingBox()
-  const panelBox = await panel.boundingBox()
-  const itemBox = await panel.locator('.nav-menu-item.active').boundingBox()
-  expect(triggerBox).not.toBeNull()
-  expect(panelBox).not.toBeNull()
-  expect(itemBox).not.toBeNull()
-  expect(panelBox!.x).toBeGreaterThan(triggerBox!.x + triggerBox!.width)
-  expect(itemBox!.x - (triggerBox!.x + triggerBox!.width)).toBeGreaterThanOrEqual(8)
-  expect(itemBox!.x - (triggerBox!.x + triggerBox!.width)).toBeLessThanOrEqual(14)
-  const icon = nav.locator('.nav-trigger.active .nav-trigger-icon')
+  for (const group of ['مالی', 'تحلیل', 'مدیریت']) {
+    await nav.getByRole('button', { name: new RegExp(group) }).click()
+    const panel = nav.locator('.nav-expanded-panel')
+    await expect(panel).toBeVisible()
+    const triggerBox = await nav.locator('.nav-trigger.active').boundingBox()
+    const panelBox = await panel.boundingBox()
+    const itemBox = await panel.locator('.nav-menu-item.active').boundingBox()
+    expect(triggerBox).not.toBeNull()
+    expect(panelBox).not.toBeNull()
+    expect(itemBox).not.toBeNull()
+    expect(panelBox!.x).toBeGreaterThan(triggerBox!.x + triggerBox!.width)
+    expect(itemBox!.x - (triggerBox!.x + triggerBox!.width)).toBeGreaterThanOrEqual(8)
+    expect(itemBox!.x - (triggerBox!.x + triggerBox!.width)).toBeLessThanOrEqual(14)
+    const itemIcon = panel.locator('.nav-menu-item.active .nav-menu-item-icon')
+    await expect(itemIcon).toHaveCount(1)
+    const itemIconBox = await itemIcon.boundingBox()
+    expect(itemIconBox).not.toBeNull()
+    expect(itemIconBox!.width).toBeGreaterThanOrEqual(28)
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+  }
+  const icon = nav.locator('.nav-trigger').first().locator('.nav-trigger-icon')
   const iconBox = await icon.boundingBox()
   expect(iconBox).not.toBeNull()
   expect(iconBox!.width).toBeGreaterThanOrEqual(32)
@@ -128,7 +141,7 @@ test('خروج نشانگر ناوبری را نمی‌بندد؛ بستن فق�
   await expect(panel).toBeVisible()
   await page.mouse.move(4, 4)
   await expect(panel).toBeVisible()
-  await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
+  await page.keyboard.press('Escape')
   await expect(panel).toHaveCount(0)
 })
 
@@ -192,7 +205,8 @@ test('باز و بسته شدن گروه جایگاه ثابت کلیدهای ن
     await nav.getByRole('button', { name: /مالی/ }).click()
     await expect(nav.locator('.nav-expanded-panel')).toBeVisible()
     expect(await positions()).toEqual(before)
-    await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
+    await page.keyboard.press('Escape')
+    await expect(nav.locator('.nav-expanded-panel')).toHaveCount(0)
     expect(await positions()).toEqual(before)
   }
 })
@@ -245,7 +259,8 @@ test('پنل افقی در اندازه‌های دسکتاپ و تبلت داخ
     const items = await panel.locator('.nav-expanded-items').boundingBox()
     expect(items).not.toBeNull()
     expect(items!.height).toBeLessThan(180)
-    await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
   }
 })
 
@@ -551,6 +566,7 @@ test('گردش کالا با مانده تجمعی', async ({ page }) => {
 test('ثبت موجودی اولیه و تعدیل انبار', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'کالاها')
+  await openProductsTab(page, 'موجودی و انبار')
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'موجودی اولیه و تعدیل انبار' })
   await expect(panel).toBeVisible()
@@ -644,11 +660,97 @@ test('تاریخ شمسی نامعتبر رد می‌شود', async ({ page }) =
   await navigateTo(page, 'هزینه‌ها')
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ثبت هزینه' })
-  const dateInput = panel.locator('input[placeholder="۱۴۰۵/۰۹/۱۳"]')
+  const dateInput = panel.locator('.date-field input.date-text')
   await dateInput.fill('۱۴۰۵/۱۲/۳۱')
   await dateInput.blur()
 
-  await expect(panel).toContainText('تاریخ نامعتبر است')
+  await expect(dateInput).toHaveAttribute('placeholder', 'تاریخ نامعتبر است')
+  await expect(dateInput).toHaveAttribute('aria-invalid', 'true')
+  await expect(panel.locator('.muted', { hasText: 'تاریخ نامعتبر است' })).toHaveCount(0)
+})
+
+test('تب‌بندی صفحه کالا و انبار بخش‌ها را جدا می‌کند', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  const tabs = page.getByRole('tab')
+  await expect(tabs).toHaveCount(3)
+  await expect(page.getByRole('tab', { name: 'دسته‌بندی و فهرست کالاها' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('heading', { name: /فهرست کالاها/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'دسته‌بندی کالا' })).toBeVisible()
+  await expect(page.locator('section.products-import')).toHaveCount(0)
+
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
+  await expect(page.getByRole('heading', { name: 'ایمپورت دسته‌ای از CSV' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'کالای جدید' })).toBeVisible()
+  await expect(page.locator('section.products-catalogue')).toHaveCount(0)
+
+  await openProductsTab(page, 'موجودی و انبار')
+  await expect(page.getByRole('heading', { name: 'موجودی کالاها' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'موجودی اولیه و تعدیل انبار' })).toBeVisible()
+  await expect(page.locator('section.product-create')).toHaveCount(0)
+})
+
+test('ورودی تاریخ کالای جدید هم‌اندازه سایر ورودی‌ها و دارای انتخابگر تاریخ است', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
+  const form = page.locator('section.product-create')
+  const skuInput = form.getByPlaceholder('کد کالا (SKU)')
+  const dateInput = form.locator('.date-field input.date-text')
+  const picker = form.locator('.date-field .date-picker')
+  await expect(dateInput).toBeVisible()
+  await expect(picker).toBeVisible()
+  const boxes = await Promise.all([
+    skuInput.boundingBox(),
+    form.locator('select').first().boundingBox(),
+    dateInput.boundingBox(),
+    picker.boundingBox(),
+  ])
+  for (const box of boxes) {
+    expect(box).not.toBeNull()
+  }
+  const heights = boxes.map((box) => Math.round(box!.height))
+  expect(new Set(heights).size, `heights: ${heights.join(',')}`).toBe(1)
+  await dateInput.fill('۱۴۰۵/۱۲/۳۱')
+  await dateInput.blur()
+  await expect(dateInput).toHaveAttribute('placeholder', 'تاریخ نامعتبر است')
+  await expect(form.locator('.muted', { hasText: 'تاریخ نامعتبر است' })).toHaveCount(0)
+})
+
+test('تأیید حذف درون‌برنامه‌ای است و انصراف داده را نگه می‌دارد', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  const name = `دسته انصراف ${Date.now()}`
+  await page.getByPlaceholder('نام دسته‌بندی').fill(name)
+  await page.getByRole('button', { name: 'افزودن دسته' }).click()
+  await expect(page.getByText(`دسته‌بندی «${name}» ثبت شد`)).toBeVisible()
+  const chip = page.locator('.chip', { hasText: name })
+  await chip.locator('.chip-del').click()
+  const dialog = page.locator('.confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'انصراف' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.chip', { hasText: name })).toHaveCount(1)
+  await chip.locator('.chip-del').click()
+  await page.locator('.confirm-dialog').getByRole('button', { name: 'حذف', exact: true }).click()
+  await expect(page.locator('.chip', { hasText: name })).toHaveCount(0)
+})
+
+test('انتخابگر تاریخ شمسی درون ورودی باز می‌شود و تاریخ را تغییر می‌دهد', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
+  const form = page.locator('section.product-create')
+  const dateInput = form.locator('.date-field input.date-text')
+  await expect(form.locator('input[type="date"]')).toHaveCount(0)
+  await form.locator('.date-field .date-picker').click()
+  const popover = form.locator('.date-popover')
+  await expect(popover).toBeVisible()
+  await expect(popover).toContainText(/فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند/)
+  await popover.getByRole('button', { name: 'ماه بعد' }).click()
+  await popover.locator('.date-day').first().click()
+  await expect(popover).toHaveCount(0)
+  await expect(dateInput).toHaveValue(/^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/)
 })
 
 test('اسکن بارکد بدون فوکوس روی فیلد', async ({ page }) => {
@@ -685,6 +787,7 @@ test('هشدار کمبود موجودی ستون تأمین‌کننده دار
   const sku = `SKU-LOW-${Date.now()}`
   await page.goto('/')
   await navigateTo(page, 'کالاها')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
 
   const form = page.locator('section.panel:not(.page-help)', { hasText: 'کالای جدید' })
   await form.locator('input[placeholder*="SKU"]').fill(sku)
@@ -794,6 +897,7 @@ test('گزارش پایان روز از داشبورد', async ({ page }) => {
 test('ایمپورت دسته‌ای کالا از CSV', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
 
   await page.getByRole('button', { name: 'ایمپورت از CSV' }).click()
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ایمپورت دسته‌ای از CSV' })
@@ -868,6 +972,7 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
 
   // پیش‌نیاز: موجودی با بهای مشخص، وگرنه قطعی‌سازی مغایرت بهای ندارد
   await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'موجودی و انبار')
   const adj = page.locator('section.panel:not(.page-help)', { hasText: 'موجودی اولیه و تعدیل انبار' })
   await adj.locator('select').nth(1).selectOption({ index: 1 })
   await adj.locator('input[type="number"]').first().fill('5')
@@ -960,6 +1065,7 @@ test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({
 test('تاریخ انقضای کالا ذخیره و در فهرست نمایش داده می‌شود', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
 
   const sku = `SKU-EXP-${Date.now()}`
   await page.getByPlaceholder('کد کالا (SKU)').fill(sku)
@@ -980,6 +1086,7 @@ test('تاریخ انقضای کالا ذخیره و در فهرست نمایش 
   await expect(page.getByText(`کالای «کالای تاریخ‌دار آزمون» ثبت شد`)).toBeVisible()
 
   // کارت کالا تاریخ انقضای شمسی را نشان می‌دهد
+  await openProductsTab(page, 'دسته‌بندی و فهرست کالاها')
   const card = page.locator('.pcard', { hasText: sku })
   await expect(card).toBeVisible()
   await expect(card).toContainText('۱۴۰۵')
@@ -1006,6 +1113,7 @@ test('جست‌وجوی کالا با نام در فروش و افزودن از 
 test('کارت کالا، پنل جزئیات، ویرایش و حذف محصول', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
 
   const sku = `SKU-CARD-${Date.now()}`
   await page.getByPlaceholder('کد کالا (SKU)').fill(sku)
@@ -1019,6 +1127,7 @@ test('کارت کالا، پنل جزئیات، ویرایش و حذف محصو�
   await expect(page.getByText(/کالای «کالای کارت آزمون» ثبت شد/)).toBeVisible()
 
   // کارت کالا در فهرست
+  await openProductsTab(page, 'دسته‌بندی و فهرست کالاها')
   const card = page.locator('.pcard', { hasText: sku })
   await expect(card).toBeVisible()
   await expect(card).toContainText('125٬000')
@@ -1036,9 +1145,11 @@ test('کارت کالا، پنل جزئیات، ویرایش و حذف محصو�
   await expect(page.getByText(/به‌روز شد/)).toBeVisible()
   await expect(page.locator('.pcard', { hasText: sku })).toContainText('ویرایش‌شده')
 
-  // حذف محصول
-  page.once('dialog', (d) => void d.accept())
+  // حذف محصول — تأیید درون‌برنامه‌ای (بدون دیالوگ مرورگر)
   await panel.getByRole('button', { name: 'حذف کالا' }).click()
+  const dialog = page.locator('.confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'حذف', exact: true }).click()
   await expect(page.getByText(/حذف شد/)).toBeVisible()
   await expect(page.locator('.pcard', { hasText: sku })).toHaveCount(0)
 })
@@ -1059,9 +1170,11 @@ test('فیلتر و حذف دسته‌بندی از چیپ‌ها', async ({ pag
   await chip.click()
   await expect(page.locator('.chip.active', { hasText: name })).toBeVisible()
 
-  // حذف دسته‌بندی خالی
-  page.once('dialog', (d) => void d.accept())
+  // حذف دسته‌بندی خالی — تأیید درون‌برنامه‌ای
   await chip.locator('.chip-del').click()
+  const dialog = page.locator('.confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'حذف', exact: true }).click()
   await expect(page.getByText(`دسته‌بندی «${name}» حذف شد`)).toBeVisible()
   await expect(page.locator('.chip', { hasText: name })).toHaveCount(0)
 })
@@ -1160,9 +1273,11 @@ test('طرف حساب‌ها: گروه‌بندی، ویرایش و حذف', asy
   await expect(page.locator('.alert.ok')).toContainText('به‌روز شد')
   await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toBeVisible()
 
-  // حذف
-  page.once('dialog', (d) => void d.accept())
+  // حذف — تأیید درون‌برنامه‌ای
   await panel.getByRole('button', { name: 'حذف طرف حساب' }).click()
+  const dialog = page.locator('.confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'حذف', exact: true }).click()
   await expect(page.locator('.alert.ok')).toContainText('حذف شد')
   // طرف حساب غیرفعال از فهرست حذف می‌شود
   await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toHaveCount(0)
@@ -1251,9 +1366,11 @@ test('مدیریت حساب‌های صندوق و بانک', async ({ page }) =
   await expect(page.locator('.alert.ok')).toContainText('فعال شد')
   await expect(editedRow).toContainText('فعال')
 
-  // حذف کامل حساب بدون تراکنش
-  page.once('dialog', (d) => void d.accept())
+  // حذف کامل حساب بدون تراکنش — تأیید درون‌برنامه‌ای
   await editedRow.getByRole('button', { name: 'حذف' }).click()
+  const dialog = page.locator('.confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'حذف', exact: true }).click()
   await expect(page.locator('.alert.ok')).toContainText('حذف شد')
   await expect(page.locator('tbody tr', { hasText: `${name} ویرایش` })).toHaveCount(0)
 })
@@ -1672,6 +1789,7 @@ test('تنظیمات رابط کاربری کنترل‌های معنادار و
   await save.click()
   await expect(save).toBeDisabled()
   await expect(display).toHaveValue(next)
+  await expect(field.getByRole('button', { name: 'ذخیره' })).toHaveText('ذخیره', { timeout: 10000 })
   await display.selectOption(original)
   await field.getByRole('button', { name: 'ذخیره' }).click()
   await expect(field.getByRole('button', { name: 'ذخیره' })).toBeDisabled()
@@ -1697,15 +1815,16 @@ test('ناوبری بازشده اندازه ثابت نوار را در دسک�
     const panel = nav.locator('.nav-expanded-panel')
     await expect(panel).toBeVisible()
     await expect(panel.getByRole('button', { name: /کالاها و انبار/ })).toBeVisible()
-    await nav.getByRole('button', { name: 'بازگشت به همه گروه‌ها' }).click()
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
   }
 })
 
 test('اقدام اصلی سکشن‌ها کنار عنوان سکشن قرار دارد', async ({ page }) => {
   await page.goto('/')
   const checks = [
-    { tab: 'کالاها', heading: 'موجودی اولیه و تعدیل انبار', action: 'ثبت تعدیل' },
-    { tab: 'کالاها', heading: 'دسته‌بندی کالا', action: 'افزودن دسته' },
+    { tab: 'کالاها', productsTab: 'موجودی و انبار', heading: 'موجودی اولیه و تعدیل انبار', action: 'ثبت تعدیل' },
+    { tab: 'کالاها', productsTab: 'دسته‌بندی و فهرست کالاها', heading: 'دسته‌بندی کالا', action: 'افزودن دسته' },
     { tab: 'انبارگردانی', heading: 'انتقال بین مکان‌ها', action: 'ثبت انتقال' },
     { tab: 'صندوق و بانک', heading: 'مغایرت‌گیری بانکی', action: 'تطبیق صورت‌حساب' },
     { tab: 'هزینه‌ها', heading: 'ثبت هزینه', action: 'ثبت هزینه' },
@@ -1714,6 +1833,7 @@ test('اقدام اصلی سکشن‌ها کنار عنوان سکشن قرار 
   ]
   for (const item of checks) {
     await navigateTo(page, item.tab)
+    if ('productsTab' in item && item.productsTab) await openProductsTab(page, item.productsTab)
     const heading = page.locator('.section-heading').filter({ has: page.getByRole('heading', { name: item.heading, exact: true }) }).first()
     await expect(heading).toBeVisible()
     await expect(heading.getByRole('button', { name: item.action })).toBeVisible()

@@ -1,4 +1,5 @@
 import PageHelp from '../components/PageHelp'
+import ConfirmDialog from '../components/ConfirmDialog'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -34,6 +35,7 @@ function expiryTitle(iso?: string): string | undefined {
 }
 
 export default function Products() {
+  const [activeTab, setActiveTab] = useState<'create' | 'stock' | 'catalogue'>('catalogue')
   const [rows, setRows] = useState<StockRow[]>([])
   const [products, setProducts] = useState<ProductListItem[]>([])
   const [units, setUnits] = useState<Unit[]>([])
@@ -43,6 +45,8 @@ export default function Products() {
   const [importBusy, setImportBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pendingCategoryDelete, setPendingCategoryDelete] = useState<Category | null>(null)
+  const [confirmProductDelete, setConfirmProductDelete] = useState(false)
 
   // فرم کالای جدید
   const [sku, setSku] = useState('')
@@ -243,7 +247,6 @@ export default function Products() {
       setError(`دسته‌بندی «${c.name}» ${c.productCount} کالای فعال دارد و قابل حذف نیست`)
       return
     }
-    if (!window.confirm(`دسته‌بندی «${c.name}» حذف شود؟`)) return
     try {
       await api.deleteCategory(c.id)
       setMessage(`دسته‌بندی «${c.name}» حذف شد`)
@@ -306,7 +309,6 @@ export default function Products() {
 
   async function removeProduct() {
     if (!detail) return
-    if (!window.confirm(`کالای «${detail.name}» حذف شود؟ اسناد گذشته تغییر نمی‌کنند.`)) return
     setDetailBusy(true)
     try {
       await api.deleteProduct(detail.id)
@@ -333,6 +335,27 @@ export default function Products() {
         ]}
         note="بدون موجودی یا بهای تمام‌شده، فروش کالا با خطا متوقف می‌شود."
       />
+      <div className="settings-tabs products-tabs" role="tablist" aria-label="بخش‌های کالا و انبار">
+        {([
+          { id: 'create', label: 'ایمپورت و کالای جدید' },
+          { id: 'stock', label: 'موجودی و انبار' },
+          { id: 'catalogue', label: 'دسته‌بندی و فهرست کالاها' },
+        ] as const).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            className={activeTab === item.id ? 'settings-tab active' : 'settings-tab'}
+            onClick={() => setActiveTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {error && <div className="alert error">{error}</div>}
+      {message && <div className="alert ok">{message}</div>}
+      {activeTab === 'create' && (<>
       <section className="panel products-import">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>ایمپورت دسته‌ای از CSV</h2>
@@ -445,9 +468,7 @@ export default function Products() {
                 </option>
               ))}
             </select>
-            <label className="inline-label">
-              <JalaliDateInput value={expiry} onChange={setExpiry} label="" placeholder="تاریخ انقضا" />
-            </label>
+            <JalaliDateInput value={expiry} onChange={setExpiry} label="" placeholder="تاریخ انقضا" />
           </div>
 
           <div className="form-row">
@@ -490,10 +511,10 @@ export default function Products() {
             </label>
           </div>
         </form>
-        {error && <div className="alert error">{error}</div>}
-        {message && <div className="alert ok">{message}</div>}
       </section>
 
+      </>)}
+      {activeTab === 'stock' && (<>
       <section className="panel products-stock-overview">
         <h2>موجودی کالاها</h2>
         {rows.length === 0 ? (
@@ -623,6 +644,8 @@ export default function Products() {
         )}
       </section>
 
+      </>)}
+      {activeTab === 'catalogue' && (<>
       <section className="panel products-categories">
         <div className="section-heading"><h2>دسته‌بندی کالا</h2><button className="primary" type="submit" form="product-category-form" disabled={busy}>افزودن دسته</button></div>
         <form
@@ -680,7 +703,7 @@ export default function Products() {
                   }
                   onClick={(e) => {
                     e.stopPropagation()
-                    void deleteCategory(c)
+                    setPendingCategoryDelete(c)
                   }}
                 >
                   ×
@@ -751,13 +774,14 @@ export default function Products() {
         )}
       </section>
 
+      </>)}
       {detail && (
         <section className="panel product-dossier" title="اطلاعات کامل کالا">
           <div className="section-heading">
             <h2>جزئیات کالا — {detail.name}</h2>
             <div className="row">
               <button className="primary" type="button" disabled={detailBusy} onClick={() => void saveDetail()}>{detailBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}</button>
-              <button type="button" className="ghost" disabled={detailBusy} onClick={() => void removeProduct()}>حذف کالا</button>
+              <button type="button" className="ghost" disabled={detailBusy} onClick={() => setConfirmProductDelete(true)}>حذف کالا</button>
               <button type="button" className="ghost" onClick={() => void openCardex(detail.id)}>گردش کالا</button>
               <button className="ghost" onClick={() => setDetail(null)} title="بستن جزئیات">بستن</button>
             </div>
@@ -838,10 +862,7 @@ export default function Products() {
                 ariaLabel="نقطهٔ سفارش"
               />
             </label>
-            <label>
-              انقضا:{' '}
-              <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="" />
-            </label>
+            <JalaliDateInput value={editExpiry} onChange={setEditExpiry} label="انقضا:" />
           </form>
           <p className="muted">
             قیمت فروش از ستون «تغییر قیمت» در فهرست یا صفحهٔ فروش به‌روز می‌شود تا تاریخچهٔ قیمت حفظ شود.
@@ -908,6 +929,26 @@ export default function Products() {
             </>
           )}
         </section>
+      )}
+      {pendingCategoryDelete && (
+        <ConfirmDialog
+          title="حذف دسته‌بندی"
+          message={`دسته‌بندی «${pendingCategoryDelete.name}» حذف شود؟`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { const c = pendingCategoryDelete; setPendingCategoryDelete(null); void deleteCategory(c) }}
+          onCancel={() => setPendingCategoryDelete(null)}
+        />
+      )}
+      {confirmProductDelete && detail && (
+        <ConfirmDialog
+          title="حذف کالا"
+          message={`کالای «${detail.name}» حذف شود؟ اسناد گذشته تغییر نمی‌کنند.`}
+          confirmLabel="حذف"
+          danger
+          onConfirm={() => { setConfirmProductDelete(false); void removeProduct() }}
+          onCancel={() => setConfirmProductDelete(false)}
+        />
       )}
     </div>
   )
