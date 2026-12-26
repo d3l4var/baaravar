@@ -1557,3 +1557,84 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:.78; }
   .products-page .product-create .form-row,
   .products-page .product-dossier .detail-grid { grid-template-columns: 1fr; }
 }
+
+
+/* Purchases v2 — supplier context, receiving basket and landed-cost settlement */
+.purchases-page { gap: 16px; }
+.purchases-page .purchase-entry-panel {
+  border-color: color-mix(in srgb,var(--brand) 35%,var(--line));
+}
+.purchases-page .purchase-entry-panel > .row { flex-wrap: wrap; }
+.purchases-page .purchase-entry-panel form.row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 10px;
+}
+.purchases-page .purchase-entry-panel form.row input {
+  min-height: 52px;
+  min-width: 0;
+  font-size: 16px;
+}
+.purchases-page .purchase-entry-panel form.row button {
+  min-width: 112px;
+  min-height: 52px;
+  font-weight: 700;
+}
+.purchases-page .purchase-import-panel {
+  background: var(--surface-raised);
+  box-shadow: none;
+}
+.purchases-page .purchase-basket-panel { min-width: 0; }
+.purchases-page .purchase-basket-panel > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.purchases-page .purchase-settlement {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(150px,1fr));
+  align-items: end;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-inset);
+}
+.purchases-page .purchase-settlement > * { min-width: 0; }
+.purchases-page .purchase-settlement .purchase-grand-total {
+  grid-column: span 2;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb,var(--brand) 38%,var(--line));
+  border-radius: 10px;
+  background: var(--brand-soft);
+  font-weight: 700;
+}
+.purchases-page .purchase-settlement .purchase-grand-total strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--brand);
+  font-size: clamp(20px,2vw,27px);
+  font-variant-numeric: tabular-nums;
+}
+.purchases-page .purchase-settlement .purchase-credit-balance {
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--warn);
+  background: color-mix(in srgb,var(--warn) 7%,transparent);
+}
+.purchases-page .purchase-settlement button.primary {
+  min-height: 48px;
+  font-weight: 800;
+}
+.purchases-page .purchase-last-document {
+  border-style: dashed;
+  box-shadow: none;
+}
+@media (max-width: 1180px) {
+  .purchases-page .purchase-settlement { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 700px) {
+  .purchases-page .purchase-settlement { grid-template-columns: 1fr; }
+  .purchases-page .purchase-settlement .purchase-grand-total { grid-column: auto; }
+}
