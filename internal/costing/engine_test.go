@@ -347,3 +347,84 @@ func TestCOST007CostMethodProviderInjection(t *testing.T) {
 		t.Fatalf("expected provider error, got %v", recvErr)
 	}
 }
+
+
+// COST-008: transfers are rejected when the destination has unresolved
+// valuation shortfalls. A transfer is not a purchase receipt and cannot
+// silently settle provisional COGS without a purchase-linked valuation event.
+func TestCOST008TransferIntoUnresolvedShortfallIsRejected(t *testing.T) {
+	for _, method := range []string{costing.MethodMovingAverage, costing.MethodFIFO} {
+		t.Run(method, func(t *testing.T) {
+			db := testsupport.OpenDB(t)
+			e := costing.New(db)
+			ctx := context.Background()
+			productID := testsupport.CreateProduct(t, db, "SKU-TRANSFER-SHORT-"+method, "انتقال به مقصد دارای کسری", method)
+
+			purchaseEvent := recordEvent(t, db, "cost008:purchase:"+method, events.EventTypePurchasePosted, "purchase", "cost008-purchase-"+method)
+			testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+				_, err := e.Receive(ctx, tx, costing.Receipt{
+					EventID: purchaseEvent, ProductID: productID, LocationID: costing.LocationQuarantine,
+					FinancialDate: testsupport.FinancialDate, Quantity: 2, UnitCost: 100,
+					SourceDocumentID: "cost008-source", SourceDocumentType: "purchase",
+				})
+				return err
+			})
+
+			saleEvent := recordEvent(t, db, "cost008:sale:"+method, events.EventTypeSalePosted, "sale", "cost008-sale-"+method)
+			testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+				_, err := e.Issue(ctx, tx, costing.IssueRequest{
+					EventID: saleEvent, ProductID: productID, LocationID: costing.LocationMain,
+					FinancialDate: testsupport.FinancialDate, Quantity: 2,
+					SourceDocumentID: "cost008-sale", SourceDocumentType: "sale",
+				})
+				return err
+			})
+
+			transferEvent := recordEvent(t, db, "cost008:transfer:"+method, events.EventTypeStockTransferred, "stock_document", "cost008-transfer-"+method)
+			var transferErr error
+			testsupport.WithTx(t, db, func(tx *sql.Tx) error {
+				_, transferErr = e.Transfer(ctx, tx, costing.TransferRequest{
+					EventID: transferEvent, ProductID: productID,
+					FromLocationID: costing.LocationQuarantine, ToLocationID: costing.LocationMain,
+					FinancialDate: testsupport.FinancialDate, Quantity: 2,
+					SourceDocumentID: "cost008-transfer", SourceDocumentType: "stock_document",
+				})
+				return nil
+			})
+			if transferErr == nil {
+				t.Fatal("transfer into a location with an unresolved shortfall must be rejected")
+			}
+
+			var pending int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_shortfalls
+				WHERE product_id = ? AND stock_location_id = ? AND status IN ('pending','partial','blocked')`,
+				productID, costing.LocationMain).Scan(&pending); err != nil {
+				t.Fatalf("count destination shortfalls: %v", err)
+			}
+			if pending != 1 {
+				t.Fatalf("destination shortfall count = %d, want 1", pending)
+			}
+
+			if method == costing.MethodMovingAverage {
+				var qty, value int64
+				if err := db.QueryRow(`SELECT quantity_total, value_total FROM valuation_averages
+					WHERE product_id = ? AND stock_location_id = ?`, productID, costing.LocationQuarantine).Scan(&qty, &value); err != nil {
+					t.Fatalf("read source moving average: %v", err)
+				}
+				if qty != 2 || value != 200 {
+					t.Fatalf("source moving average changed after rejected transfer: %d/%d", qty, value)
+				}
+			} else {
+				var qty, value int64
+				if err := db.QueryRow(`SELECT COALESCE(SUM(quantity_remaining),0), COALESCE(SUM(remaining_value),0)
+					FROM valuation_layers WHERE product_id = ? AND stock_location_id = ?`,
+					productID, costing.LocationQuarantine).Scan(&qty, &value); err != nil {
+					t.Fatalf("read source FIFO layers: %v", err)
+				}
+				if qty != 2 || value != 200 {
+					t.Fatalf("source FIFO layers changed after rejected transfer: %d/%d", qty, value)
+				}
+			}
+		})
+	}
+}
