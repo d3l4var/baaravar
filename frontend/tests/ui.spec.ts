@@ -1135,7 +1135,7 @@ test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو 
     const mutedStyle = getComputedStyle(muted)
     return {
       button: ratio(buttonStyle.color, buttonStyle.backgroundColor),
-      muted: ratio(mutedStyle.color, getComputedStyle(muted.parentElement!).backgroundColor),
+      muted: ratio(mutedStyle.color, getComputedStyle(muted.closest('.panel, .card, .page-help') ?? document.body).backgroundColor),
     }
   })
   for (const theme of ['dark', 'light'] as const) {
