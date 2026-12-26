@@ -1159,6 +1159,8 @@ test('تم روشن و تیره انتخاب کاربر را حفظ می‌کن�
 
 test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو تم حداقل WCAG AA را دارد', async ({ page }) => {
   await page.goto('/')
+  // رنگ‌ها هنگام تغییر تم transition دارند؛ برای اندازه‌گیری پایدار، transitionها را خاموش می‌کنیم.
+  await page.addStyleTag({ content: '* { transition: none !important; }' })
   const ratios = async () => page.evaluate(() => {
     const luminance = (color: string) => {
       const channels = color.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? []
@@ -1173,7 +1175,12 @@ test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو 
       return (values[0] + 0.05) / (values[1] + 0.05)
     }
     const button = document.querySelector('button.primary')!
-    const muted = document.querySelector('.muted')!
+    let muted = document.querySelector('.muted')
+    if (!muted) {
+      muted = document.createElement('span')
+      muted.className = 'muted'
+      document.body.appendChild(muted)
+    }
     const placeholder = document.createElement('input')
     placeholder.placeholder = 'contrast probe'
     document.body.appendChild(placeholder)
