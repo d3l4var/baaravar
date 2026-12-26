@@ -70,7 +70,11 @@ test('کلیک گروه، مقصد اصلی را باز و تمام عرض نا�
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('فروش')
   await expect(page).toHaveURL(/#sales$/)
-  await expect(nav.locator('.nav-rail')).toHaveClass(/is-hidden/)
+  const rail = nav.locator('.nav-rail')
+  await expect(rail).toHaveClass(/is-expanded/)
+  await expect(rail.locator('.nav-home')).toHaveCSS('visibility', 'hidden')
+  await expect(rail.locator('.nav-trigger:not(.active)').first()).toHaveCSS('visibility', 'hidden')
+  await expect(rail.locator('.nav-trigger.active')).toHaveCSS('visibility', 'visible')
   const panelBox = await panel.boundingBox()
   expect(panelBox).not.toBeNull()
   expect(railBox).not.toBeNull()
@@ -1525,27 +1529,25 @@ test('برگشت از خرید: ثبت برگشت جزئی از فاکتور خ�
 })
 
 test('نمایش مبالغ به تومان با تنظیم واحد نمایش', async ({ page }) => {
-  const setMode = (value: string) =>
-    page.request.put('/api/settings', {
-      data: { category: 'ui', key: 'currency_display', value },
-    })
-  expect((await setMode('toman')).ok()).toBeTruthy()
-  try {
-    await page.goto('/')
-    await expect(page.locator('.card').first()).toContainText('تومان')
-
+  const setDisplay = async (value: 'rial' | 'toman') => {
     await navigateTo(page, 'تنظیمات')
     const select = page.getByLabel('واحد نمایش مبالغ')
-    await expect(select).toHaveValue('toman')
-    await select.selectOption('rial')
-    const row = page.locator('tr', { hasText: 'واحد نمایش مبالغ' })
-    await row.getByRole('button', { name: 'ذخیره' }).click()
-    await expect(page.locator('.alert.ok')).toContainText('ذخیره شد')
+    await expect(select).toBeVisible()
+    if (await select.inputValue() !== value) {
+      await select.selectOption(value)
+      const field = page.locator('.setting-field').filter({ has: select })
+      await field.getByRole('button', { name: 'ذخیره' }).click()
+      await expect(page.locator('.alert.ok')).toContainText('ذخیره شد')
+    }
+  }
 
+  await page.goto('/')
+  try {
+    await setDisplay('toman')
     await navigateTo(page, 'داشبورد')
-    await expect(page.locator('.card').first()).toContainText('ریال')
+    await expect(page.locator('.card').first()).toContainText('تومان')
   } finally {
-    await setMode('rial')
+    await setDisplay('rial')
   }
 })
 
@@ -1627,8 +1629,16 @@ test('تنظیمات رابط کاربری کنترل‌های معنادار و
   await expect(page.getByLabel('تقویم نمایش')).toBeDisabled()
   await expect(page.getByLabel('زبان رابط کاربری')).toBeDisabled()
   const display = page.getByLabel('واحد نمایش مبالغ')
-  await display.selectOption('toman')
+  const original = await display.inputValue()
+  const next = original === 'toman' ? 'rial' : 'toman'
+  await display.selectOption(next)
   const field = page.locator('.setting-field').filter({ has: display })
+  const save = field.getByRole('button', { name: 'ذخیره' })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(save).toBeDisabled()
+  await expect(display).toHaveValue(next)
+  await display.selectOption(original)
   await field.getByRole('button', { name: 'ذخیره' }).click()
   await expect(field.getByRole('button', { name: 'ذخیره' })).toBeDisabled()
 })
