@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import './navigation.css'
 import { api, setAccessToken, setCurrencyDisplay } from './api'
 import Dashboard from './pages/Dashboard'
@@ -237,7 +237,7 @@ export default function App() {
               <section
                 id="expanded-navigation-panel"
                 className="nav-expanded-panel"
-                style={{ '--nav-offset': `calc((100% + 10px) / 6 * ${NAV_GROUPS.findIndex((item) => item.id === group.id) + 1})` } as React.CSSProperties}
+                style={{ '--nav-offset': `calc((100% + 10px) / 6 * ${NAV_GROUPS.findIndex((item) => item.id === group.id) + 2})` } as CSSProperties}
                 aria-label={`زیرصفحه‌های ${group.label}`}
               >
                 <div className="nav-expanded-heading">
