@@ -171,7 +171,7 @@ export default function App() {
             <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
             <span className="today-time">
-              {String(now.getHours()).padStart(2, '0')}:{String(now.getMinutes()).padStart(2, '0')}
+              {new Intl.DateTimeFormat('fa-IR-u-nu-arabext', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now)}
             </span>
             </div>
           </div>
@@ -187,7 +187,7 @@ export default function App() {
             }
           }}
         >
-          <div className={openGroup ? 'nav-rail is-hidden' : 'nav-rail'}>
+          <div className={openGroup ? 'nav-rail is-expanded' : 'nav-rail'}>
             <button
               type="button"
               className={tab === 'dashboard' ? 'nav-home active' : 'nav-home'}
@@ -237,6 +237,7 @@ export default function App() {
               <section
                 id="expanded-navigation-panel"
                 className="nav-expanded-panel"
+                style={{ '--nav-offset': `calc((100% + 10px) / 6 * ${NAV_GROUPS.findIndex((item) => item.id === group.id) + 1})` } as React.CSSProperties}
                 aria-label={`زیرصفحه‌های ${group.label}`}
               >
                 <div className="nav-expanded-heading">

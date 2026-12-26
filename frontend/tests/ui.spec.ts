@@ -131,6 +131,43 @@ test('فعال‌سازی ناوبری با صفحه‌کلید فوکوس را 
   await expect(firstDestination).toContainText('گزارش‌ها')
 })
 
+test('باز و بسته شدن گروه جایگاه ثابت کلیدهای ناوبار را تغییر نمی‌دهد', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  const labels = ['میزکار', 'عملیات', 'کالا و انبار', 'مالی', 'تحلیل', 'مدیریت']
+  const before = await Promise.all(labels.map(async (label) => {
+    const button = nav.getByRole('button', { name: new RegExp(label) })
+    const box = await button.boundingBox()
+    return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
+  }))
+  await nav.getByRole('button', { name: /مالی/ }).click()
+  const during = await Promise.all(labels.map(async (label) => {
+    const box = await nav.getByRole('button', { name: new RegExp(label) }).boundingBox()
+    return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
+  }))
+  expect(during).toEqual(before)
+  await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
+  const after = await Promise.all(labels.map(async (label) => {
+    const box = await nav.getByRole('button', { name: new RegExp(label) }).boundingBox()
+    return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
+  }))
+  expect(after).toEqual(before)
+})
+
+test('تاریخ و ساعت ارقام فارسی و کنتراست مستقل در هر دو پوسته دارند', async ({ page }) => {
+  await page.goto('/')
+  const time = page.locator('.today-time')
+  await expect(time).toContainText(/[۰-۹]{2}:[۰-۹]{2}/)
+  await expect(page.locator('.today-date')).toBeVisible()
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
+    const dateStyle = await page.locator('.today-date').evaluate((el) => getComputedStyle(el))
+    const timeStyle = await time.evaluate((el) => getComputedStyle(el))
+    expect(dateStyle.backgroundColor).not.toBe(timeStyle.backgroundColor)
+    expect(dateStyle.color).not.toBe(timeStyle.color)
+  }
+})
+
 test('کلیک بیرون از ناوبری پنل ثابت‌شده را می‌بندد', async ({ page }) => {
   await page.goto('/')
   const nav = page.locator('nav.app-nav')
@@ -159,7 +196,7 @@ test('پنل افقی در اندازه‌های دسکتاپ و تبلت داخ
     const items = await panel.locator('.nav-expanded-items').boundingBox()
     expect(items).not.toBeNull()
     expect(items!.height).toBeLessThan(180)
-    await nav.getByRole('button', { name: /بستن ناوبری/ }).click()
+    await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
   }
 })
 
@@ -1573,8 +1610,9 @@ test('تخفیف کل فاکتور فروش در جمع نمایشی اعمال 
 test('تنظیمات رابط کاربری کنترل‌های معنادار و محدودیت‌های واقعی را نشان می‌دهد', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'تنظیمات')
-  await page.getByRole('tab', { name: 'رابط کاربری' }).click()
+  await page.getByRole('tab', { name: 'فروشگاه' }).click()
   await expect(page.getByLabel('واحد پول پایه')).toBeDisabled()
+  await page.getByRole('tab', { name: 'رابط کاربری' }).click()
   await expect(page.getByLabel('تقویم نمایش')).toBeDisabled()
   await expect(page.getByLabel('زبان رابط کاربری')).toBeDisabled()
   const display = page.getByLabel('واحد نمایش مبالغ')

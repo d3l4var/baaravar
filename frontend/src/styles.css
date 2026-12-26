@@ -1837,3 +1837,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
   .panel > table { font-size:12px; }
   .setting-field-control { align-items:stretch; }
 }
+
+
+/* Distinct, high-contrast date and clock chips in both themes. */
+.today { gap:7px; padding:0; border-radius:11px; background:transparent; direction:rtl; align-items:center; }
+.today-date,.today-time { display:inline-flex; min-height:36px; align-items:center; justify-content:center; padding:6px 11px; border-radius:9px; font-weight:800; font-variant-numeric:tabular-nums; }
+.today-date { background:#173f35; color:#f4fff9; border:1px solid #2b6655; }
+.today-time { background:#d9eee5; color:#173f35; border:1px solid #8ebba8; direction:ltr; letter-spacing:.04em; }
+:root[data-theme="dark"] .today-date { background:#d9eee5; color:#173f35; border-color:#8ebba8; }
+:root[data-theme="dark"] .today-time { background:#263c3a; color:#f2fbf6; border-color:#58736b; }
+.today-time { font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif; }
