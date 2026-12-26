@@ -499,7 +499,7 @@ export default function Sales() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack sales-page">
       <PageHelp
         title="فروش"
         steps={[
@@ -511,7 +511,7 @@ export default function Sales() {
         note="جمع سبد شامل مالیات است؛ مبلغ نمایش‌داده‌شده همان مبلغ سند است."
       />
       {pendingSale && (
-        <section className="panel">
+        <section className="panel pos-pending">
           <strong>یک فروش در وضعیت نامشخص باقی مانده است.</strong>
           <p className="muted">برای جلوگیری از فاکتور و کاهش موجودی تکراری، همان درخواست ذخیره‌شده را تکمیل کنید؛ درخواست جدید نسازید.</p>
           <button className="primary" disabled={busy || !pendingLoaded} onClick={finish}>
@@ -519,7 +519,7 @@ export default function Sales() {
           </button>
         </section>
       )}
-      <section className="panel">
+      <section className="panel pos-scan-panel">
         <h2>فروش سریع (بارکدخوان)</h2>
         <form onSubmit={scan} className="row">
           <input
@@ -563,7 +563,7 @@ export default function Sales() {
         {message && <div className="alert ok">{message}</div>}
       </section>
 
-      <section className="panel">
+      <section className="panel pos-basket-panel">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2>اقلام فاکتور</h2>
           {cart.length > 0 && (
@@ -655,7 +655,7 @@ export default function Sales() {
               </tbody>
             </table>
 
-            <div className="totals">
+            <div className="totals pos-settlement">
               <div>
                 مبلغ کالا پس از تخفیف سطری: <strong>{rial(netTotal)}</strong>
               </div>
@@ -674,7 +674,7 @@ export default function Sales() {
                   مالیات: <strong>{rial(taxTotal)}</strong>
                 </div>
               )}
-              <div>
+              <div className="pos-grand-total">
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
               <JalaliDateInput value={date} onChange={setDate} />
@@ -754,7 +754,7 @@ export default function Sales() {
                   تسویه بدهی قبلی: <strong>{rial(priorSettle)}</strong>
                 </div>
               )}
-              <div className="muted">
+              <div className="muted pos-credit-balance">
                 مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
                 {paid === null && ' — پیش‌فرض: نقدی کامل'}
               </div>
@@ -767,7 +767,7 @@ export default function Sales() {
       </section>
 
       {lastSale && (
-        <section className="panel">
+        <section className="panel pos-last-sale">
           <h2>آخرین فاکتور</h2>
           <p>
             شماره {lastSale.documentNo} — مبلغ {rial(lastSale.total)} — بهای تمام‌شده{' '}
