@@ -518,6 +518,23 @@ func (e *Engine) Transfer(ctx context.Context, tx *sql.Tx, req TransferRequest) 
 		return Result{}, err
 	}
 
+	// انتقال، خرید/ورود جدید نیست و اطلاعات لازم برای ثبت تسویهٔ مالی کسری
+	// (بهای واقعی تأمین و اتصال به قلم خرید) را ندارد. تا زمانی که کسری مقصد
+	// باز است، انتقال را رد می‌کنیم تا موجودی فیزیکی با valuation shortfall
+	// از هم جدا نشوند و در MA به حالت quantity=0/value>0 نرسیم.
+	var unresolvedShortfalls int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM valuation_shortfalls
+		  WHERE product_id = ? AND stock_location_id = ?
+		    AND status IN ('pending', 'partial', 'blocked')`,
+		req.ProductID, req.ToLocationID).Scan(&unresolvedShortfalls); err != nil {
+		return Result{}, fmt.Errorf("cannot check destination shortfalls for transfer: %w", err)
+	}
+	if unresolvedShortfalls > 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"انتقال به مکانی با کسری ارزش‌گذاری حل‌نشده مجاز نیست؛ ابتدا کسری را از مسیر ورود یا برگشت تعیین تکلیف کنید")
+	}
+
 	var available int64
 	if method == MethodFIFO {
 		if err := tx.QueryRowContext(ctx,
