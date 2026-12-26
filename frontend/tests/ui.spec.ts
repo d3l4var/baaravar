@@ -141,8 +141,12 @@ test('باز و بسته شدن گروه جایگاه ثابت کلیدهای ن
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(viewport)
-    const positions = async () => Promise.all(labels.map(async (label) => {
-      const box = await nav.getByRole('button', { name: new RegExp(label) }).boundingBox()
+    const navButtons = [
+      nav.locator('.nav-home'),
+      ...labels.slice(1).map((label) => nav.locator('.nav-trigger').filter({ hasText: label })),
+    ]
+    const positions = async () => Promise.all(navButtons.map(async (button) => {
+      const box = await button.boundingBox()
       expect(box).not.toBeNull()
       return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
     }))
