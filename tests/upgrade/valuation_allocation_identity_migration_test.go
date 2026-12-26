@@ -2,6 +2,7 @@ package upgrade_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,10 +79,19 @@ func TestMigration0075EnforcesValuationAllocationLayerIdentity(t *testing.T) {
 func TestMigration0075RejectsLegacyAllocationIdentityMismatch(t *testing.T) {
 	fullDir := migrationsDir(t)
 	names := migrationFiles(t, fullDir)
-	if len(names) < 75 {
-		t.Fatalf("expected migration 0075, found %d migration files", len(names))
+	migrationIndex := -1
+	for i, name := range names {
+		if strings.HasPrefix(name, "0075_") {
+			migrationIndex = i
+			break
+		}
 	}
-	legacyDir := copyMigrations(t, fullDir, names, len(names)-1)
+	if migrationIndex < 0 {
+		t.Fatal("migration 0075 not found")
+	}
+	// Copy every migration before 0075, independent of how many migration
+	// files exist. Migration numbers are identifiers, not file counts.
+	legacyDir := copyMigrations(t, fullDir, names, migrationIndex)
 	db, err := sqlite.NewConnector(filepath.Join(t.TempDir(), "legacy-74.db")).Connect()
 	if err != nil {
 		t.Fatal(err)
