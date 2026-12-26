@@ -45,3 +45,21 @@ UPDATE valuation_allocations
        AND l.product_id = valuation_allocations.product_id
        AND l.stock_location_id = valuation_allocations.stock_location_id
  );
+
+
+-- The invariant is bidirectional: changing a layer identity must not detach
+-- allocations that already reference it.
+CREATE TRIGGER trg_valuation_layers_identity_update
+BEFORE UPDATE OF id, product_id, stock_location_id ON valuation_layers
+FOR EACH ROW
+WHEN EXISTS (
+    SELECT 1
+      FROM valuation_allocations a
+     WHERE a.layer_id = OLD.id
+       AND (a.layer_id <> NEW.id
+         OR a.product_id <> NEW.product_id
+         OR a.stock_location_id <> NEW.stock_location_id)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'valuation layer identity is referenced by incompatible allocations');
+END;
