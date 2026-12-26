@@ -1234,6 +1234,29 @@ test('چیدمان داشبورد و صندوق فروش در اندازه‌ه�
   }
 })
 
+test('تمام صفحات اصلی در عرض حداقل ۱۰۲۴ پیکسل سرریز افقی سند ندارند', async ({ page }) => {
+  await page.goto('/')
+  const destinations = [
+    'داشبورد', 'فروش', 'خرید', 'فاکتورها', 'کالاها و انبار',
+    'انبارگردانی', 'صندوق و بانک', 'طرف حساب‌ها', 'هزینه‌ها',
+    'چک‌ها', 'گزارش‌ها', 'تنظیمات',
+  ]
+  for (const width of [1366, 1024]) {
+    await page.setViewportSize({ width, height: 768 })
+    for (const destination of destinations) {
+      await navigateTo(page, destination)
+      const dimensions = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        document: document.documentElement.scrollWidth,
+      }))
+      expect(
+        dimensions.document,
+        `${destination} overflows horizontally at ${width}px: ${JSON.stringify(dimensions)}`,
+      ).toBeLessThanOrEqual(dimensions.viewport + 1)
+    }
+  }
+})
+
 test('میان‌برهای صندوق ثبت هم‌زمان یک فروش را دوبار اجرا نمی‌کنند', async ({ page }) => {
   let draftRequests = 0
   await page.route('**/api/sales/drafts', async (route) => {
