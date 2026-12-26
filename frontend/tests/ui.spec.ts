@@ -92,6 +92,17 @@ test('ناوبری گروهی در عرض‌های پشتیبانی‌شده ق�
   await analysis.locator('summary').focus()
   await page.keyboard.press('Enter')
   await expect(analysis).toHaveAttribute('open', '')
+
+  const finance = page.locator('details.nav-group').filter({
+    has: page.locator('summary', { hasText: 'مالی' }),
+  })
+  await finance.locator('summary').click()
+  await expect(finance).toHaveAttribute('open', '')
+  await expect(analysis).not.toHaveAttribute('open')
+  await analysis.locator('summary').click()
+  await expect(analysis).toHaveAttribute('open', '')
+  await expect(finance).not.toHaveAttribute('open')
+
   await analysis.getByRole('button', { name: 'گزارش‌ها', exact: true }).click()
   await expect(page).toHaveURL(/#reports$/)
   await expect(analysis).not.toHaveAttribute('open')
