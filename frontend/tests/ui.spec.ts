@@ -1438,18 +1438,51 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
 test('تم روشن و تیره انتخاب کاربر را حفظ می‌کند', async ({ page }) => {
   await page.goto('/')
   const root = page.locator('html')
-  const toggle = page.getByRole('button', { name: 'فعال‌سازی تم روشن' })
+  const toggle = page.getByRole('button', { name: 'روز', exact: true })
 
   await expect(root).toHaveAttribute('data-theme', 'dark')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(toggle).toHaveText(/روز/)
+  await expect(toggle).not.toContainText('تم')
   await toggle.click()
 
   await expect(root).toHaveAttribute('data-theme', 'light')
-  await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'شب', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'شب', exact: true })).toHaveText(/شب/)
 
   await page.reload()
   await expect(root).toHaveAttribute('data-theme', 'light')
-  await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'شب', exact: true })).toBeVisible()
+})
+
+test('برند بدون زیرعنوان است و کلید شب/روز با فاصلهٔ تاریخ/ساعت و رنگ متضاد کنار آن قرار دارد', async ({ page }) => {
+  await page.goto('/')
+  const header = page.locator('header.topbar')
+  await expect(header).not.toContainText('حسابداری و مدیریت فروشگاه')
+  const brand = page.locator('.brand')
+  const toggle = brand.getByRole('button', { name: 'روز', exact: true })
+  await expect(toggle).toBeVisible()
+  const gaps = await page.evaluate(() => ({
+    brand: getComputedStyle(document.querySelector('.brand')!).gap,
+    today: getComputedStyle(document.querySelector('.today')!).gap,
+  }))
+  expect(gaps.brand).toBe(gaps.today)
+  const brandName = page.locator('.brand-name')
+  const toggleBox = await toggle.boundingBox()
+  const nameBox = await brandName.boundingBox()
+  expect(toggleBox).not.toBeNull()
+  expect(nameBox).not.toBeNull()
+  expect(Math.abs(nameBox!.x - (toggleBox!.x + toggleBox!.width))).toBeLessThanOrEqual(12)
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
+    const styles = await page.evaluate(() => {
+      const name = getComputedStyle(document.querySelector('.brand-name')!)
+      const btn = getComputedStyle(document.querySelector('.theme-toggle')!)
+      return { nameBg: name.backgroundColor, nameColor: name.color, btnBg: btn.backgroundColor, btnColor: btn.color }
+    })
+    expect(styles.nameBg).not.toBe(styles.btnBg)
+    expect(styles.nameColor).not.toBe(styles.btnColor)
+  }
 })
 
 test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو تم حداقل WCAG AA را دارد', async ({ page }) => {
@@ -1491,7 +1524,7 @@ test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو 
     return result
   })
   for (const theme of ['dark', 'light'] as const) {
-    if (theme === 'light') await page.getByRole('button', { name: 'فعال‌سازی تم روشن' }).click()
+    if (theme === 'light') await page.getByRole('button', { name: 'روز', exact: true }).click()
     const result = await ratios()
     expect(result.button, `primary button contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
     expect(result.muted, `muted text contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)

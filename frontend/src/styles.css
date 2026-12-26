@@ -1175,7 +1175,7 @@ body { background: var(--bg); color: var(--ink); }
   backdrop-filter: blur(14px);
 }
 .topbar-top { min-height: 48px; }
-.brand { align-items: center; gap: 12px; }
+.brand { align-items: center; gap: 7px; }
 .brand-name {
   display: inline-flex; align-items: center; justify-content: center;
   width: 42px; height: 42px; border-radius: 13px;
@@ -1189,10 +1189,12 @@ body { background: var(--bg); color: var(--ink); }
   border-radius: 11px; padding: 7px 12px; gap: 10px; color: var(--ink);
 }
 .theme-toggle {
-  min-height: 42px; border: 1px solid var(--line);
-  background: var(--surface-raised); color: var(--ink);
-  border-radius: 11px; font-size: 12px;
+  min-height: 42px; padding: 0 14px; border-radius: 11px;
+  background: var(--surface-inset); color: var(--brand);
+  border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--line));
+  font-size: 12px; font-weight: 800; letter-spacing: -.1px;
 }
+.theme-toggle:hover { background: var(--brand-soft); border-color: var(--brand); }
 .app-nav {
   display: flex; align-items: center; gap: 7px;
   flex-wrap: nowrap; overflow: visible; min-width: 0;

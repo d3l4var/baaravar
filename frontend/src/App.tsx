@@ -177,12 +177,11 @@ export default function App() {
         <div className="topbar-top">
           <div className="brand">
             <span className="brand-name">بارآور</span>
-            <span className="brand-sub">حسابداری و مدیریت فروشگاه</span>
+            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'شب' : 'روز'} aria-pressed={theme === 'dark'}>
+              {theme === 'light' ? 'شب ☾' : 'روز ☼'}
+            </button>
           </div>
           <div className="topbar-actions">
-            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'فعال‌سازی تم تیره' : 'فعال‌سازی تم روشن'} aria-pressed={theme === 'dark'}>
-              {theme === 'light' ? 'تم تیره ☾' : 'تم روشن ☼'}
-            </button>
             <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
             <span className="today-time">
