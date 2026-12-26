@@ -135,23 +135,24 @@ test('باز و بسته شدن گروه جایگاه ثابت کلیدهای ن
   await page.goto('/')
   const nav = page.locator('nav.app-nav')
   const labels = ['میزکار', 'عملیات', 'کالا و انبار', 'مالی', 'تحلیل', 'مدیریت']
-  const before = await Promise.all(labels.map(async (label) => {
-    const button = nav.getByRole('button', { name: new RegExp(label) })
-    const box = await button.boundingBox()
-    return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
-  }))
-  await nav.getByRole('button', { name: /مالی/ }).click()
-  const during = await Promise.all(labels.map(async (label) => {
-    const box = await nav.getByRole('button', { name: new RegExp(label) }).boundingBox()
-    return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
-  }))
-  expect(during).toEqual(before)
-  await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
-  const after = await Promise.all(labels.map(async (label) => {
-    const box = await nav.getByRole('button', { name: new RegExp(label) }).boundingBox()
-    return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
-  }))
-  expect(after).toEqual(before)
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1024, height: 768 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport)
+    const positions = async () => Promise.all(labels.map(async (label) => {
+      const box = await nav.getByRole('button', { name: new RegExp(label) }).boundingBox()
+      expect(box).not.toBeNull()
+      return { x: box!.x, y: box!.y, width: box!.width, height: box!.height }
+    }))
+    const before = await positions()
+    await nav.getByRole('button', { name: /مالی/ }).click()
+    await expect(nav.locator('.nav-expanded-panel')).toBeVisible()
+    expect(await positions()).toEqual(before)
+    await nav.getByRole('button', { name: /بازگشت به همه گروه‌ها/ }).click()
+    expect(await positions()).toEqual(before)
+  }
 })
 
 test('تاریخ و ساعت ارقام فارسی و کنتراست مستقل در هر دو پوسته دارند', async ({ page }) => {
