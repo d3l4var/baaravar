@@ -276,10 +276,18 @@ This section distinguishes implemented frontend composition from the broader mod
 - **Sales / POS:** scan-first entry lane, distinct basket surface, selected-row treatment and a separated settlement grid. Existing barcode hook, keyboard shortcuts, pending-sale recovery and idempotency payload flow are preserved.
 - **Products:** clearer product creation form, stock overview, catalogue cards and contextual product dossier; stock cardex remains a separate detail surface.
 - **Purchases:** supplier-aware receiving surface, spreadsheet import disclosure, receiving basket and distinct landed-cost/payment settlement area.
+- **Invoices:** dedicated page scope for document list, expanded document details and print area.
+- **Stocktake:** clearer separation of count sheets, variance review and transfer workflow.
+- **Contacts:** consistent contact-list and edit/create form hierarchy.
+- **Cash & Bank:** improved grouping for receipt/payment, transfer/POS settlement and bank reconciliation panels.
+- **Expenses:** more distinct entry and history surfaces.
+- **Cheques:** improved table readability and touch target sizing.
+- **Reports:** consistent financial-table hierarchy and emphasis for totals/balances.
+- **Settings:** consistent grouped controls and touch target sizing.
 
-### Not yet implemented
+### Remaining design and verification work
 
-The module-specific contracts for Invoices, Stocktake, Contacts, Cash & Bank, Expenses, Cheques, Reports and Settings remain design targets, not completed page redesigns. Their current behavior and layout must be inspected before implementation. This draft must not be described as a complete application-wide redesign.
+The current pass applies shared hierarchy and component styling to all twelve major page areas. It is not yet a completed high-fidelity redesign: detailed visual review of each page's real data density, empty/loading/error states, keyboard navigation, and exact tablet/desktop fit is still required.
 
 ### Verification gates
 
