@@ -348,7 +348,6 @@ func TestCOST007CostMethodProviderInjection(t *testing.T) {
 	}
 }
 
-
 // COST-008: transfers are rejected when the destination has unresolved
 // valuation shortfalls. A transfer is not a purchase receipt and cannot
 // silently settle provisional COGS without a purchase-linked valuation event.
