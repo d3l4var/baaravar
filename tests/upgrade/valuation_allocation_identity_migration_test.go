@@ -73,7 +73,6 @@ func TestMigration0075EnforcesValuationAllocationLayerIdentity(t *testing.T) {
 	}
 }
 
-
 // Migration 0075 must fail closed when upgrading a database that already
 // contains an allocation whose product does not match its referenced layer.
 func TestMigration0075RejectsLegacyAllocationIdentityMismatch(t *testing.T) {
