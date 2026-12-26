@@ -1087,7 +1087,13 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
 
 /* Final geometry normalization: override legacy per-page control heights. */
-button, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, .file-btn, .amount-input, .numpad-input {
+/* Buttons keep a 44px minimum but may grow for wrapped/multiline labels. */
+button, .file-btn {
+  min-height: var(--control-height);
+  height: auto;
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select, .amount-input, .numpad-input {
   min-height: var(--control-height);
   height: var(--control-height);
 }
