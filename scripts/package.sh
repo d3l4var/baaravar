@@ -94,21 +94,48 @@ EOF
   cat > "${DEB_ROOT}/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-mkdir -p /var/lib/baaravar
-chmod 755 /var/lib/baaravar
-echo "بارآور نصب شد. اجرا: baravar serve --db /var/lib/baaravar/baravar.db --web /usr/share/baaravar/web"
+if ! getent group baaravar >/dev/null 2>&1; then
+  addgroup --system baaravar
+fi
+if ! getent passwd baaravar >/dev/null 2>&1; then
+  adduser --system --ingroup baaravar --home /var/lib/baaravar \
+    --no-create-home --shell /usr/sbin/nologin baaravar
+fi
+install -d -o baaravar -g baaravar -m 0700 /var/lib/baaravar /var/lib/baaravar/backups
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  deb-systemd-invoke enable baaravar.service || true
+  deb-systemd-invoke start baaravar.service || true
+fi
+echo "بارآور نصب شد؛ داده‌ها در /var/lib/baaravar نگهداری می‌شوند."
 EOF
   chmod 755 "${DEB_ROOT}/DEBIAN/postinst"
 
   cat > "${DEB_ROOT}/lib/systemd/system/baaravar.service" <<'EOF'
 [Unit]
 Description=Baravar accounting server
-After=network.target
+After=local-fs.target
+Wants=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
 
 [Service]
 Type=simple
+User=baaravar
+Group=baaravar
+WorkingDirectory=/usr/share/baaravar
+Environment=BARAVAR_DATA_DIR=/var/lib/baaravar
+UMask=0077
+StateDirectory=baaravar
+StateDirectoryMode=0700
 ExecStart=/usr/bin/baaravar serve --db /var/lib/baaravar/baravar.db --web /usr/share/baaravar/web --host 127.0.0.1 --port 8080
 Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/baaravar
 
 [Install]
 WantedBy=multi-user.target

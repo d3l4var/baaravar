@@ -24,7 +24,8 @@ const (
 	EventTypePurchaseReturned EventType = "purchase.returned"
 
 	// رویدادهای انبار
-	EventTypeStockAdjusted EventType = "stock.adjusted"
+	EventTypeStockAdjusted    EventType = "stock.adjusted"
+	EventTypeStockTransferred EventType = "stock.transferred"
 
 	// رویدادهای صندوق
 	EventTypeCashReceived EventType = "cash.received"
@@ -33,11 +34,14 @@ const (
 	EventTypeCashTransfer  EventType = "cash.transfer"
 	EventTypePOSSettlement EventType = "pos.settlement"
 	// چک و سفته
-	EventTypeChequeReceived  EventType = "cheque.received"
-	EventTypeChequePaid      EventType = "cheque.paid"
-	EventTypeChequeCollected EventType = "cheque.collected"
-	EventTypeChequeBounced   EventType = "cheque.bounced"
-	EventTypeChequeSettled   EventType = "cheque.settled"
+	EventTypeChequeReceived                   EventType = "cheque.received"
+	EventTypeChequePaid                       EventType = "cheque.paid"
+	EventTypeChequeCollected                  EventType = "cheque.collected"
+	EventTypeChequeBounced                    EventType = "cheque.bounced"
+	EventTypeChequeSettled                    EventType = "cheque.settled"
+	EventTypeCustomerChequePrepayment         EventType = "customer.cheque.prepayment"
+	EventTypeSupplierChequePrepayment         EventType = "supplier.cheque.prepayment"
+	EventTypeCustomerChequePrepaymentReversal EventType = "customer.cheque.prepayment.reversal"
 	// تعدیل دستی مانده صندوق/بانک
 	EventTypeCashAdjustIncrease EventType = "cash.adjustment_increase"
 	EventTypeCashAdjustDecrease EventType = "cash.adjustment_decrease"
@@ -51,6 +55,8 @@ const (
 
 	// رویدادهای دوره مالی
 	EventTypeFiscalPeriodClosed EventType = "fiscal_period.closed"
+	// سند اصلاحی دستی (P0-0057 / Migration 0060)
+	EventTypeJournalAdjustment EventType = "journal.adjustment"
 )
 
 // EventStatus وضعیت پردازش رویداد
@@ -102,15 +108,17 @@ func (et EventType) IsValid() bool {
 	switch et {
 	case EventTypeSalePosted, EventTypeSaleReversed,
 		EventTypePurchasePosted, EventTypePurchaseReceived, EventTypePurchaseReturned,
-		EventTypeStockAdjusted,
+		EventTypeStockAdjusted, EventTypeStockTransferred,
 		EventTypeCashReceived, EventTypeCashPaid,
 		EventTypeCashTransfer, EventTypePOSSettlement,
 		EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
 		EventTypeChequeBounced, EventTypeChequeSettled,
+		EventTypeCustomerChequePrepayment, EventTypeSupplierChequePrepayment,
+		EventTypeCustomerChequePrepaymentReversal,
 		EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease,
 		EventTypeExpenseRecorded,
 		EventTypeInventoryRevalued, EventTypeCostMethodChanged,
-		EventTypeFiscalPeriodClosed:
+		EventTypeFiscalPeriodClosed, EventTypeJournalAdjustment:
 		return true
 	}
 	return false
@@ -132,6 +140,8 @@ func (et EventType) AllowedEffects() []string {
 		return []string{"purchase_return", "stock_issue", "reverse_cost_layer"}
 	case EventTypeStockAdjusted:
 		return []string{"stock_movement", "journal_entry"}
+	case EventTypeStockTransferred:
+		return []string{"stock_movement", "cost_transfer"}
 	case EventTypeCashReceived:
 		return []string{"cash_transaction", "receivable_allocation", "journal_entry"}
 	case EventTypeCashTransfer, EventTypePOSSettlement:
@@ -139,6 +149,9 @@ func (et EventType) AllowedEffects() []string {
 	case EventTypeChequeReceived, EventTypeChequePaid, EventTypeChequeCollected,
 		EventTypeChequeBounced, EventTypeChequeSettled:
 		return []string{"cheque", "journal_entry"}
+	case EventTypeCustomerChequePrepayment, EventTypeSupplierChequePrepayment,
+		EventTypeCustomerChequePrepaymentReversal:
+		return []string{"prepayment_reclassification", "journal_entry"}
 	case EventTypeCashAdjustIncrease, EventTypeCashAdjustDecrease:
 		return []string{"cash_transaction", "journal_entry"}
 	case EventTypeCashPaid:
@@ -151,6 +164,8 @@ func (et EventType) AllowedEffects() []string {
 		return []string{"cost_transfer", "journal_entry"}
 	case EventTypeFiscalPeriodClosed:
 		return []string{"closing_journal", "balance_transfer"}
+	case EventTypeJournalAdjustment:
+		return []string{"journal_entry"}
 	default:
 		return nil
 	}

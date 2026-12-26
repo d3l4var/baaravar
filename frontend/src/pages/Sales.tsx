@@ -5,6 +5,7 @@ import {
   rial,
   type Contact,
   type ContactBalance,
+  type CashAccount,
   type ProductMatch,
   type ProductUnit,
   type SaleItemInput,
@@ -21,11 +22,27 @@ interface CartLine extends SaleItemInput {
   units: ProductUnit[]
 }
 
+type PendingSaleSubmission = {
+  idempotencyKey: string
+  draftId?: string
+  payload: {
+    customerId?: string
+    financialDate: string
+    items: SaleItemInput[]
+    paidTotal: number
+    cashAccountId?: string
+    invoiceDiscountTotal?: number
+  }
+}
+
+const PENDING_SALE_STORAGE_KEY = 'baaravar.pending-sale'
+
 export default function Sales() {
   const [barcode, setBarcode] = useState('')
   const [sugg, setSugg] = useState<ProductMatch[]>([])
   const [suggOpen, setSuggOpen] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
+  const [invoiceDiscount, setInvoiceDiscount] = useState(0)
   const [selected, setSelected] = useState(-1)
   // paid=null یعنی «کل مبلغ نقد»؛ عدد صریح یعنی همان مبلغ دریافتی (۰ = نسیه کامل)
   const [paid, setPaid] = useState<number | null>(null)
@@ -34,6 +51,12 @@ export default function Sales() {
   const [error, setError] = useState<string | null>(null)
   const [lastSale, setLastSale] = useState<SaleResult | null>(null)
   const [busy, setBusy] = useState(false)
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>([])
+  const [cashAccountId, setCashAccountId] = useState('cash-main')
+  const [pendingSale, setPendingSale] = useState<PendingSaleSubmission | null>(null)
+  const [pendingLoaded, setPendingLoaded] = useState(false)
+  const submitLock = useRef(false)
+  const finishRef = useRef<() => void>(() => undefined)
   const inputRef = useRef<HTMLInputElement>(null)
 
   // مالیات از تنظیمات خوانده می‌شود تا جمع نمایشی با سند سرور یکی باشد
@@ -51,6 +74,35 @@ export default function Sales() {
       .contacts('customer')
       .then((list) => setCustomers(Array.isArray(list) ? list : []))
       .catch(() => setCustomers([]))
+  }, [])
+
+  useEffect(() => {
+    api
+      .cashAccounts()
+      .then((rows) => {
+        const active = (Array.isArray(rows) ? rows : []).filter((account) => account.isActive)
+        setCashAccounts(active)
+        setCashAccountId((current) =>
+          active.some((account) => account.id === current)
+            ? current
+            : active.find((account) => account.id === 'cash-main')?.id ?? active[0]?.id ?? '',
+        )
+      })
+      .catch(() => setCashAccounts([]))
+  }, [])
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(PENDING_SALE_STORAGE_KEY)
+      if (raw) {
+        const saved = JSON.parse(raw) as PendingSaleSubmission
+        if (saved?.idempotencyKey && saved?.payload) setPendingSale(saved)
+      }
+    } catch {
+      // Storage can be unavailable in restricted embedded contexts.
+    } finally {
+      setPendingLoaded(true)
+    }
   }, [])
 
   // مانده قبلی مشتری: با انتخاب مشتری خوانده می‌شود تا امکان تسویه همراه فاکتور باشد
@@ -107,14 +159,38 @@ export default function Sales() {
       .catch(() => undefined)
   }, [])
 
+  useEffect(() => {
+    if (cart.length === 0 && invoiceDiscount !== 0) {
+      setInvoiceDiscount(0)
+    }
+  }, [cart.length, invoiceDiscount])
+
   const netTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
+  // توزیع تخفیف کل فاکتور به نسبت خالص هر قلم (همان الگوریتم سرور:
+  // جمع تجمعی با تقسیم صحیح و باقی‌مانده روی آخرین قلم)
+  const discountWeights = cart.map((l) => l.quantity * l.unitPrice - l.lineDiscount)
+  const weightSum = discountWeights.reduce((sum, weight) => sum + weight, 0)
+  let cumulativeWeight = 0
+  let previousShare = 0
+  const invoiceDiscountShares = discountWeights.map((weight, index) => {
+    cumulativeWeight += weight
+    const cumulativeShare =
+      index === discountWeights.length - 1
+        ? Math.min(invoiceDiscount, weightSum)
+        : weightSum > 0
+          ? Math.floor((Math.min(invoiceDiscount, weightSum) * cumulativeWeight) / weightSum)
+          : 0
+    const share = cumulativeShare - previousShare
+    previousShare = cumulativeShare
+    return share
+  })
   const taxTotal = taxCfg.enabled
-    ? cart.reduce((sum, l) => {
-        const net = l.quantity * l.unitPrice - l.lineDiscount
-        return sum + Math.round((net * taxCfg.rateBP) / 10000)
+    ? cart.reduce((sum, l, index) => {
+        const net = l.quantity * l.unitPrice - l.lineDiscount - (invoiceDiscountShares[index] ?? 0)
+        return sum + Math.trunc((net * taxCfg.rateBP) / 10000)
       }, 0)
     : 0
-  const total = netTotal + taxTotal
+  const total = netTotal - invoiceDiscount + taxTotal
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
@@ -248,10 +324,12 @@ export default function Sales() {
   }
 
   function remove(productId: string) {
+    if (pendingSale) return
     setCart((prev) => prev.filter((l) => l.productId !== productId))
   }
 
   function adjustQty(index: number, delta: number) {
+    if (pendingSale) return
     setCart((prev) =>
       prev.map((l, i) =>
         i === index ? { ...l, quantity: Math.max(1, l.quantity + delta) } : l,
@@ -274,7 +352,7 @@ export default function Sales() {
       }
       if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) {
         e.preventDefault()
-        void finish()
+        finishRef.current()
         return
       }
       if (e.key === 'Escape') {
@@ -318,57 +396,95 @@ export default function Sales() {
   const priorSettle = Math.max(effectivePaid - total, 0)
 
   async function finish() {
-    if (cart.length === 0) return
-    // فروش نسیه (مانده > ۰) بدون مشتری ثبت نمی‌شود؛ به‌جای خطای سرور،
-    // فرم سریع مشتری باز می‌شود.
-    if ((effectivePaid < total || effectivePaid > total) && !customerId) {
-      setError(
-        effectivePaid > total
-          ? 'دریافت بیش از مبلغ فاکتور برای تسویه بدهی قبلی است؛ ابتدا مشتری را انتخاب کنید'
-          : 'برای فروش نسیه یا پرداخت جزئی، مشتری را انتخاب یا ثبت کنید',
-      )
-      setQuickOpen(true)
+    if (submitLock.current) return
+    if (!pendingLoaded) {
+      setError('در حال بازیابی وضعیت ثبت قبلی هستیم؛ یک لحظه صبر کنید')
       return
     }
+    if (cart.length === 0 && !pendingSale) return
+    submitLock.current = true
     setBusy(true)
     setError(null)
     setMessage(null)
-    let draftId: string | null = null
+    let submission = pendingSale
     try {
-      const draft = await api.createSaleDraft({
-        customerId: customerId || undefined,
-        financialDate: date,
-        items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
-          productId,
-          unitRowId,
-          quantity,
-          unitPrice,
-          lineDiscount,
-        })),
-        paidTotal: effectivePaid,
-      })
-      draftId = draft.saleId
-      const result = await api.postSale(draft.saleId)
+      if (!submission) {
+        if (!customerId && effectivePaid < total) {
+          setError('برای فروش نسیه، انتخاب یا ثبت مشتری الزامی است')
+          setQuickOpen(true)
+          return
+        }
+        if (effectivePaid > 0 && !cashAccountId) {
+          setError('برای ثبت دریافت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
+          return
+        }
+        const payload = {
+          customerId: customerId || undefined,
+          financialDate: date,
+          items: cart.map(({ productId, unitRowId, quantity, unitPrice, lineDiscount }) => ({
+            productId,
+            unitRowId,
+            quantity,
+            unitPrice,
+            lineDiscount,
+          })),
+          paidTotal: effectivePaid,
+          cashAccountId: effectivePaid > 0 ? cashAccountId : undefined,
+          invoiceDiscountTotal: invoiceDiscount,
+        }
+        submission = {
+          idempotencyKey: window.crypto.randomUUID(),
+          payload,
+        }
+        setPendingSale(submission)
+        window.localStorage.setItem(PENDING_SALE_STORAGE_KEY, JSON.stringify(submission))
+      }
+
+      let draftId = submission.draftId
+      if (!draftId) {
+        const draft = await api.createSaleDraft({
+          ...submission.payload,
+          idempotencyKey: submission.idempotencyKey,
+        })
+        draftId = draft.saleId
+        submission = { ...submission, draftId }
+        setPendingSale(submission)
+        window.localStorage.setItem(PENDING_SALE_STORAGE_KEY, JSON.stringify(submission))
+      }
+
+      const result = await api.postSale(draftId)
       setLastSale(result)
       setCart([])
+      setInvoiceDiscount(0)
       setPaid(null)
-      if (customerId) {
-        api.contactBalance(customerId).then(setCustBalance).catch(() => undefined)
+      setPendingSale(null)
+      window.localStorage.removeItem(PENDING_SALE_STORAGE_KEY)
+      const completedCustomerId = submission.payload.customerId
+      if (completedCustomerId) {
+        api.contactBalance(completedCustomerId).then(setCustBalance).catch(() => undefined)
       }
       setMessage(`فاکتور ${result.documentNo} ثبت شد — ${rial(result.total)}`)
     } catch (err) {
-      setError((err as Error).message)
-      // پیش‌نویس نیمه‌کاره نباید در دیتابیس بماند
-      if (draftId) {
+      setPendingSale(submission)
+      if (submission) {
         try {
-          await api.deleteSaleDraft(draftId)
+          window.localStorage.setItem(PENDING_SALE_STORAGE_KEY, JSON.stringify(submission))
         } catch {
-          /* پاک‌سازی بهترین‌تلاش است */
+          // Server-side idempotency still protects retries within this session.
         }
       }
+      setError(
+        submission?.draftId
+          ? 'پاسخ ثبت فروش نامشخص است؛ پیش‌نویس قبلی حفظ شد. برای تکمیل همان فروش دوباره F9 را بزنید.'
+          : 'پاسخ ایجاد پیش‌نویس نامشخص است؛ سبد را تغییر ندهید و با F9 همان درخواست را بازیابی کنید.',
+      )
     } finally {
+      submitLock.current = false
       setBusy(false)
     }
+  }
+  finishRef.current = () => {
+    void finish()
   }
 
   return (
@@ -383,11 +499,21 @@ export default function Sales() {
         ]}
         note="جمع سبد شامل مالیات است؛ مبلغ نمایش‌داده‌شده همان مبلغ سند است."
       />
+      {pendingSale && (
+        <section className="panel">
+          <strong>یک فروش در وضعیت نامشخص باقی مانده است.</strong>
+          <p className="muted">برای جلوگیری از فاکتور و کاهش موجودی تکراری، همان درخواست ذخیره‌شده را تکمیل کنید؛ درخواست جدید نسازید.</p>
+          <button className="primary" disabled={busy || !pendingLoaded} onClick={finish}>
+            {busy ? 'در حال بازیابی…' : 'بازیابی و تکمیل فروش قبلی'}
+          </button>
+        </section>
+      )}
       <section className="panel">
         <h2>فروش سریع (بارکدخوان)</h2>
         <form onSubmit={scan} className="row">
           <input
             ref={inputRef}
+            disabled={busy || pendingSale !== null || !pendingLoaded}
             autoFocus
             className="grow"
             placeholder="بارکد را اسکن کنید یا نام/کد کالا را بنویسید"
@@ -401,7 +527,7 @@ export default function Sales() {
               }
             }}
           />
-          <button type="submit">افزودن</button>
+          <button type="submit" disabled={busy || pendingSale !== null || !pendingLoaded}>افزودن</button>
         </form>
         {suggOpen && sugg.length > 0 && (
           <div className="suggest-inline" role="listbox" aria-label="پیشنهاد کالا">
@@ -501,7 +627,17 @@ export default function Sales() {
 
             <div className="totals">
               <div>
-                مبلغ کالا: <strong>{rial(netTotal)}</strong>
+                مبلغ کالا پس از تخفیف سطری: <strong>{rial(netTotal)}</strong>
+              </div>
+              <NumberPadInput
+                label="تخفیف کل فاکتور (ریال)"
+                value={invoiceDiscount}
+                onChange={setInvoiceDiscount}
+                max={netTotal}
+                placeholder="۰ تا جمع خالص کالا"
+              />
+              <div>
+                مبلغ کالا پس از تخفیف کل: <strong>{rial(netTotal - invoiceDiscount)}</strong>
               </div>
               {taxTotal > 0 && (
                 <div title={`نرخ ${(taxCfg.rateBP / 100).toFixed(2)}٪`}>
@@ -519,6 +655,22 @@ export default function Sales() {
                 max={maxPaid}
                 placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
               />
+              {effectivePaid > 0 && (
+                <label>
+                  حساب دریافت:{' '}
+                  <select
+                    value={cashAccountId}
+                    onChange={(e) => setCashAccountId(e.target.value)}
+                    disabled={busy || pendingSale !== null || !pendingLoaded}
+                  >
+                    {cashAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 مشتری:{' '}
                 <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
@@ -576,8 +728,8 @@ export default function Sales() {
                 مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
                 {paid === null && ' — پیش‌فرض: نقدی کامل'}
               </div>
-              <button title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)" className="primary" disabled={busy} onClick={finish}>
-                {busy ? 'در حال ثبت…' : 'ثبت فاکتور'}
+              <button title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)" className="primary" disabled={busy || quickBusy || !pendingLoaded} onClick={finish}>
+                {busy ? 'در حال ثبت…' : pendingSale ? 'تکمیل همان فاکتور (F9)' : 'ثبت فاکتور'}
               </button>
             </div>
           </>

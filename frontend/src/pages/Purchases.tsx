@@ -4,6 +4,7 @@ import {
   api,
   rial,
   type Contact,
+  type CashAccount,
   type ProductMatch,
   type ProductUnit,
   type PurchaseResult,
@@ -33,7 +34,11 @@ export default function Purchases() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [cart, setCart] = useState<CartLine[]>([])
+  const [invoiceDiscount, setInvoiceDiscount] = useState(0)
+  const [taxCfg, setTaxCfg] = useState({ enabled: false, rateBP: 0 })
   const [paid, setPaid] = useState(0)
+  const [cashAccounts, setCashAccounts] = useState<CashAccount[]>([])
+  const [cashAccountId, setCashAccountId] = useState('cash-main')
   const [landedCost, setLandedCost] = useState(0)
   const [date, setDate] = useState(todayISO())
   const [busy, setBusy] = useState(false)
@@ -41,6 +46,26 @@ export default function Purchases() {
   const [message, setMessage] = useState<string | null>(null)
   const [last, setLast] = useState<PurchaseResult | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (cart.length === 0 && invoiceDiscount !== 0) {
+      setInvoiceDiscount(0)
+    }
+  }, [cart.length, invoiceDiscount])
+
+  useEffect(() => {
+    api
+      .settings()
+      .then((list) => {
+        const map: Record<string, string> = {}
+        for (const setting of Array.isArray(list) ? list : []) map[`${setting.category}.${setting.key}`] = setting.value
+        setTaxCfg({
+          enabled: map['tax.enabled'] === '1',
+          rateBP: Number(map['tax.rate_bp'] ?? 0) || 0,
+        })
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     api
@@ -52,9 +77,47 @@ export default function Purchases() {
       .catch((e: Error) => setError(e.message))
   }, [])
 
+  useEffect(() => {
+    api
+      .cashAccounts()
+      .then((rows) => {
+        const active = (Array.isArray(rows) ? rows : []).filter((account) => account.isActive)
+        setCashAccounts(active)
+        setCashAccountId((current) =>
+          active.some((account) => account.id === current)
+            ? current
+            : active.find((account) => account.id === 'cash-main')?.id ?? active[0]?.id ?? '',
+        )
+      })
+      .catch(() => setCashAccounts([]))
+  }, [])
+
   const goodsTotal = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice - l.lineDiscount, 0)
-  // هزینه جانبی (حمل/بیمه) به جمع فاکتور اضافه می‌شود و در بهای تمام‌شده سرشکن می‌گردد
-  const total = goodsTotal + Math.max(landedCost, 0)
+  // توزیع تخفیف کل فاکتور به نسبت خالص هر قلم (همان الگوریتم سرور)
+  const discountWeights = cart.map((l) => l.quantity * l.unitPrice - l.lineDiscount)
+  const weightSum = discountWeights.reduce((sum, weight) => sum + weight, 0)
+  let cumulativeWeight = 0
+  let previousShare = 0
+  const invoiceDiscountShares = discountWeights.map((weight, index) => {
+    cumulativeWeight += weight
+    const cumulativeShare =
+      index === discountWeights.length - 1
+        ? Math.min(invoiceDiscount, weightSum)
+        : weightSum > 0
+          ? Math.floor((Math.min(invoiceDiscount, weightSum) * cumulativeWeight) / weightSum)
+          : 0
+    const share = cumulativeShare - previousShare
+    previousShare = cumulativeShare
+    return share
+  })
+  const taxTotal = taxCfg.enabled
+    ? cart.reduce((sum, l, index) => {
+        const net = l.quantity * l.unitPrice - l.lineDiscount - (invoiceDiscountShares[index] ?? 0)
+        return sum + Math.trunc((net * taxCfg.rateBP) / 10000)
+      }, 0)
+    : 0
+  // هزینه جانبی (حمل/بیمه) جدا از تخفیف فاکتور است و پس از تخفیف به ارزش خرید افزوده می‌شود
+  const total = goodsTotal - invoiceDiscount + taxTotal + Math.max(landedCost, 0)
 
   async function scan(e: React.FormEvent) {
     e.preventDefault()
@@ -219,6 +282,10 @@ export default function Purchases() {
 
   async function finish() {
     if (cart.length === 0 || !supplierId) return
+    if (paid > 0 && !cashAccountId) {
+      setError('برای ثبت پرداخت، ابتدا یک صندوق یا حساب بانکی فعال انتخاب کنید')
+      return
+    }
     if (cart.some((l) => l.unitPrice <= 0)) {
       setError('قیمت خرید همه اقلام باید بزرگ‌تر از صفر باشد')
       return
@@ -238,13 +305,16 @@ export default function Purchases() {
           unitPrice,
           lineDiscount,
         })),
+        invoiceDiscountTotal: invoiceDiscount,
         landedCost: landedCost > 0 ? landedCost : 0,
         paidTotal: paid > 0 ? Math.min(paid, total) : 0,
+        cashAccountId: paid > 0 ? cashAccountId : undefined,
       })
       draftId = draft.purchaseId
       const result = await api.postPurchase(draft.purchaseId)
       setLast(result)
       setCart([])
+      setInvoiceDiscount(0)
       setPaid(0)
       setMessage(`فاکتور خرید ${result.documentNo} ثبت شد — ${rial(result.total)}`)
     } catch (err) {
@@ -471,6 +541,17 @@ export default function Purchases() {
             </table>
 
             <div className="totals">
+              <div>جمع خالص اقلام: <strong>{rial(goodsTotal)}</strong></div>
+              <NumberPadInput
+                label="تخفیف کل فاکتور (ریال)"
+                value={invoiceDiscount}
+                onChange={setInvoiceDiscount}
+                max={goodsTotal}
+                placeholder="۰ تا جمع خالص کالا"
+              />
+              <div>مبلغ کالا پس از تخفیف کل: <strong>{rial(goodsTotal - invoiceDiscount)}</strong></div>
+              {taxTotal > 0 && <div>مالیات: <strong>{rial(taxTotal)}</strong></div>}
+              <div>هزینه جانبی: <strong>{rial(Math.max(landedCost, 0))}</strong></div>
               <div>
                 مبلغ کل: <strong>{rial(total)}</strong>
               </div>
@@ -482,6 +563,22 @@ export default function Purchases() {
                 max={999999999}
                 placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
               />
+              {paid > 0 && (
+                <label>
+                  حساب پرداخت:{' '}
+                  <select
+                    value={cashAccountId}
+                    onChange={(e) => setCashAccountId(e.target.value)}
+                    disabled={busy}
+                  >
+                    {cashAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <NumberPadInput
                 label="هزینه جانبی (حمل/بیمه)"
                 value={landedCost}

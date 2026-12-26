@@ -1,7 +1,7 @@
 // Package reporting — گزارش‌های مدیریتی و مالی (فقط خواندن)
 //
-// گزارش‌ها فقط از اسناد قطعی دفتر کل و گردش‌های ثبت‌شده خوانده می‌شوند؛
-// هیچ عددی مستقل از دفتر کل محاسبه نمی‌شود (اصل Auditability).
+// گزارش‌ها از دفتر کل و زیردفترهای عملیاتی خوانده می‌شوند و باید با یکدیگر
+// تطبیق داشته باشند. ارزش موجودی شامل ارزش موقت کسری‌های باز نیز هست.
 package reporting
 
 import (
@@ -12,6 +12,7 @@ import (
 
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/core/jalali"
+	"github.com/d3l4var/baaravar/internal/core/money"
 )
 
 // Service سرویس گزارش‌گیری
@@ -32,6 +33,7 @@ type PnL struct {
 	NetRevenue      int64  `json:"netRevenue"`      // درآمد خالص
 	COGS            int64  `json:"cogs"`            // بهای کالای فروش‌رفته خالص (۵۰۰۱)
 	GrossProfit     int64  `json:"grossProfit"`     // سود ناخالص
+	CashOverages    int64  `json:"cashOverages"`    // اضافه‌صندوق ثبت‌شده در حساب ۴۹۰۱
 	ProvisionalCost int64  `json:"provisionalCost"` // بهای موقت حل‌نشده
 	HasProvisional  bool   `json:"hasProvisional"`
 	// هزینه‌های عملیاتی (حساب‌های 51xx و 52xx به‌جز بهای کالای فروش‌رفته)
@@ -56,7 +58,7 @@ func normalizeRange(from, to string) (string, string) {
 // ProfitAndLoss صورت سود و زیان بازه را از دفتر کل می‌سازد.
 func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, error) {
 	from, to = normalizeRange(from, to)
-	balances, err := s.accountNet(ctx, from, to, []string{"4001", "4101", "4102", "5001"})
+	balances, err := s.accountNet(ctx, from, to, []string{"4001", "4101", "4102", "4901", "5001"})
 	if err != nil {
 		return PnL{}, err
 	}
@@ -67,12 +69,19 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 	p.COGS = balances["5001"]
 	p.NetRevenue = p.Revenue - p.SalesReturns - p.SalesDiscounts
 	p.GrossProfit = p.NetRevenue - p.COGS
+	p.CashOverages = -balances["4901"] // حساب اضافه‌صندوق ماهیت بستانکار دارد
 
 	var provisional int64
 	var count int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(provisional_total), 0), COUNT(*)
-		   FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+		`SELECT COALESCE(SUM(ns.provisional_total
+		       - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
+		                    WHERE ss.shortfall_id = ns.id), 0)
+		       - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0)), 0),
+		        COUNT(*)
+		   FROM valuation_shortfalls ns
+		  WHERE ns.status IN ('pending', 'partial')
+		    AND ns.shortfall_quantity - ns.settled_quantity - ns.returned_quantity > 0`).
 		Scan(&provisional, &count); err != nil {
 		return PnL{}, fmt.Errorf("cannot compute provisional cost: %w", err)
 	}
@@ -95,7 +104,7 @@ func (s *Service) ProfitAndLoss(ctx context.Context, from, to string) (PnL, erro
 		return PnL{}, fmt.Errorf("cannot compute operating expenses: %w", err)
 	}
 	p.OperatingExpenses = operating
-	p.NetProfit = p.GrossProfit - operating
+	p.NetProfit = p.GrossProfit + p.CashOverages - operating
 	return p, nil
 }
 
@@ -122,7 +131,7 @@ type CashFlow struct {
 // cashAccountsSQL فهرست کد حساب‌های نقدی را از خود جدول cash_accounts
 // می‌خواند تا حساب‌های تازه‌ساخته (صندوق/بانک دوم به بعد) هم در گزارش‌ها
 // دیده شوند؛ پیش‌تر سه کد ثابت در کد نوشته شده بود.
-const cashAccountsSQL = `SELECT account_code FROM cash_accounts WHERE is_active = 1`
+const cashAccountsSQL = `SELECT account_code FROM cash_accounts`
 
 // cashFlowLabels برچسب فارسی هر نوع رویداد و بخش آن
 var cashFlowLabels = map[string]struct {
@@ -261,6 +270,8 @@ type PurchaseSuggestion struct {
 	Name          string `json:"name"`
 	OnHand        int64  `json:"onHand"`
 	MinStock      int64  `json:"minStock"`
+	ReorderPoint  int64  `json:"reorderPoint"`
+	Threshold     int64  `json:"threshold"`
 	SuggestedQty  int64  `json:"suggestedQty"`
 	LastPrice     int64  `json:"lastPrice"`
 	SupplierID    string `json:"supplierId,omitempty"`
@@ -277,15 +288,22 @@ func (s *Service) PurchaseSuggestions(ctx context.Context) ([]PurchaseSuggestion
 	}
 	out := make([]PurchaseSuggestion, 0, len(low))
 	for _, r := range low {
-		// مقدار پیشنهادی: رساندن موجودی به دو برابر حداقل (حداقل یک عدد)
-		suggested := r.MinStock*2 - r.Quantity
+		// مقدار پیشنهادی: رساندن موجودی به دو برابر آستانهٔ مؤثر (نقطهٔ سفارش در
+		// صورت تنظیم، وگرنه حداقل موجودی)؛ حداقل یک عدد.
+		threshold := r.Threshold
+		if threshold <= 0 {
+			threshold = r.MinStock
+		}
+		suggested := threshold*2 - r.Quantity
 		if suggested < 1 {
 			suggested = 1
 		}
 		ps := PurchaseSuggestion{
 			ProductID: r.ProductID, SKU: r.SKU, Name: r.Name,
-			OnHand: r.Quantity, MinStock: r.MinStock, SuggestedQty: suggested,
-			SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+			OnHand: r.Quantity, MinStock: r.MinStock,
+			ReorderPoint: r.ReorderPoint, Threshold: r.Threshold,
+			SuggestedQty: suggested,
+			SupplierID:   r.SupplierID, SupplierName: r.SupplierName,
 			SupplierPhone: r.SupplierPhone,
 		}
 		// آخرین قیمت خرید از قلم خریدهای قبلی
@@ -345,13 +363,20 @@ func (s *Service) TrialBalance(ctx context.Context, asOf string) ([]AccountBalan
 
 // StockRow یک ردیف گزارش موجودی
 type StockRow struct {
-	ProductID string `json:"productId"`
-	SKU       string `json:"sku"`
-	Name      string `json:"name"`
-	Quantity  int64  `json:"quantity"`
-	Value     int64  `json:"value"`
-	MinStock  int64  `json:"minStock"`
-	BelowMin  bool   `json:"belowMin"`
+	ProductID          string `json:"productId"`
+	SKU                string `json:"sku"`
+	Name               string `json:"name"`
+	Quantity           int64  `json:"quantity"` // موجودی قابل فروش در loc-main
+	QuarantineQuantity int64  `json:"quarantineQuantity"`
+	ScrapQuantity      int64  `json:"scrapQuantity"`
+	PhysicalQuantity   int64  `json:"physicalQuantity"`
+	Value              int64  `json:"value"`
+	MainValue          int64  `json:"mainValue"`       // ارزش مکان قابل فروش (loc-main)
+	QuarantineValue    int64  `json:"quarantineValue"` // ارزش مکان قرنطینه (loc-quarantine)
+	MinStock           int64  `json:"minStock"`
+	ReorderPoint       int64  `json:"reorderPoint"`
+	Threshold          int64  `json:"threshold"`
+	BelowMin           bool   `json:"belowMin"`
 	// پیشنهاد تأمین‌کننده هنگام کمبود موجودی (PRD §4.4)
 	SupplierID    string `json:"supplierId,omitempty"`
 	SupplierName  string `json:"supplierName,omitempty"`
@@ -361,14 +386,23 @@ type StockRow struct {
 // StockOnHand موجودی و ارزش فعلی کالاها را برمی‌گرداند.
 func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.min_stock, p.cost_method,
+		`SELECT p.id, p.sku, p.name, p.min_stock, p.reorder_point, p.cost_method,
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-main'), 0),
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-quarantine'), 0),
+		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id AND b.stock_location_id = 'loc-waste'), 0),
 		        COALESCE((SELECT SUM(b.quantity_balance) FROM stock_balances b WHERE b.product_id = p.id), 0),
 		        COALESCE(sup.id, ''), COALESCE(sup.name, ''),
 		        COALESCE(NULLIF(sup.phone, ''), NULLIF(sup.mobile, ''), ''),
-		        COALESCE((SELECT mav.value_total FROM moving_average_values mav
+		        COALESCE((SELECT SUM(mav.value_total) FROM valuation_averages mav
 		                   WHERE mav.product_id = p.id), 0),
-		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
-		                   WHERE cl.product_id = p.id), 0)
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM valuation_layers cl
+		                   WHERE cl.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(ns.provisional_total
+		                    - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
+		                                 WHERE ss.shortfall_id = ns.id), 0)
+		                    - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0))
+		                    FROM valuation_shortfalls ns
+		                   WHERE ns.product_id = p.id AND ns.status IN ('pending', 'partial')), 0)
 		   FROM products p
 		   LEFT JOIN contacts sup ON sup.id = COALESCE(
 		        p.default_supplier_id,
@@ -386,22 +420,24 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	// محاسبه می‌شود. با تک‌اتصال SQLite، اجرای کوئری داخل حلقه روی Cursor باز
 	// باعث بن‌بست می‌شود.
 	type rawRow struct {
-		row       StockRow
-		method    string
-		avgValue  int64
-		fifoValue int64
+		row              StockRow
+		method           string
+		avgValue         int64
+		fifoValue        int64
+		provisionalValue int64
 	}
 	var raw []rawRow
 	for rows.Next() {
 		var r StockRow
 		var method string
-		var avgValue, fifoValue int64
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &method, &r.Quantity,
-			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue); err != nil {
+		var avgValue, fifoValue, provisionalValue int64
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.MinStock, &r.ReorderPoint, &method, &r.Quantity,
+			&r.QuarantineQuantity, &r.ScrapQuantity, &r.PhysicalQuantity,
+			&r.SupplierID, &r.SupplierName, &r.SupplierPhone, &avgValue, &fifoValue, &provisionalValue); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("cannot scan stock row: %w", err)
 		}
-		raw = append(raw, rawRow{row: r, method: method, avgValue: avgValue, fifoValue: fifoValue})
+		raw = append(raw, rawRow{row: r, method: method, avgValue: avgValue, fifoValue: fifoValue, provisionalValue: provisionalValue})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -412,16 +448,99 @@ func (s *Service) StockOnHand(ctx context.Context) ([]StockRow, error) {
 	out := make([]StockRow, 0, len(raw))
 	for _, rr := range raw {
 		// ارزش از همان کوئری اصلی خوانده می‌شود (بدون N+1)
+		baseValue := rr.avgValue
 		if rr.method == "fifo" {
-			rr.row.Value = rr.fifoValue
-		} else {
-			rr.row.Value = rr.avgValue
+			baseValue = rr.fifoValue
 		}
-		// «زیر حداقل» یعنی کمتر از حداقل؛ برابر بودن با حداقل هشدار نیست
-		rr.row.BelowMin = rr.row.MinStock > 0 && rr.row.Quantity < rr.row.MinStock
+		var err error
+		rr.row.Value, err = money.AddInt64(baseValue, -rr.provisionalValue)
+		if err != nil {
+			return nil, fmt.Errorf("cannot compute stock value including provisional shortfalls: %w", err)
+		}
+		// آستانهٔ مؤثر: نقطهٔ سفارش در صورت تنظیم (>0)، وگرنه حداقل موجودی
+		// (پورت P0-0055). «زیر آستانه» یعنی کمتر از آستانه؛ برابر بودن هشدار نیست.
+		threshold := rr.row.MinStock
+		if rr.row.ReorderPoint > 0 {
+			threshold = rr.row.ReorderPoint
+		}
+		rr.row.Threshold = threshold
+		rr.row.BelowMin = threshold > 0 && rr.row.Quantity < threshold
 		out = append(out, rr.row)
 	}
+	// ارزش به تفکیک مکان (ADR-005): مجموع ارزش‌های مکان‌محور منهای کسری موقت
+	// همان مکان؛ loc-waste هرگز در ارزش موجودی نمی‌آید.
+	valueByLoc, err := s.locationValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		main := valueByLoc[out[i].ProductID]["loc-main"]
+		quarantine := valueByLoc[out[i].ProductID]["loc-quarantine"]
+		out[i].MainValue = main
+		out[i].QuarantineValue = quarantine
+	}
 	return out, nil
+}
+
+// locationValues ارزش خالص هر (کالا، مکان) را برمی‌گرداند: مجموع ارزش
+// میانگین موزون و لایه‌های باقی‌مانده منهای ارزش موقت کسری‌های باز همان مکان.
+func (s *Service) locationValues(ctx context.Context) (map[string]map[string]int64, error) {
+	result := map[string]map[string]int64{}
+	add := func(productID, locationID string, delta int64) {
+		if result[productID] == nil {
+			result[productID] = map[string]int64{}
+		}
+		result[productID][locationID] += delta
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT product_id, stock_location_id, value_total FROM valuation_averages
+		UNION ALL
+		SELECT product_id, stock_location_id, remaining_value FROM valuation_layers`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read location values: %w", err)
+	}
+	for rows.Next() {
+		var productID, locationID string
+		var value int64
+		if err := rows.Scan(&productID, &locationID, &value); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("cannot scan location value: %w", err)
+		}
+		add(productID, locationID, value)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	provRows, err := s.db.QueryContext(ctx, `
+		SELECT ns.product_id, ns.stock_location_id,
+		       COALESCE(SUM(ns.provisional_total
+		           - COALESCE((SELECT SUM(ss.provisional_total) FROM valuation_settlements ss
+		                        WHERE ss.shortfall_id = ns.id), 0)
+		           - ns.returned_quantity * COALESCE(ns.provisional_unit_cost, 0)), 0)
+		  FROM valuation_shortfalls ns
+		 WHERE ns.status IN ('pending', 'partial')
+		 GROUP BY ns.product_id, ns.stock_location_id`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read location provisional values: %w", err)
+	}
+	for provRows.Next() {
+		var productID, locationID string
+		var value int64
+		if err := provRows.Scan(&productID, &locationID, &value); err != nil {
+			provRows.Close()
+			return nil, fmt.Errorf("cannot scan location provisional value: %w", err)
+		}
+		add(productID, locationID, -value)
+	}
+	if err := provRows.Err(); err != nil {
+		provRows.Close()
+		return nil, err
+	}
+	provRows.Close()
+	return result, nil
 }
 
 // LowStock فقط کالاهایی را برمی‌گرداند که به حداقل موجودی رسیده‌اند.
@@ -461,9 +580,10 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	today := time.Now().In(time.Local)
 	limit := today.AddDate(0, 0, days).Format("2006-01-02")
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.id, p.sku, p.name, p.expiry_date,
+		`SELECT p.id, p.sku, p.name, p.expiry_date, p.cost_method,
 		        COALESCE((SELECT SUM(sb.quantity_balance) FROM stock_balances sb WHERE sb.product_id = p.id), 0),
-		        COALESCE((SELECT SUM(cl.remaining_value) FROM cost_layers cl
+		        COALESCE((SELECT SUM(mav.value_total) FROM valuation_averages mav WHERE mav.product_id = p.id), 0),
+		        COALESCE((SELECT SUM(cl.remaining_value) FROM valuation_layers cl
 		                   WHERE cl.product_id = p.id AND cl.is_active = 1), 0)
 		   FROM products p
 		  WHERE p.expiry_date IS NOT NULL AND p.expiry_date <> ''
@@ -478,9 +598,18 @@ func (s *Service) ExpiringSoon(ctx context.Context, days int) ([]ExpiringRow, er
 	out := []ExpiringRow{}
 	for rows.Next() {
 		var r ExpiringRow
-		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate,
-			&r.Quantity, &r.StockValue); err != nil {
+		var method string
+		var avgValue, fifoValue int64
+		if err := rows.Scan(&r.ProductID, &r.SKU, &r.Name, &r.ExpiryDate, &method,
+			&r.Quantity, &avgValue, &fifoValue); err != nil {
 			return nil, fmt.Errorf("cannot scan expiring product: %w", err)
+		}
+		// ارزش موجودی بر اساس روش بهای تمام‌شدهٔ کالا: میانگین موزون در
+		// valuation_averages و FIFO در valuation_layers نگه داشته می‌شود.
+		if method == "fifo" {
+			r.StockValue = fifoValue
+		} else {
+			r.StockValue = avgValue
 		}
 		if r.Quantity <= 0 {
 			continue
@@ -647,7 +776,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		   LEFT JOIN (
 		        SELECT si.product_id,
 		               SUM(si.quantity_base) AS qty,
-		               SUM(si.line_total) AS revenue,
+		               SUM(si.line_total - COALESCE(si.line_tax, 0)) AS revenue,
 		               SUM(COALESCE(si.cost_amount, 0)) AS cost
 		          FROM sale_items si
 		          JOIN sales s ON s.id = si.sale_id
@@ -658,7 +787,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		   LEFT JOIN (
 		        SELECT sri.product_id,
 		               SUM(sri.return_quantity) AS qty,
-		               SUM(sri.return_amount) AS amount,
+		               SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS amount,
 		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
 		          FROM sales_return_items sri
 		          JOIN sales_returns sr ON sr.id = sri.sales_return_id
@@ -670,7 +799,7 @@ func (s *Service) SalesByProduct(ctx context.Context, from, to string) ([]Produc
 		        SELECT product_id,
 		               SUM(CASE WHEN status IN ('pending','partial') THEN 1 ELSE 0 END) AS pending,
 		               SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) AS settled
-		          FROM negative_stock_shortfalls
+		          FROM valuation_shortfalls
 		         GROUP BY product_id
 		   ) sh ON sh.product_id = p.id
 		  WHERE sold.product_id IS NOT NULL OR ret.product_id IS NOT NULL
@@ -1027,7 +1156,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT COALESCE(c.id, ''), COALESCE(c.name, 'بدون دسته'),
 		        COALESCE(SUM(si.quantity_base), 0) - COALESCE(SUM(ret.qty), 0),
-		        COALESCE(SUM(si.line_total), 0) - COALESCE(SUM(ret.amount), 0),
+		        COALESCE(SUM(si.line_total - COALESCE(si.line_tax, 0)), 0) - COALESCE(SUM(ret.amount), 0),
 		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0) - COALESCE(SUM(ret.cost), 0)
 		   FROM sale_items si
 		   JOIN sales s ON s.id = si.sale_id
@@ -1036,7 +1165,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 		   LEFT JOIN (
 		        SELECT sri.original_sale_item_id AS sale_item_id,
 		               SUM(sri.return_quantity) AS qty,
-		               SUM(sri.return_amount) AS amount,
+		               SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS amount,
 		               SUM(COALESCE(sri.recovered_cost, 0)) AS cost
 		          FROM sales_return_items sri
 		          JOIN sales_returns sr ON sr.id = sri.sales_return_id
@@ -1047,7 +1176,7 @@ func (s *Service) ProfitByCategory(ctx context.Context, from, to string) ([]Cate
 		  WHERE s.document_status = 'posted'
 		    AND s.financial_date >= ? AND s.financial_date <= ?
 		  GROUP BY COALESCE(c.id, ''), COALESCE(c.name, 'بدون دسته')
-		  ORDER BY (COALESCE(SUM(si.line_total), 0) - COALESCE(SUM(ret.amount), 0)) DESC`,
+		  ORDER BY (COALESCE(SUM(si.line_total - COALESCE(si.line_tax, 0)), 0) - COALESCE(SUM(ret.amount), 0)) DESC`,
 		from, to, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("cannot build category profit report: %w", err)
@@ -1084,17 +1213,37 @@ type MonthRow struct {
 // MonthlySales فروش و سود را بر اساس ماه شمسی گروه‌بندی می‌کند.
 func (s *Service) MonthlySales(ctx context.Context, from, to string) ([]MonthRow, error) {
 	from, to = normalizeRange(from, to)
+	// فروش و برگشت هر دو در فعالیت روزانه جمع می‌شوند تا درآمد خالص و بهای
+	// خالص با صورت سود و زیان و گزارش کالا هم‌خوان باشد (پیش‌تر برگشت‌ها
+	// نادیده گرفته می‌شد و سود ماه بیش از واقع نمایش داده می‌شد).
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.financial_date,
-		        COUNT(DISTINCT s.id),
-		        COALESCE(SUM(si.line_total), 0),
-		        COALESCE(SUM(COALESCE(si.cost_amount, 0)), 0)
-		   FROM sales s
-		   JOIN sale_items si ON si.sale_id = s.id
-		  WHERE s.document_status = 'posted'
-		    AND s.financial_date >= ? AND s.financial_date <= ?
-		  GROUP BY s.financial_date
-		  ORDER BY s.financial_date`, from, to)
+		`SELECT activity.financial_date,
+		        SUM(activity.sale_count),
+		        SUM(activity.revenue),
+		        SUM(activity.cogs)
+		   FROM (
+		        SELECT s.financial_date,
+		               COUNT(DISTINCT s.id) AS sale_count,
+		               SUM(si.line_total - COALESCE(si.line_tax, 0)) AS revenue,
+		               SUM(COALESCE(si.cost_amount, 0)) AS cogs
+		          FROM sales s
+		          JOIN sale_items si ON si.sale_id = s.id
+		         WHERE s.document_status = 'posted'
+		           AND s.financial_date >= ? AND s.financial_date <= ?
+		         GROUP BY s.financial_date
+		        UNION ALL
+		        SELECT sr.financial_date,
+		               0 AS sale_count,
+		               -SUM(sri.return_amount - COALESCE(sri.return_tax, 0)) AS revenue,
+		               -SUM(COALESCE(sri.recovered_cost, 0)) AS cogs
+		          FROM sales_returns sr
+		          JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+		         WHERE sr.document_status = 'posted'
+		           AND sr.financial_date >= ? AND sr.financial_date <= ?
+		         GROUP BY sr.financial_date
+		   ) activity
+		  GROUP BY activity.financial_date
+		  ORDER BY activity.financial_date`, from, to, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("cannot query monthly sales: %w", err)
 	}

@@ -80,7 +80,7 @@ func TestPnLSubtractsOperatingExpenses(t *testing.T) {
 	customerID := testsupport.CreateCustomer(t, db, "مشتری")
 
 	if _, err := cash.New(db).Receive(ctx, cash.Request{
-		CashAccountID: "cash-main", ContactID: customerID, Amount: 500000,
+		CashAccountID: "cash-main", ContactID: customerID, Amount: 1500000,
 		FinancialDate: testsupport.FinancialDate,
 	}); err != nil {
 		t.Fatalf("cannot receive cash: %v", err)

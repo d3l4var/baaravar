@@ -90,7 +90,11 @@ func EnsureYearPeriod(ctx context.Context, db *sql.DB, today string) (Period, er
 	if err != nil {
 		return Period{}, err
 	}
-	end, err := jalali.ToGregorian(jy, 12, 29)
+	endDay := 29
+	if jalali.IsLeapYear(jy) {
+		endDay = 30
+	}
+	end, err := jalali.ToGregorian(jy, 12, endDay)
 	if err != nil {
 		return Period{}, err
 	}

@@ -71,12 +71,12 @@ func (s *Service) Close(ctx context.Context, periodID, reason, user string) (Clo
 	// کنترل ۱: ارزش‌گذاری‌های معلق
 	var pendingShortfalls, pendingValuations int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM negative_stock_shortfalls WHERE status IN ('pending', 'partial')`).
+		`SELECT COUNT(*) FROM valuation_shortfalls WHERE status IN ('pending', 'partial')`).
 		Scan(&pendingShortfalls); err != nil {
 		return CloseResult{}, fmt.Errorf("cannot count pending shortfalls: %w", err)
 	}
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM pending_valuations WHERE status = 'pending'`).
+		`SELECT COUNT(*) FROM valuation_pending WHERE status = 'pending'`).
 		Scan(&pendingValuations); err != nil {
 		return CloseResult{}, fmt.Errorf("cannot count pending valuations: %w", err)
 	}

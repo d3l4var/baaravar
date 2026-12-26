@@ -5,6 +5,7 @@
 package sqlite
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -34,8 +35,11 @@ func (c *Connector) Connect() (*sql.DB, error) {
 	// اطمینان از وجود پوشه داده
 	dir := filepath.Dir(c.dbPath)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, fmt.Errorf("cannot create data directory: %w", err)
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			return nil, fmt.Errorf("cannot restrict data directory permissions: %w", err)
 		}
 	}
 
@@ -61,6 +65,17 @@ func (c *Connector) Connect() (*sql.DB, error) {
 		if _, err := db.Exec(pragma); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("failed to set %s: %w", pragma, err)
+		}
+	}
+
+	// Restrict the database and any WAL sidecars. The private parent directory
+	// also protects sidecars created later during the process lifetime.
+	for _, path := range []string{c.dbPath, c.dbPath + "-wal", c.dbPath + "-shm"} {
+		if _, err := os.Stat(path); err == nil {
+			if err := os.Chmod(path, 0600); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("cannot restrict database file permissions: %w", err)
+			}
 		}
 	}
 
@@ -152,7 +167,44 @@ func (m *Migrator) Up() error {
 		return err
 	}
 
-	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند
+	// Fail closed if the applied ledger references a migration that is no
+	// longer present, or if a version has been reused under a different name.
+	// Silently ignoring either case can make an incomplete schema look current.
+	filesByVersion := make(map[int]migrationFile, len(files))
+	for _, file := range files {
+		filesByVersion[file.Version] = file
+	}
+	for version, info := range applied {
+		file, ok := filesByVersion[version]
+		if !ok {
+			return fmt.Errorf("applied migration %04d (%s) is missing from migration directory", version, info.Name)
+		}
+		if info.Name != file.Name {
+			return fmt.Errorf("applied migration %04d name mismatch: ledger has %q, file has %q", version, info.Name, file.Name)
+		}
+	}
+
+	// Never apply a newly introduced lower version after a higher version has
+	// already been recorded. That would make the schema history non-monotonic
+	// (for example, adding 0051 after a database has already applied 0065).
+	for _, file := range files {
+		if _, ok := applied[file.Version]; ok {
+			continue
+		}
+		firstLaterApplied := 0
+		for version := range applied {
+			if version > file.Version && (firstLaterApplied == 0 || version < firstLaterApplied) {
+				firstLaterApplied = version
+			}
+		}
+		if firstLaterApplied != 0 {
+			return fmt.Errorf(
+				"unapplied migration %04d (%s) precedes already applied migration %04d; restore a pre-%04d database or provide an explicit reviewed migration plan",
+				file.Version, file.Name, firstLaterApplied, firstLaterApplied)
+		}
+	}
+
+	// کنترل تغییرناپذیری: Migration اجراشده نباید بعد از اجرا تغییر کند.
 	for _, file := range files {
 		if info, ok := applied[file.Version]; ok {
 			if !checksumMatches(info.Checksum, file.Content) {
@@ -160,7 +212,7 @@ func (m *Migrator) Up() error {
 					"migration %04d (%s) changed after it was applied: checksum mismatch (stored %s, actual %s)",
 					file.Version, file.Name, info.Checksum, checksumOf(file.Content))
 			}
-			// ارتقای checksum قدیمی به SHA-256 پس از تأیید صحت
+			// ارتقای checksum قدیمی به SHA-256 پس از تأیید صحت.
 			if !strings.HasPrefix(info.Checksum, checksumPrefix) {
 				if _, err := m.db.Exec(
 					`UPDATE schema_migrations SET checksum = ? WHERE version = ?`,
@@ -245,15 +297,21 @@ func (m *Migrator) readMigrationFiles() ([]migrationFile, error) {
 		}
 
 		name := entry.Name()
-		// استخراج شماره نسخه از نام فایل (مثلاً 0001_name.sql → 1)
+		// Every SQL migration must have an explicit numeric version and name.
+		// Ignoring a malformed file can silently omit schema changes.
 		parts := strings.SplitN(name, "_", 2)
-		if len(parts) < 2 {
-			continue
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+			return nil, fmt.Errorf("invalid migration filename %q: expected NNNN_name.sql", name)
 		}
 
 		version, err := strconv.Atoi(parts[0])
-		if err != nil {
-			continue
+		if err != nil || version <= 0 {
+			return nil, fmt.Errorf("invalid migration version in filename %q", name)
+		}
+		for _, existing := range files {
+			if existing.Version == version {
+				return nil, fmt.Errorf("duplicate migration version %04d: %s and %s", version, existing.Name, name)
+			}
 		}
 
 		// خواندن محتوای فایل
@@ -352,6 +410,12 @@ func (m *Migrator) executeMigration(file migrationFile) error {
 // فقط برای Migrationهایی که به PRAGMA در سطح اتصال نیاز دارند استفاده می‌شود
 // (مثلاً PRAGMA foreign_keys=OFF برای بازسازی جدول در SQLite).
 func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
+	// SQLite requires foreign_keys=OFF to be set outside a transaction for
+	// table rebuilds. Keep that pragma outside, but execute the rebuild and
+	// migration ledger insert atomically on the same pinned connection.
+	if strings.Contains(strings.ToLower(file.Content), "pragma foreign_keys = off") {
+		return m.executeForeignKeyRebuild(file)
+	}
 	if _, err := m.db.Exec(file.Content); err != nil {
 		return fmt.Errorf("SQL execution failed (no-transaction migration): %w", err)
 	}
@@ -361,6 +425,76 @@ func (m *Migrator) executeWithoutTransaction(file migrationFile) error {
 		file.Version, file.Name, currentTimestamp(), checksum,
 	); err != nil {
 		return fmt.Errorf("cannot record migration: %w", err)
+	}
+	return nil
+}
+
+func (m *Migrator) executeForeignKeyRebuild(file migrationFile) error {
+	ctx := context.Background()
+	conn, err := m.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot pin SQLite connection for table rebuild: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("cannot disable foreign keys for table rebuild: %w", err)
+	}
+	reenable := func() error {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+			return fmt.Errorf("cannot re-enable foreign keys after table rebuild: %w", err)
+		}
+		var enabled int
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enabled); err != nil {
+			return fmt.Errorf("cannot verify foreign-key enforcement: %w", err)
+		}
+		if enabled != 1 {
+			return fmt.Errorf("foreign-key enforcement remained disabled after table rebuild")
+		}
+		return nil
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = reenable()
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin atomic table rebuild: %w", err)
+	}
+	body := strings.Split(file.Content, "\n")
+	filtered := make([]string, 0, len(body))
+	for _, line := range body {
+		trimmed := strings.ToLower(strings.TrimSpace(line))
+		switch trimmed {
+		case "pragma foreign_keys = off;", "pragma foreign_keys = on;",
+			"begin;", "begin transaction;", "begin immediate;", "commit;", "end;":
+			// The runner owns the transaction boundary. Strip legacy inline
+			// transaction statements while preserving the migration body.
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if _, err := tx.ExecContext(ctx, strings.Join(filtered, "\n")); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("atomic table rebuild failed: %w", err)
+	}
+	checksum := checksumOf(file.Content)
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)",
+		file.Version, file.Name, currentTimestamp(), checksum,
+	); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("cannot record atomic table rebuild: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit atomic table rebuild: %w", err)
+	}
+	committed = true
+	if err := reenable(); err != nil {
+		return err
 	}
 	return nil
 }

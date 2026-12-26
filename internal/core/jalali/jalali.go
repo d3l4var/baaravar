@@ -140,6 +140,13 @@ func MonthLabel(iso string) (string, error) {
 	return fmt.Sprintf("%s %d", names[m-1], y), nil
 }
 
+// IsLeapYear reports whether the Jalali year contains 30 Esfand.
+// در jalaali-js سال کبیسه یعنی leap == 0 (نه 1؛ ۱ فقط تنظیم march سال بعد است).
+func IsLeapYear(jy int) bool {
+	result, err := jalCal(jy)
+	return err == nil && result.leap == 0
+}
+
 // ToGregorian اجزای جلالی را به تاریخ میلادی YYYY-MM-DD تبدیل می‌کند.
 func ToGregorian(jy, jm, jd int) (string, error) {
 	if jm < 1 || jm > 12 || jd < 1 || jd > 31 {
@@ -148,6 +155,17 @@ func ToGregorian(jy, jm, jd int) (string, error) {
 	r, err := jalCal(jy)
 	if err != nil {
 		return "", err
+	}
+	maxDay := 30
+	if jm <= 6 {
+		maxDay = 31
+	} else if jm == 12 && r.leap == 0 {
+		maxDay = 30
+	} else if jm == 12 {
+		maxDay = 29
+	}
+	if jd > maxDay {
+		return "", fmt.Errorf("jalali: invalid jalali date %d/%d/%d", jy, jm, jd)
 	}
 	jdn := g2d(r.gy, 3, r.march) + (jm-1)*31 - div(jm, 7)*(jm-7) + jd - 1
 	gy, gm, gd := d2g(jdn)

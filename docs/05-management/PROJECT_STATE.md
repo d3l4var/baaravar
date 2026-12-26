@@ -10,6 +10,56 @@
 
 ---
 
+## وضعیت شاخهٔ اصلاحات بحرانی (۲۰۲۶-۱۲-۲۴)
+
+این بخش وضعیت شاخهٔ Draft با نام fix/critical-integrity-remediation را ثبت می‌کند؛
+اطلاعات نسخهٔ v0.5.0 پایین‌تر، snapshot تاریخی نسخهٔ منتشرشده است و نباید با وضعیت این شاخه
+یا main اشتباه گرفته شود.
+
+| شاخص | وضعیت شاخهٔ اصلاحات |
+|------|----------------------|
+| مبنا | main در 33268873؛ main در این کار دست‌نخورده مانده است |
+| Migrationها | ۷۰ فایل SQL در شاخه؛ آخرین شناسهٔ فایل 0074 است، اما شماره‌ها پیوسته نیستند |
+| Migrationهای 0051–0054 | پورت P0-0046..0049 (ایندکس‌های عملکردی، denormalize خطوط دفتر کل، ایندکس‌های پوشا، ایندکس قیمت واحد)؛ موتور حسابداری `financial_date`/`source_event_type` را روی خطوط دفتر کل می‌نویسد |
+| Migration 0060 | پورت P0-0057: سند اصلاحی دستی (`journal.adjustment`، سند مبدأ `journal_entry`)؛ سرویس `internal/journal` با idempotency، محدودیت حساب‌های زیردفتر و audit؛ API و پنل گزارش‌ها |
+| Migration 0057 | پورت P0-0056: تنظیم `ui/currency_display` (ریال/تومان)؛ نمایش مبالغ در UI با `rial()` و `setCurrencyDisplay`؛ استثنای فهرست‌شده در `editableSystemKeys` با اعتبارسنجی rial/toman |
+| Migration 0056 | پورت P0-0055: ستون `products.reorder_point`؛ آستانهٔ مؤثر هشدار/پیشنهاد = نقطهٔ سفارش (اگر >۰) وگرنه `min_stock`؛ سرویس محصول/گزارش/API و فیلد UI محصولات |
+| Migration 0055 | پورت P0-0052 + بخشی از P0-0051: ستون `purchase_return_items.return_tax`، تابع SQLite `baravar_mul_div_floor` در آداپتور، بازسازی دقیق مالیات برگشت خرید و فروش؛ `purchasing.Return` سهم مالیات هر قلم را ذخیره می‌کند |
+| Migration 0073 | انبارگردانی مکان‌محور (ADR-005 قلم ۶): `stocktake_items` با کلید `(stocktake_id, product_id, stock_location_id)`؛ عکس فوری/شمارش/مغایرت هر مکان جداست؛ `costing.WriteOff` خروج قرنطینه را مجاز می‌کند (ارزش همان مکان → ۵۴۰۱) و `stockadj` هر تعدیل در `loc-waste` را رد می‌کند |
+| Migration 0072 | نوع رویداد `stock.transferred` برای سند انتقال بین مکان‌ها (بدون سند حسابداری؛ ۱۳۰۱ بی‌تغییر) |
+| Migration 0071 | فاز ۲ ADR-005: ستون‌های برگشت (`returned_quantity`، `waste_returned_quantity`، `settled_returned_quantity`) در `valuation_shortfalls`؛ موتور costing از این پس فقط `valuation_*` مکان‌محور را می‌خواند/می‌نویسد |
+| Migration 0070 | فاز ۱ ADR-005: جدول‌های `valuation_layers/allocations/averages/shortfalls/settlements/pending/revaluations` مکان‌دار + `location_valuation_migration_report`؛ پرکردن با `costing.BackfillLocationValuation` و `scripts/backfill-location-valuation` |
+| Migration 0069 | کلید idempotency سطح ایجاد فاکتور خرید (`purchases.create_idempotency_key/create_request_hash`) — replay اتمیک خرید (یافتهٔ ۰۴/۲۳) |
+| Migrationهای 0045–0048 | شناسه نصب، snapshot شریک، مرز شمارش انبارگردانی و انتخاب حساب فروش |
+| Migration 0049 | پورت P0-0050: مالیات برگشت فروش (`sales_return_items.return_tax`) و درآمد بدون مالیات در گزارش‌های سود کالا/دسته/ماهانه |
+| Migration 0050 | پورت P0-0053: سهم هزینهٔ جانبی در برگشت خرید (`purchase_return_items.landed_cost_reversed`) |
+| Migrationهای 0058–0059 | پورت P0-0058/0059: برگشت کسری موجودی (`returned_quantity`، `waste_returned_quantity`، `settled_returned_quantity`) و بازسازی `pending_valuations` با `shortfall_id`/`resolved_quantity`/`cancelled` |
+| Migrationهای 0051–0057 و 0060–0064 | بازهٔ باقی‌ماندهٔ رزرو‌شده برای بقیهٔ port امن migrationهای شاخهٔ P0 (P0-0045 و P0-0054 جایگزین‌شده‌اند: 0067 و 0068؛ 0069 افزودهٔ همین شاخه برای idempotency خرید است) |
+| Migrationهای 0065–0068 | retention و fingerprint snapshot شریک، تخصیص چک و طبقه‌بندی ۶۰۰۱ به‌عنوان هزینه؛ Draft و غیرقابل انتشار مستقل |
+| Pull Request | #11 باز و Draft؛ بدون Merge یا Release |
+| CI | run `51719237828` روی HEAD `dfb0ad8`: Go vet/gofmt، UI E2E، Desktop/Xvfb، Linux package و Gitleaks موفق؛ Race Detector در آخرین بررسی در حال اجرا بود؛ هنوز CI کامل سبز اعلام نمی‌شود |
+| دروازهٔ تطبیق — ماتریس دو روش | همهٔ سناریوهای R01–R25 و آزمون مالیات برگشت خرید تحت هر دو روش (میانگین موزون و FIFO) اجرا می‌شوند (`reconcileMethods` در `tests/reconcile/methods_test.go`)؛ R22 اعداد مخصوص هر روش را می‌سنجد (FIFO: ۳۲۰ با برگشت ۲۱۳+۱۰۷؛ میانگین: ۳۳۰ با برگشت ۲۲۰+۱۱۰) |
+| دروازهٔ تطبیق — توالی تصادفی بلند | R26: ۶۰ گام قطعی مکان‌محور در هر روش (خرید با/بدون هزینهٔ جانبی، فروش نسیه، برگشت با سه کیفیت، برگشت خرید، دریافت وجه، انتقال main↔quarantine، خسارت) با `AssertInvariants` پس از هر گام و تطبیق ۱۳۰۱ با جمع ارزش مکان‌ها در پایان |
+| دروازهٔ تطبیق — باقی‌مانده | انبارگردانی مکان‌محور و backfill با سابقهٔ قرنطینه کامل شد (`TestLocationScopedStocktake`، `TestStockAdjustmentLocationPolicy`، `TestLocationBackfillWithQuarantineHistory`)؛ R-12 با بنچمارک ۱۰k کالا/۵۰k سند روی میزبان ۴GB ثبت شد؛ سناریوی پذیرش ۱۰۰۰ کالا اضافه شد (`TestAcceptance1000Products`)؛ باقی‌ماندهٔ واقعی: پذیرش فیزیکی (restore، بارکدخوان، ویندوز واقعی) |
+| مرز ماژولی H6/B5 | `costing.CostMethodProvider` تعریف شد؛ `products.NewCostMethodProvider(db)` پیاده‌سازی می‌کند و sales/purchasing/stockadj/stocktransfer و `cmd/baravar` آن را با `costing.NewWithProvider` تزریق می‌کنند؛ `costing.New(db)` فقط fallback آزمون‌ها/ابزارهاست؛ آزمون `TestCOST007CostMethodProviderInjection` |
+| ابزار مقیاس R-12 | `scripts/benchmark` — ساخت پایگاه تازه، Migration، ۱۰٬۰۰۰ کالا و ۵۰٬۰۰۰ سند واقعی (۱۰٬۰۰۰ خرید + ۴۰٬۰۰۰ فروش نقدی) با آمار زمان ثبت (میانگین/p50/p95/بیشینه)، گزارش موجودی، حجم پایگاه و حافظه |
+| پوشش واحد هسته | `internal/accounting` از ۵۴٫۷٪ به **۸۹٫۶٪** (آزمون‌های ACC-010..014: PostLines، resolvePeriod، منابع مبلغ، Override، بُعد، مبلغ منفی، asOf) و `internal/api` از ۵۵٫۹٪ به **۷۲٫۹٪** (۹ آزمون مسیرهای محصول/انبارگردانی/انتقال/سند اصلاحی/دوره/چک/صندوق/طرف‌حساب/گزارش‌ها/پیش‌نویس) |
+| رفع نقص PostLines | سند بدون خط از مسیر `PostLines` دیگر ثبت نمی‌شود (قبلاً ۰=۰ کنترل توازن را رد می‌کرد و سند خالی قطعی می‌ساخت)؛ محافظ مثل `Post` اضافه شد + آزمون ACC-011 |
+| سناریوی پذیرش ۱۰۰۰ کالا | `TestAcceptance1000Products` (`tests/reconcile/acceptance_1000_test.go`): ۱۰۰۰ کالا (نیمی میانگین موزون، نیمی FIFO)، یک خرید ۱۰۰۰ قلمی، ۱۰ فروش ۱۰۰ قلمی؛ تطبیق تراز دفتر با اعداد مرجع مستقل (خرید ۱۲٬۴۹۵٬۰۰۰؛ تراز ۱۷٬۸۶۹٬۲۵۰؛ موجودی ۱۰٬۶۲۰٬۷۵۰؛ ۱۳۰۱ = ارزش انبار) و `AssertInvariants` |
+| ADRهای پیشنهادی باز | ADR-011 انطباق سامانهٔ مؤدیان/صورت‌حساب الکترونیکی (گزینه‌ها + فاز ۰ تحقیق) و ADR-012 رمزنگاری در حال سکون (سه گزینه، پیشنهاد گزینهٔ ب) — هر دو «پیشنهادی، در انتظار تصمیم مالک»؛ ریسک R-18 ثبت شد |
+| مغایرت‌گیری بانکی | پورت `internal/reconcile` از شاخهٔ P0: تطبیق ردیف‌های صورت‌حساب با تراکنش‌های دفتر (دقیق تاریخ+مبلغ، سپس مبلغ با نزدیک‌ترین تاریخ)، مانده دفتری as-of، اقلام فقط‌صورت‌حساب/فقط‌دفتر، اختلاف مانده پایان؛ `POST /api/cash/accounts/{id}/reconcile`؛ پنل UI در صفحهٔ صندوق/بانک؛ آزمون‌های سرویس/API/Playwright |
+| پوشش ماژول‌های گزارش/طرف‌حساب/کالا | `reporting` ۳۴٫۵٪→۷۸٫۴٪، `contacts` ۲۳٫۱٪→۷۹٫۸٪، `products` ۲۹٫۳٪→۸۰٫۷٪؛ دو نقص واقعی گزارش‌ها رفع شد: `ExpiringSoon` ارزش کالاهای میانگین موزون را صفر می‌داد و `MonthlySales` برگشت از فروش را از درآمد/بها کسر نمی‌کرد |
+| تخفیف کل فاکتور | پورت بخش باقی‌ماندهٔ P0-0051 → Migration 0074: `sales/purchases.invoice_discount_total`، `invoice_discount_allocated`، `tax_input`، `tax_rate_bp`؛ `money.AllocateProportionally` (توزیع نسبتی با جمع تجمعی و باقی‌مانده روی آخرین قلم) و `money.AdjustExplicitTax` (کاهش مالیات صریح متناسب با تخفیف)؛ اعمال پیش از مالیات در sales/purchasing؛ API `invoiceDiscountTotal`؛ UI فروش/خرید (تخفیف کل + نمایش مالیات خرید)؛ آزمون‌های sales/purchasing/API/upgrade(0074)/Playwright. **پورت P0 کامل شد.** |
+| ایدِمپوتنسی درخواست (R23) | هدر `Idempotency-Key` روی همهٔ POSTهای اثرگذار مالی الزامی شد (دریافت، پرداخت، انتقال، تسویه کارت‌خوان، تعدیل مانده، هزینه، تعدیل انبار، انتقال بین مکان‌ها، ثبت چک، برگشت فروش، برگشت خرید)؛ هر سرویس کلید عملیات + هش محتوای پایدار را در همان تراکنش با `operation_idempotency` ثبت می‌کند: تکرار همان کلید = بازپخش نتیجهٔ ذخیره‌شده، همان کلید با محتوای متفاوت = ۴۰۹؛ رابط کاربری کلید درخواست‌های تأییدنشده را برای تلاش مجدد نگه می‌دارد. آزمون‌ها: `internal/cash/idempotency_test.go` (CASH-090..094)، `internal/expenses/service_test.go` (EXP-001..003)، `internal/api/idempotency_test.go` (API-090/091)، `TestScenarioR23BalanceAffectingRetries` (`tests/reconcile/idempotency_test.go`) |
+| پذیرش | تست سخت‌افزار واقعی، بارکدخوان، restore پس از قطع برق و آزمون روی ویندوز واقعی باقی است |
+
+**گیت مهاجرت:** چون migration runner فایل‌های معوق را بر اساس شماره مرتب می‌کند، فایل‌های 0065–0068
+نباید پیش از تکمیل و port بازهٔ 0049–0064 روی دیتابیس عملیاتی اجرا شوند. پیش از انتشار باید ترتیب
+نهایی، checksumها و upgrade از تمام نسخه‌های پشتیبانی‌شده روی کپی دیتابیس آزموده شوند.
+منبع جزئیات و وضعیت ۲۱ یافته: CRITICAL_INTEGRITY_REMEDIATION_PLAN.md.
+
+---
+
 ## ۰. وضعیت واقعی نسخهٔ جاری (v0.5.0)
 
 | شاخص | مقدار واقعی |

@@ -187,11 +187,13 @@ func (e *Engine) insertEntry(ctx context.Context, tx *sql.Tx, meta entryMeta, li
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO journal_lines
 			 (id, journal_entry_id, line_order, account_id, account_code, debit, credit,
-			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  description, dimension_type, dimension_ref_id, source_document_id, source_document_type,
+			  created_at, financial_date, source_event_type)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ids.New("jl"), entryID, l.order, l.accountID, l.accountCode, l.debit, l.credit,
 			desc, nullString(l.dimensionType), nullString(l.dimensionRefID),
 			nullString(meta.SourceDocumentID), nullString(meta.SourceDocumentType), now,
+			meta.FinancialDate, meta.EventType,
 		); err != nil {
 			return "", fmt.Errorf("cannot insert journal line: %w", err)
 		}
@@ -224,6 +226,12 @@ func (e *Engine) PostLines(ctx context.Context, tx *sql.Tx, req PostLinesRequest
 	}
 	if req.FinancialDate == "" {
 		return "", domainerrors.New(domainerrors.CodeValidationFailed, "تاریخ مالی الزامی است")
+	}
+	// سند بدون خط نباید ثبت شود: ۰=۰ کنترل توازن را رد می‌کند و سند خالی
+	// قطعی می‌سازد (Post این محافظ را دارد؛ PostLines هم باید داشته باشد).
+	if len(req.Lines) == 0 {
+		return "", domainerrors.New(domainerrors.CodeValidationFailed,
+			"سند بدون خط قابل ثبت نیست")
 	}
 	period, err := e.resolvePeriod(ctx, tx, PostRequest{
 		PeriodID: req.PeriodID, FinancialDate: req.FinancialDate,

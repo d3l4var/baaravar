@@ -274,7 +274,9 @@ func TestPostPurchaseDraftAppliesEffects(t *testing.T) {
 }
 
 // PURD-003: قطعی‌سازی دوباره پیش‌نویس خرید باید رد شود
-func TestPostPurchaseDraftTwiceRejected(t *testing.T) {
+// PURD-003 (به‌روزشده، یافتهٔ ۰۴): قطعی‌سازی دوبارهٔ همان پیش‌نویس خرید اثر تکراری
+// ندارد و همان نتیجهٔ قبلی را برمی‌گرداند (replay اتمیک).
+func TestPostPurchaseDraftTwiceReplaysResult(t *testing.T) {
 	db := testsupport.OpenDB(t)
 	productID := testsupport.CreateProduct(t, db, "SKU-PD3", "کالا", costing.MethodMovingAverage)
 	supplierID := testsupport.CreateSupplier(t, db, "تأمین‌کننده")
@@ -288,11 +290,16 @@ func TestPostPurchaseDraftTwiceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot create draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), purchaseID); err != nil {
+	first, err := svc.PostDraft(context.Background(), purchaseID)
+	if err != nil {
 		t.Fatalf("cannot post draft: %v", err)
 	}
-	if _, err := svc.PostDraft(context.Background(), purchaseID); err == nil {
-		t.Fatal("expected conflict on second post")
+	second, err := svc.PostDraft(context.Background(), purchaseID)
+	if err != nil {
+		t.Fatalf("replay of posted purchase must return the prior result, got %v", err)
+	}
+	if second.EventID != first.EventID || second.DocumentNo != first.DocumentNo {
+		t.Fatalf("replay returned %s/%s, want %s/%s", second.EventID, second.DocumentNo, first.EventID, first.DocumentNo)
 	}
 	if got := stockOf(t, db, productID); got != 2 {
 		t.Fatalf("stock must change once (2), got %d", got)

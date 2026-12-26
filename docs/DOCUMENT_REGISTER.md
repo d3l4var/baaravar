@@ -74,6 +74,8 @@
 | ADR-006 | مبلغ INTEGER ریال | 1.0 | تأییدشده | docs/05-management/adr/ADR-006-integer-money-rial.md |
 | ADR-007 | رویداد محور و Idempotency | 1.0 | تأییدشده | docs/05-management/adr/ADR-007-event-driven-idempotency.md |
 | ADR-009 | شناسهٔ نصب (Installation Identity) | 0.1 | پذیرفته‌شده برای اجرا (PR #7) | docs/05-management/adr/ADR-009-installation-identity.md |
+| ADR-011 | انطباق سامانهٔ مؤدیان و صورت‌حساب الکترونیکی | 0.1 | پیشنهادی — در انتظار تصمیم مالک | docs/05-management/adr/ADR-011-tax-authority-compliance.md |
+| ADR-012 | رمزنگاری دادهٔ در حال سکون | 0.1 | پیشنهادی — در انتظار تصمیم مالک | docs/05-management/adr/ADR-012-encryption-at-rest.md |
 
 ---
 

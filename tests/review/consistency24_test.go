@@ -163,7 +163,8 @@ func TestContactBalanceIncludesCustomerCredit(t *testing.T) {
 		Scan(&saleItemID); err != nil {
 		t.Fatalf("cannot read sale item: %v", err)
 	}
-	// مشتری بدهی را تسویه می‌کند تا برگشت، بستانکاری بسازد
+	// مشتری بخشی از بدهی را تسویه می‌کند (۳۰٬۰۰۰ باقی می‌ماند) تا برگشت،
+	// بستانکاری مشتری بسازد: ۳۰٬۰۰۰ به مطالبه اعمال و ۱۰٬۰۰۰ بستانکاری می‌شود.
 	var recvID string
 	var recvBalance int64
 	if err := db.QueryRow(
@@ -172,13 +173,13 @@ func TestContactBalanceIncludesCustomerCredit(t *testing.T) {
 		t.Fatalf("cannot read receivable: %v", err)
 	}
 	if _, err := cash.New(db).Receive(ctx, cash.Request{
-		CashAccountID: "cash-main", ContactID: customerID, Amount: recvBalance,
-		FinancialDate: testsupport.FinancialDate, Description: "تسویه بدهی",
-		Allocations: []cash.Allocation{{ReceivableID: recvID, Amount: recvBalance}},
+		CashAccountID: "cash-main", ContactID: customerID, Amount: 10000,
+		FinancialDate: testsupport.FinancialDate, Description: "پرداخت جزئی بدهی",
+		Allocations: []cash.Allocation{{ReceivableID: recvID, Amount: 10000}},
 	}); err != nil {
-		t.Fatalf("cannot settle receivable: %v", err)
+		t.Fatalf("cannot partially settle receivable: %v", err)
 	}
-	// برگشت کامل: ۴۰٬۰۰۰ بستانکاری
+	// برگشت کامل: ۳۰٬۰۰۰ تسویهٔ مطالبه + ۱۰٬۰۰۰ بستانکاری مشتری
 	if _, err := sales.New(db).Return(ctx, sales.ReturnRequest{
 		SaleID: sale.SaleID, FinancialDate: testsupport.FinancialDate,
 		Items: []sales.ReturnItem{{SaleItemID: saleItemID, Quantity: 2, QualityStatus: "sellable"}},
@@ -193,11 +194,11 @@ func TestContactBalanceIncludesCustomerCredit(t *testing.T) {
 	if bal.Receivable != 0 {
 		t.Fatalf("receivable must be settled, got %d", bal.Receivable)
 	}
-	if bal.Credit != 40000 {
-		t.Fatalf("customer credit must be 40000, got %d", bal.Credit)
+	if bal.Credit != 10000 {
+		t.Fatalf("customer credit must be 10000, got %d", bal.Credit)
 	}
-	if bal.Net != 40000 {
-		t.Fatalf("net must be +40000 (shop owes customer), got %d", bal.Net)
+	if bal.Net != 10000 {
+		t.Fatalf("net must be +10000 (shop owes customer), got %d", bal.Net)
 	}
 }
 

@@ -52,6 +52,7 @@ export default function Products() {
   const [barcode, setBarcode] = useState('')
   const [barcodeType, setBarcodeType] = useState('internal')
   const [minStock, setMinStock] = useState(0)
+  const [reorderPoint, setReorderPoint] = useState(0)
   const [expiry, setExpiry] = useState('')
   const [costMethod, setCostMethod] = useState('moving_average')
   // پنل جزئیات کالا (پس از کلیک روی کارت)
@@ -60,6 +61,7 @@ export default function Products() {
   const [editName, setEditName] = useState('')
   const [editCategory, setEditCategory] = useState('')
   const [editMin, setEditMin] = useState(0)
+  const [editReorder, setEditReorder] = useState(0)
   const [editExpiry, setEditExpiry] = useState('')
   const [editPrice, setEditPrice] = useState(0)
   const [cardex, setCardex] = useState<StockCardex | null>(null)
@@ -190,6 +192,7 @@ export default function Products() {
         baseUnitId: unitId,
         costMethod,
         minStock,
+        reorderPoint,
         expiryDate: expiry || undefined,
         salePrice: price,
         barcode: barcode.trim() || undefined,
@@ -258,6 +261,7 @@ export default function Products() {
       setEditName(d.name)
       setEditCategory(d.categoryId ?? '')
       setEditMin(d.minStock)
+      setEditReorder(d.reorderPoint ?? 0)
       setEditExpiry(d.expiryDate ?? '')
       setEditPrice(d.salePrice)
       setError(null)
@@ -275,6 +279,7 @@ export default function Products() {
         name: editName.trim(),
         categoryId: editCategory,
         minStock: editMin,
+        reorderPoint: editReorder,
         expiryDate: editExpiry,
       })
       // قیمت فقط اگر تغییر کرده باشد ثبت می‌شود تا تاریخچه شلوغ نشود
@@ -465,6 +470,15 @@ export default function Products() {
               />
             </label>
             <label className="inline-label">
+              <AmountInput
+                value={reorderPoint}
+                onChange={setReorderPoint}
+                max={9999}
+                placeholder="نقطهٔ سفارش"
+                ariaLabel="نقطهٔ سفارش"
+              />
+            </label>
+            <label className="inline-label">
               <select
                 aria-label="روش بهای تمام‌شده"
                 value={costMethod}
@@ -490,8 +504,10 @@ export default function Products() {
               <tr>
                 <th>کد</th>
                 <th>نام</th>
-                <th>موجودی</th>
-                <th>ارزش</th>
+                <th>قابل فروش</th>
+                <th>قرنطینه</th>
+                <th>اسقاط</th>
+                <th>ارزش کل</th>
                 <th>وضعیت</th>
               </tr>
             </thead>
@@ -501,6 +517,8 @@ export default function Products() {
                   <td>{r.sku}</td>
                   <td>{r.name}</td>
                   <td className={r.quantity < 0 ? 'bad' : undefined}>{r.quantity}</td>
+                  <td>{r.quarantineQuantity}</td>
+                  <td>{r.scrapQuantity}</td>
                   <td>{rial(r.value)}</td>
                   <td>
                     {r.belowMin ? (
@@ -753,9 +771,13 @@ export default function Products() {
             <div><span className="muted">دسته‌بندی</span><strong>{detail.categoryName || 'بدون دسته'}</strong></div>
             <div><span className="muted">واحد پایه</span><strong>{detail.unitName}</strong></div>
             <div><span className="muted">قیمت فروش</span><strong>{detail.salePrice > 0 ? rial(detail.salePrice) : 'بدون قیمت'}</strong></div>
-            <div><span className="muted">موجودی</span><strong>{detail.quantity}</strong></div>
-            <div><span className="muted">ارزش انبار</span><strong>{rial(detail.stockValue)}</strong></div>
+            <div><span className="muted">موجودی قابل فروش</span><strong>{detail.quantity}</strong></div>
+            <div><span className="muted">موجودی قرنطینه</span><strong>{detail.quarantineQuantity}</strong></div>
+            <div><span className="muted">موجودی اسقاط</span><strong>{detail.scrapQuantity}</strong></div>
+            <div><span className="muted">موجودی فیزیکی کل</span><strong>{detail.physicalQuantity}</strong></div>
+            <div title="ارزش فعلی بر اساس لایه‌های بهای تمام‌شده است؛ تفکیک کامل ارزش بر اساس محل نگهداری هنوز نیازمند تکمیل موتور بهای تمام‌شده است."><span className="muted">ارزش کل موجودی</span><strong>{rial(detail.stockValue)}</strong></div>
             <div><span className="muted">حداقل موجودی</span><strong>{detail.minStock}</strong></div>
+            <div><span className="muted">نقطهٔ سفارش</span><strong>{detail.reorderPoint}</strong></div>
             <div><span className="muted">روش بهای تمام‌شده</span><strong>{detail.costMethod === 'fifo' ? 'FIFO' : 'میانگین موزون'}</strong></div>
             <div>
               <span className="muted">تاریخ انقضا</span>
@@ -806,6 +828,16 @@ export default function Products() {
                 max={9999}
                 placeholder="۰ تا ۹۹۹۹"
                 ariaLabel="حداقل موجودی"
+              />
+            </label>
+            <label className="inline-label">
+              نقطهٔ سفارش
+              <AmountInput
+                value={editReorder}
+                onChange={setEditReorder}
+                max={9999}
+                placeholder="۰ تا ۹۹۹۹"
+                ariaLabel="نقطهٔ سفارش"
               />
             </label>
             <label>
