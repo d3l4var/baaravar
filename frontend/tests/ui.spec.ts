@@ -51,7 +51,7 @@ test('ناوبری گروهی در عرض‌های پشتیبانی‌شده ق�
     expect(menu!.x).toBeGreaterThanOrEqual(0)
     expect(menu!.x + menu!.width).toBeLessThanOrEqual(viewport.width + 1)
     await group.locator('summary').click()
-    await expect(group).not.toHaveAttribute('open', '')
+    await expect(group).not.toHaveAttribute('open')
   }
 
   const analysis = page.locator('details.nav-group').filter({
@@ -62,7 +62,7 @@ test('ناوبری گروهی در عرض‌های پشتیبانی‌شده ق�
   await expect(analysis).toHaveAttribute('open', '')
   await analysis.getByRole('button', { name: 'گزارش‌ها', exact: true }).click()
   await expect(page).toHaveURL(/#reports$/)
-  await expect(analysis).not.toHaveAttribute('open', '')
+  await expect(analysis).not.toHaveAttribute('open')
 })
 
 test('داشبورد اعداد گزارش را از API می‌خواند', async ({ page }) => {
