@@ -25,11 +25,8 @@ async function navigateTo(page: import('@playwright/test').Page, label: string) 
     return
   }
 
-  const group = page.locator('details.nav-group').filter({
-    has: page.locator('summary', { hasText: destination.group }),
-  })
-  await group.locator('summary').click()
-  await group.getByRole('button', { name: destination.item, exact: true }).click()
+  await page.locator('nav.app-nav').getByRole('button', { name: new RegExp(destination.group) }).click()
+  await page.locator('.nav-expanded-panel').getByRole('button', { name: new RegExp(destination.item) }).click()
 }
 
 // آزمون دود رابط کاربری: رندر واقعی React، ناوبری، و مسیرهای اصلی.
@@ -54,58 +51,71 @@ test('صفحه اصلی رندر می‌شود و ناوبری کامل است',
   await expect(page.locator('.brand-name')).toHaveText('بارآور')
 
   // همه زبانه‌ها باید رندر شوند
-  const tabs = page.locator('nav.tabs button')
-  await expect(tabs).toHaveCount(12)
-  await expect(page.locator('nav.app-nav summary', { hasText: 'مالی' })).toBeVisible()
-  await expect(tabs.first()).toHaveText('میزکار')
+  const tabs = page.locator('nav.app-nav .nav-rail button')
+  await expect(tabs).toHaveCount(6)
+  await expect(page.locator('nav.app-nav .nav-trigger', { hasText: 'مالی' })).toBeVisible()
+  await expect(tabs.first()).toContainText('میزکار')
 
   // داشبورد باید کارت‌های واقعی داشته باشد (نه صفحه خالی)
   await expect(page.locator('.card').first()).toBeVisible()
   await expect(page.locator('.today')).toContainText('۱۴')
 })
 
-test('ناوبری گروهی در عرض‌های پشتیبانی‌شده قابل استفاده و بدون برش است', async ({ page }) => {
+test('ناوبری افقی در حالت Hover و انتخاب گروه، پنل درون‌ناوی نشان می‌دهد', async ({ page }) => {
   await page.goto('/')
-  const viewports = [
+  const nav = page.locator('nav.app-nav')
+  const inventory = nav.getByRole('button', { name: /کالا و انبار/ })
+  await inventory.hover()
+  const panel = nav.locator('.nav-expanded-panel')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('فهرست کالاها و انبار')
+  await expect(nav.locator('.nav-rail')).toHaveClass(/is-hidden/)
+  await expect(nav.locator('details')).toHaveCount(0)
+
+  const operations = nav.getByRole('button', { name: /عملیات/ })
+  await operations.hover()
+  await expect(panel).toContainText('فروش')
+  await expect(panel).not.toContainText('فهرست کالاها و انبار')
+
+  await panel.getByRole('button', { name: /فروش/ }).click()
+  await expect(page).toHaveURL(/#sales$/)
+  await expect(panel).toHaveCount(0)
+})
+
+test('ناوبری با لمس/کلیک باز می‌ماند و با Escape بسته می‌شود', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  await nav.getByRole('button', { name: /مالی/ }).click()
+  const panel = nav.locator('.nav-expanded-panel')
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('button', { name: /صندوق و بانک/ })).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(nav.locator('.nav-rail')).not.toHaveClass(/is-hidden/)
+})
+
+test('پنل افقی در اندازه‌های دسکتاپ و تبلت داخل viewport باقی می‌ماند', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  for (const viewport of [
     { width: 1440, height: 900 },
     { width: 1280, height: 800 },
     { width: 1024, height: 768 },
-  ]
-  for (const viewport of viewports) {
+  ]) {
     await page.setViewportSize(viewport)
-    const group = page.locator('details.nav-group').filter({
-      has: page.locator('summary', { hasText: 'مالی' }),
-    })
-    await group.locator('summary').click()
-    await expect(group).toHaveAttribute('open', '')
-    const menu = await group.locator('.nav-menu').boundingBox()
-    expect(menu).not.toBeNull()
-    expect(menu!.x).toBeGreaterThanOrEqual(0)
-    expect(menu!.x + menu!.width).toBeLessThanOrEqual(viewport.width + 1)
-    await group.locator('summary').click()
-    await expect(group).not.toHaveAttribute('open')
+    await nav.getByRole('button', { name: /مالی/ }).click()
+    const panel = nav.locator('.nav-expanded-panel')
+    await expect(panel).toBeVisible()
+    const bounds = await panel.boundingBox()
+    expect(bounds).not.toBeNull()
+    expect(bounds!.x).toBeGreaterThanOrEqual(0)
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 1)
+    const items = await panel.locator('.nav-expanded-items').boundingBox()
+    expect(items).not.toBeNull()
+    expect(items!.height).toBeLessThan(180)
+    await nav.getByRole('button', { name: /بستن ناوبری/ }).click()
   }
-
-  const analysis = page.locator('details.nav-group').filter({
-    has: page.locator('summary', { hasText: 'تحلیل' }),
-  })
-  await analysis.locator('summary').focus()
-  await page.keyboard.press('Enter')
-  await expect(analysis).toHaveAttribute('open', '')
-
-  const finance = page.locator('details.nav-group').filter({
-    has: page.locator('summary', { hasText: 'مالی' }),
-  })
-  await finance.locator('summary').click()
-  await expect(finance).toHaveAttribute('open', '')
-  await expect(analysis).not.toHaveAttribute('open')
-  await analysis.locator('summary').click()
-  await expect(analysis).toHaveAttribute('open', '')
-  await expect(finance).not.toHaveAttribute('open')
-
-  await analysis.getByRole('button', { name: 'گزارش‌ها', exact: true }).click()
-  await expect(page).toHaveURL(/#reports$/)
-  await expect(analysis).not.toHaveAttribute('open')
 })
 
 test('داشبورد اعداد گزارش را از API می‌خواند', async ({ page }) => {

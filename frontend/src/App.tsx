@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import './navigation.css'
 import { api, setAccessToken, setCurrencyDisplay } from './api'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
@@ -44,6 +45,28 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
+const NAV_GROUPS: { id: string; label: string; icon: string; ids: Tab[] }[] = [
+  { id: 'operations', label: 'عملیات', icon: '⇄', ids: ['sales', 'purchases', 'invoices'] },
+  { id: 'inventory', label: 'کالا و انبار', icon: '▦', ids: ['products', 'stocktake'] },
+  { id: 'finance', label: 'مالی', icon: '◈', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
+  { id: 'analysis', label: 'تحلیل', icon: '▥', ids: ['reports'] },
+  { id: 'management', label: 'مدیریت', icon: '⚙', ids: ['settings'] },
+]
+
+const NAV_DESCRIPTIONS: Partial<Record<Tab, string>> = {
+  sales: 'ثبت و تکمیل فروش روزانه',
+  purchases: 'ثبت خرید و دریافت کالا',
+  invoices: 'مشاهده و پیگیری اسناد',
+  products: 'مدیریت کالا، قیمت و بارکد',
+  stocktake: 'شمارش و کنترل موجودی',
+  cash: 'حساب صندوق، بانک و گردش وجوه',
+  contacts: 'مدیریت مشتریان و تأمین‌کنندگان',
+  expenses: 'ثبت و پیگیری هزینه‌ها',
+  cheques: 'مدیریت چک‌های دریافتی و پرداختی',
+  reports: 'گزارش‌های مالی و عملیاتی',
+  settings: 'تنظیمات فروشگاه و برنامه',
+}
+
 function tabFromHash(): Tab {
   const id = window.location.hash.slice(1)
   return TABS.some((item) => item.id === id) ? (id as Tab) : 'dashboard'
@@ -51,6 +74,20 @@ function tabFromHash(): Tab {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => tabFromHash())
+  const [openGroup, setOpenGroup] = useState<string | null>(null)
+  const [pinnedGroup, setPinnedGroup] = useState(false)
+  const navRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        setOpenGroup(null)
+        setPinnedGroup(false)
+      }
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePointer)
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer)
+  }, [])
 
   useEffect(() => {
     const syncTab = () => setTab(tabFromHash())
@@ -133,22 +170,92 @@ export default function App() {
             </div>
           </div>
         </div>
-        <nav className="tabs app-nav" aria-label="ناوبری اصلی">
-          <button className={tab === 'dashboard' ? 'tab active' : 'tab'} aria-current={tab === 'dashboard' ? 'page' : undefined} onClick={() => setTab('dashboard')}>میزکار</button>
-          {[
-            { label: 'عملیات', ids: ['sales', 'purchases', 'invoices'] as Tab[] },
-            { label: 'کالا و انبار', ids: ['products', 'stocktake'] as Tab[] },
-            { label: 'مالی', ids: ['cash', 'contacts', 'expenses', 'cheques'] as Tab[] },
-            { label: 'تحلیل', ids: ['reports'] as Tab[] },
-            { label: 'مدیریت', ids: ['settings'] as Tab[] },
-          ].map((group) => {
-            const active = group.ids.includes(tab)
+        <nav
+          ref={navRef}
+          className={openGroup ? 'tabs app-nav is-expanded' : 'tabs app-nav'}
+          aria-label="ناوبری اصلی"
+          onPointerLeave={() => {
+            if (!pinnedGroup) setOpenGroup(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setOpenGroup(null)
+              setPinnedGroup(false)
+            }
+          }}
+        >
+          <div className={openGroup ? 'nav-rail is-hidden' : 'nav-rail'}>
+            <button
+              type="button"
+              className={tab === 'dashboard' ? 'nav-home active' : 'nav-home'}
+              aria-current={tab === 'dashboard' ? 'page' : undefined}
+              onClick={() => {
+                setTab('dashboard')
+                setOpenGroup(null)
+                setPinnedGroup(false)
+              }}
+            >
+              <span className="nav-home-icon" aria-hidden="true">⌂</span>
+              <span>میزکار</span>
+            </button>
+            {NAV_GROUPS.map((group) => {
+              const active = group.ids.includes(tab)
+              const expanded = openGroup === group.id
+              return (
+                <button
+                  type="button"
+                  key={group.id}
+                  className={active ? 'nav-trigger active' : 'nav-trigger'}
+                  aria-current={active ? 'page' : undefined}
+                  aria-expanded={expanded}
+                  aria-controls="expanded-navigation-panel"
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === 'mouse' && !pinnedGroup) setOpenGroup(group.id)
+                  }}
+                  onFocus={() => {
+                    if (!pinnedGroup) setOpenGroup(group.id)
+                  }}
+                  onClick={() => {
+                    if (openGroup === group.id && pinnedGroup) {
+                      setOpenGroup(null)
+                      setPinnedGroup(false)
+                    } else {
+                      setOpenGroup(group.id)
+                      setPinnedGroup(true)
+                    }
+                  }}
+                >
+                  <span className="nav-trigger-icon" aria-hidden="true">{group.icon}</span>
+                  <span>{group.label}</span>
+                  <span className="nav-chevron" aria-hidden="true">⌄</span>
+                </button>
+              )
+            })}
+          </div>
+          {openGroup && (() => {
+            const group = NAV_GROUPS.find((item) => item.id === openGroup)
+            if (!group) return null
             return (
-              <details name="primary-navigation" className={active ? 'nav-group active' : 'nav-group'} key={group.label}>
-                <summary aria-current={active ? 'page' : undefined}>
-                  {group.label}<span className="nav-chevron" aria-hidden="true">⌄</span>
-                </summary>
-                <div className="nav-menu">
+              <section
+                id="expanded-navigation-panel"
+                className="nav-expanded-panel"
+                aria-label={`زیرصفحه‌های ${group.label}`}
+              >
+                <div className="nav-expanded-heading">
+                  <span className="nav-expanded-icon" aria-hidden="true">{group.icon}</span>
+                  <span className="nav-expanded-title">{group.label}</span>
+                  <span className="nav-expanded-caption">انتخاب بخش مورد نظر</span>
+                  <button
+                    type="button"
+                    className="nav-close"
+                    aria-label="بستن ناوبری"
+                    onClick={() => {
+                      setOpenGroup(null)
+                      setPinnedGroup(false)
+                    }}
+                  >×</button>
+                </div>
+                <div className="nav-expanded-items">
                   {group.ids.map((id) => {
                     const item = TABS.find((entry) => entry.id === id)!
                     return (
@@ -157,20 +264,21 @@ export default function App() {
                         key={id}
                         className={tab === id ? 'nav-menu-item active' : 'nav-menu-item'}
                         aria-current={tab === id ? 'page' : undefined}
-                        onClick={(event) => {
+                        onClick={() => {
                           setTab(id)
-                          event.currentTarget.closest('details')?.removeAttribute('open')
+                          setOpenGroup(null)
+                          setPinnedGroup(false)
                         }}
                       >
-                        <span>{item.label}</span>
-                        {tab === id && <span aria-hidden="true">●</span>}
+                        <span className="nav-menu-item-title">{item.label}</span>
+                        <span className="nav-menu-item-description">{NAV_DESCRIPTIONS[id] ?? 'مدیریت و مشاهده اطلاعات'}</span>
                       </button>
                     )
                   })}
                 </div>
-              </details>
+              </section>
             )
-          })}
+          })()}
         </nav>
       </header>
 
