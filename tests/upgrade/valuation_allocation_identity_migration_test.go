@@ -60,4 +60,13 @@ func TestMigration0075EnforcesValuationAllocationLayerIdentity(t *testing.T) {
 		SET stock_location_id = 'loc-quarantine' WHERE id = 'alloc-valid-075'`); err == nil {
 		t.Fatal("UPDATE changing allocation location away from its layer was accepted")
 	}
+
+	if _, err := db.Exec(`UPDATE valuation_layers
+		SET product_id = ? WHERE id = 'layer-val-075'`, productB); err == nil {
+		t.Fatal("UPDATE changing a referenced layer product was accepted")
+	}
+	if _, err := db.Exec(`UPDATE valuation_layers
+		SET stock_location_id = 'loc-quarantine' WHERE id = 'layer-val-075'`); err == nil {
+		t.Fatal("UPDATE changing a referenced layer location was accepted")
+	}
 }
