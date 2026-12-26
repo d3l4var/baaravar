@@ -93,7 +93,7 @@ Status colors are semantic and must always be paired with text or an icon; never
 - RTL is the default. Mixed LTR identifiers (barcode, SKU, invoice number, phone) must use isolated directionality so they do not disturb surrounding Persian layout.
 
 ## Theme behavior
-The theme toggle changes semantic token values only. It must not change component geometry, information hierarchy, spacing, typography, or interaction behavior. Theme preference persistence belongs to the application settings layer; this standalone prototype toggle is intentionally ephemeral.
+The theme toggle changes semantic token values only. It must not change component geometry, information hierarchy, spacing, typography, or interaction behavior. The selected theme is persisted under `baaravar:theme` in local storage when storage is available. The HTML bootstrap applies the saved theme before the first paint to avoid a flash of the default theme; React remains the source of truth after mount.
 
 ## Module-specific application
 - Dashboard: alert-first hierarchy, restrained KPIs, actionable exceptions; avoid vanity metrics.
