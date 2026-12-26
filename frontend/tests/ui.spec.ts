@@ -97,6 +97,59 @@ test('اسکن بارکد کالا را به سبد فروش اضافه می‌�
   await expect(page.locator('.totals')).toContainText('ریال')
   await expect(page.locator('.alert.error')).toHaveCount(0)
 })
+  
+test('جست‌وجوی متنی در فروش بدون انتخاب صریح، کالا را به سبد اضافه نمی‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('شکر فله')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.getByRole('listbox', { name: 'پیشنهاد کالا' })).toBeVisible()
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
+test('بارکد ناشناخته در فروش هیچ کالایی را خودکار اضافه نمی‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('999999999999999999')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.locator('.alert.error')).toContainText('کالایی با این بارکد یا نام یافت نشد')
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
+test('Escape سبد فروش را پاک نمی‌کند و پاک‌سازی نیازمند تأیید است', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'پاک کردن سبد' }).click()
+  await expect(page.getByRole('button', { name: 'تأیید پاک‌سازی' })).toBeVisible()
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+  await page.getByRole('button', { name: 'تأیید پاک‌سازی' }).click()
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
+test('جست‌وجوی متنی در خرید بدون انتخاب صریح، کالا را به سبد اضافه نمی‌کند', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'خرید' }).click()
+
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('شکر فله')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  await expect(page.getByRole('listbox', { name: 'پیشنهاد کالا' })).toBeVisible()
+  await expect(page.locator('table tbody tr')).toHaveCount(0)
+})
+
 
 test('جریان کامل فروش: اسکن، ثبت فاکتور و دیده‌شدن در فهرست', async ({ page }) => {
   await page.goto('/')
@@ -576,14 +629,19 @@ test('میان‌برهای کیبورد صندوق', async ({ page }) => {
   await page.keyboard.press('Delete')
   await expect(page.locator('table tbody tr')).toHaveCount(0)
 
-  // Esc سبد را پاک می‌کند
+  // Esc فقط حالت‌های فرعی را می‌بندد و سبد را حفظ می‌کند
   await barcode.fill('6260102345674')
   await barcode.press('Enter')
   await expect(page.locator('table tbody tr').first()).toBeVisible()
   await page.locator('body').click({ position: { x: 5, y: 5 } })
   await page.keyboard.press('Escape')
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+
+  // پاک‌سازی کامل فقط با اقدام صریح و تأیید انجام می‌شود
+  await page.getByRole('button', { name: 'پاک کردن سبد' }).click()
+  await page.getByRole('button', { name: 'تأیید پاک‌سازی' }).click()
   await expect(page.locator('table tbody tr')).toHaveCount(0)
-  await expect(page.locator('.alert.ok')).toContainText('سبد پاک شد')
+  await expect(page.locator('.alert.ok')).toContainText('سبد فروش پاک شد')
 })
 
 test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی', async ({ page }) => {
@@ -910,6 +968,13 @@ test('تسویه بدهی قبلی مشتری همراه فاکتور جدید',
   await quick.getByPlaceholder('نام مشتری').fill(customerName)
   await quick.getByPlaceholder('شماره همراه').fill('09123334444')
   await quick.getByRole('button', { name: 'ثبت و انتخاب' }).click()
+  const createdCustomerSelect = page.locator('label', { hasText: 'مشتری:' }).locator('select')
+  const createdCustomerOption = createdCustomerSelect.locator('option', { hasText: customerName })
+  await expect(createdCustomerOption).toHaveCount(1)
+  const createdCustomerValue = await createdCustomerOption.getAttribute('value')
+  expect(createdCustomerValue).toBeTruthy()
+  await expect(createdCustomerSelect).toHaveValue(createdCustomerValue!)
+  await expect(quick).toBeHidden()
   await page.getByRole('button', { name: 'ثبت فاکتور' }).click()
   await expect(page.locator('.alert.ok')).toContainText('S-', { timeout: 15000 })
 
@@ -999,4 +1064,130 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
 
   // سند تعدیل در گزارش تراکنش‌ها دیده می‌شود
   await expect(page.locator('tbody tr', { hasText: name })).toContainText('تعدیل')
+})
+
+
+test('تم روشن و تیره انتخاب کاربر را حفظ می‌کند', async ({ page }) => {
+  await page.goto('/')
+  const root = page.locator('html')
+  const toggle = page.getByRole('button', { name: 'فعال‌سازی تم روشن' })
+
+  await expect(root).toHaveAttribute('data-theme', 'dark')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await toggle.click()
+
+  await expect(root).toHaveAttribute('data-theme', 'light')
+  await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toHaveAttribute('aria-pressed', 'false')
+
+  await page.reload()
+  await expect(root).toHaveAttribute('data-theme', 'light')
+  await expect(page.getByRole('button', { name: 'فعال‌سازی تم تیره' })).toBeVisible()
+})
+
+test('کنترل‌های متنی هندسهٔ مشترک دارند و چک‌باکس به اندازهٔ ورودی کشیده نمی‌شود', async ({ page }) => {
+  await page.goto('/')
+  const geometry = await page.evaluate(() => {
+    const textInput = document.createElement('input')
+    textInput.type = 'text'
+    document.body.appendChild(textInput)
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    document.body.appendChild(checkbox)
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    const result = {
+      textInputHeight: getComputedStyle(textInput).height,
+      buttonHeight: getComputedStyle(button).height,
+      checkboxMinHeight: getComputedStyle(checkbox).minHeight,
+    }
+    textInput.remove()
+    checkbox.remove()
+    button.remove()
+    return result
+  })
+  expect(geometry.textInputHeight).toBe('44px')
+  expect(geometry.buttonHeight).toBe('44px')
+  expect(geometry.checkboxMinHeight).not.toBe('44px')
+})
+
+
+test('صفحه از URL باز می‌شود و پیمایش مرورگر وضعیت ناوبری را بازیابی می‌کند', async ({ page }) => {
+  await page.goto('/#products')
+  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: /فهرست کالاها/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'فروش' }).click()
+  await expect(page).toHaveURL(/#sales$/)
+  await expect(page.getByRole('button', { name: 'فروش' })).toHaveAttribute('aria-current', 'page')
+
+  await page.goBack()
+  await expect(page).toHaveURL(/#products$/)
+  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'کالاها و انبار' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('چیدمان داشبورد و صندوق فروش در اندازه‌های تبلت بزرگ و مینی‌لپ‌تاپ از عرض صفحه بیرون نمی‌زند', async ({ page }) => {
+  // Supported minimum: large landscape tablets and compact laptops.
+  // Phone-sized viewports are intentionally out of product scope.
+  const viewports = [
+    { width: 1366, height: 768 },
+    { width: 1280, height: 720 },
+    { width: 1024, height: 768 },
+    { width: 1024, height: 600 },
+  ]
+
+  await page.goto('/')
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    await expect(page.locator('.topbar')).toBeVisible()
+    await expect(page.locator('nav.tabs')).toBeVisible()
+    const dashboardWidth = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }))
+    expect(
+      dashboardWidth.document,
+      `dashboard horizontal overflow at ${viewport.width}px: ${JSON.stringify(dashboardWidth)}`,
+    ).toBeLessThanOrEqual(dashboardWidth.viewport + 1)
+  }
+
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن', exact: true }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    await expect(page.getByRole('heading', { name: /فروش سریع/ })).toBeVisible()
+    const salesWidth = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }))
+    expect(
+      salesWidth.document,
+      `sales horizontal overflow at ${viewport.width}px: ${JSON.stringify(salesWidth)}`,
+    ).toBeLessThanOrEqual(salesWidth.viewport + 1)
+  }
+})
+
+test('میان‌برهای صندوق ثبت هم‌زمان یک فروش را دوبار اجرا نمی‌کنند', async ({ page }) => {
+  let draftRequests = 0
+  await page.route('**/api/sales/drafts', async (route) => {
+    draftRequests += 1
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await route.continue()
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'فروش', exact: true }).click()
+  await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن', exact: true }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+
+  await page.keyboard.press('F9')
+  await page.keyboard.press('Control+Enter')
+  await expect(page.locator('.alert.ok')).toContainText('ثبت شد', { timeout: 15000 })
+  expect(draftRequests).toBe(1)
 })

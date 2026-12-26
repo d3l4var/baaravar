@@ -44,8 +44,43 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
+function tabFromHash(): Tab {
+  const id = window.location.hash.slice(1)
+  return TABS.some((item) => item.id === id) ? (id as Tab) : 'dashboard'
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>('dashboard')
+  const [tab, setTab] = useState<Tab>(() => tabFromHash())
+
+  useEffect(() => {
+    const syncTab = () => setTab(tabFromHash())
+    window.addEventListener('hashchange', syncTab)
+    return () => window.removeEventListener('hashchange', syncTab)
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'dashboard' && !window.location.hash) return
+    const nextHash = `#${tab}`
+    if (window.location.hash !== nextHash) window.location.hash = tab
+  }, [tab])
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = window.localStorage.getItem('baaravar:theme')
+      if (saved === 'light' || saved === 'dark') return saved
+    } catch { /* Storage is optional; use the default theme. */ }
+    return 'dark'
+  })
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme
+  }, [theme])
+  const toggleTheme = () => setTheme((current) => {
+    const next = current === 'light' ? 'dark' : 'light'
+    try { window.localStorage.setItem('baaravar:theme', next) } catch { /* Optional persistence. */ }
+    return next
+  })
+
   // کد دسترسی فقط وقتی لازم می‌شود که سرور با --host غیرمحلی و توکن اجرا شده باشد
   const [needToken, setNeedToken] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
@@ -70,11 +105,16 @@ export default function App() {
             <span className="brand-name">بارآور</span>
             <span className="brand-sub">حسابداری و مدیریت فروشگاه</span>
           </div>
-          <div className="today" title="تاریخ و ساعت">
+          <div className="topbar-actions">
+            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'فعال‌سازی تم تیره' : 'فعال‌سازی تم روشن'} aria-pressed={theme === 'dark'}>
+              {theme === 'light' ? 'تم تیره ☾' : 'تم روشن ☼'}
+            </button>
+            <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
             <span className="today-time">
               {String(now.getHours()).padStart(2, '0')}:{String(now.getMinutes()).padStart(2, '0')}
             </span>
+            </div>
           </div>
         </div>
         <nav className="tabs">
@@ -82,6 +122,7 @@ export default function App() {
             <button
               key={t.id}
               className={t.id === tab ? 'tab active' : 'tab'}
+              aria-current={t.id === tab ? 'page' : undefined}
               onClick={() => setTab(t.id)}
             >
               {t.label}
