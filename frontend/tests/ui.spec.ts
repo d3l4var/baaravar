@@ -68,7 +68,7 @@ test('ناوبری افقی در حالت Hover و انتخاب گروه، پن�
   await inventory.hover()
   const panel = nav.locator('.nav-expanded-panel')
   await expect(panel).toBeVisible()
-  await expect(panel).toContainText('فهرست کالاها و انبار')
+  await expect(panel).toContainText('کالاها و انبار')
   await expect(nav.locator('.nav-rail')).toHaveClass(/is-hidden/)
   await expect(nav.locator('details')).toHaveCount(0)
 
@@ -76,7 +76,7 @@ test('ناوبری افقی در حالت Hover و انتخاب گروه، پن�
   await nav.getByRole('button', { name: /بستن ناوبری/ }).click()
   await operations.hover()
   await expect(panel).toContainText('فروش')
-  await expect(panel).not.toContainText('فهرست کالاها و انبار')
+  await expect(panel).not.toContainText('کالاها و انبار')
 
   await panel.getByRole('button', { name: /فروش/ }).click()
   await expect(page).toHaveURL(/#sales$/)
