@@ -2,6 +2,7 @@ package upgrade_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,10 +14,22 @@ import (
 func TestMigration0074InvoiceDiscountDefaultsPreserveLegacyDrafts(t *testing.T) {
 	fullDir := migrationsDir(t)
 	names := migrationFiles(t, fullDir)
-	if len(names) < 70 {
-		t.Fatalf("expected migration 0074, found %d migration files", len(names))
+	// Locate migration 0074 by version, not by file count: migration numbers
+	// are sparse identifiers and later migrations (e.g. 0075) are added after
+	// 0074. Building the legacy database from "all files but the last" would
+	// include 0074 itself, so the seeded draft rows would be inserted after
+	// the 0074 backfill ran and would keep tax_input = 0.
+	migrationIndex := -1
+	for i, name := range names {
+		if strings.HasPrefix(name, "0074_") {
+			migrationIndex = i
+			break
+		}
 	}
-	legacyDir := copyMigrations(t, fullDir, names, len(names)-1)
+	if migrationIndex < 0 {
+		t.Fatal("migration 0074 not found")
+	}
+	legacyDir := copyMigrations(t, fullDir, names, migrationIndex)
 	db, err := sqlite.NewConnector(filepath.Join(t.TempDir(), "legacy-50.db")).Connect()
 	if err != nil {
 		t.Fatal(err)
