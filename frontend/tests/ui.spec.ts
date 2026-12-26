@@ -79,7 +79,11 @@ test('کلیک گروه، مقصد اصلی را باز و تمام عرض نا�
   expect(panelBox).not.toBeNull()
   expect(railBox).not.toBeNull()
   expect(Math.abs(panelBox!.height - railBox!.height)).toBeLessThanOrEqual(1)
-  expect(panelBox!.width).toBeCloseTo(railBox!.width, 0)
+  // جایگاه گروه فعال حفظ می‌شود؛ پنل از لبهٔ دیگر نوار تا ابتدای دو جایگاه اول امتداد دارد.
+  const slot = (railBox!.width + 10) / 6
+  expect(panelBox!.width).toBeCloseTo(railBox!.width - 2 * slot, 0)
+  expect(panelBox!.x).toBeCloseTo(railBox!.x, 0)
+  expect(panelBox!.x + panelBox!.width).toBeLessThan(railBox!.x + railBox!.width)
   await expect(panel.getByRole('button', { name: /خرید/ })).toBeVisible()
   await panel.getByRole('button', { name: /خرید/ }).click()
   await expect(page).toHaveURL(/#purchases$/)
