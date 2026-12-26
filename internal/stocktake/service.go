@@ -37,15 +37,17 @@ type Header struct {
 	CreatedAt     int64  `json:"createdAt"`
 }
 
-// Item یک سطر شمارش
+// Item یک سطر شمارش (به تفکیک کالا و مکان دارایی)
 type Item struct {
-	ProductID   string `json:"productId"`
-	SKU         string `json:"sku"`
-	Name        string `json:"name"`
-	ExpectedQty int64  `json:"expectedQty"`
-	CountedQty  int64  `json:"countedQty"`
-	Difference  int64  `json:"difference"` // شمارش‌شده − سیستم
-	UnitCost    int64  `json:"unitCost"`
+	ProductID    string `json:"productId"`
+	SKU          string `json:"sku"`
+	Name         string `json:"name"`
+	LocationID   string `json:"locationId"`
+	LocationName string `json:"locationName"`
+	ExpectedQty  int64  `json:"expectedQty"`
+	CountedQty   int64  `json:"countedQty"`
+	Difference   int64  `json:"difference"` // شمارش‌شده − سیستم
+	UnitCost     int64  `json:"unitCost"`
 }
 
 // Detail سند شمارش با اقلام
@@ -93,25 +95,36 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 		return Detail{}, fmt.Errorf("cannot insert stocktake: %w", err)
 	}
 
-	// عکس فوری موجودی: جمع گردش‌های ثبت‌شدهٔ هر کالای فعال
+	// عکس فوری موجودی به تفکیک (کالا، مکان دارایی): برای انبار اصلی همهٔ کالاهای
+	// فعال (حتی با موجودی صفر، مثل قبل) و برای قرنطینه فقط کالاهایی که موجودی
+	// غیرصفر در قرنطینه دارند. مرز گردش (movement seq) برای هر جفت جداست.
 	rows, err := tx.QueryContext(ctx,
-		`SELECT p.id, COALESCE(SUM(sm.quantity_delta), 0)
+		`SELECT p.id, sl.id, COALESCE(SUM(sm.quantity_delta), 0), COALESCE(MAX(sm.rowid), 0)
 		   FROM products p
-		   LEFT JOIN stock_movements sm ON sm.product_id = p.id
+		   JOIN stock_locations sl
+		     ON sl.is_active = 1 AND sl.location_type IN ('sales', 'quarantine')
+		   LEFT JOIN stock_movements sm
+		     ON sm.product_id = p.id AND sm.stock_location_id = sl.id
 		  WHERE p.is_active = 1 AND p.is_service = 0
-		  GROUP BY p.id
-		  ORDER BY p.sku`)
+		    AND (sl.location_type = 'sales' OR EXISTS (
+		         SELECT 1 FROM stock_balances b
+		          WHERE b.product_id = p.id AND b.stock_location_id = sl.id
+		            AND b.quantity_balance <> 0))
+		  GROUP BY p.id, sl.id
+		  ORDER BY p.sku, sl.id`)
 	if err != nil {
 		return Detail{}, fmt.Errorf("cannot snapshot stock: %w", err)
 	}
 	type snap struct {
-		productID string
-		qty       int64
+		productID   string
+		locationID  string
+		qty         int64
+		movementSeq int64
 	}
 	var snaps []snap
 	for rows.Next() {
 		var sn snap
-		if err := rows.Scan(&sn.productID, &sn.qty); err != nil {
+		if err := rows.Scan(&sn.productID, &sn.locationID, &sn.qty, &sn.movementSeq); err != nil {
 			rows.Close()
 			return Detail{}, fmt.Errorf("cannot scan snapshot: %w", err)
 		}
@@ -126,9 +139,10 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 	for _, sn := range snaps {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO stocktake_items
-			 (id, stocktake_id, product_id, expected_qty, counted_qty, unit_cost, created_at)
-			 VALUES (?, ?, ?, ?, ?, 0, ?)`,
-			ids.New("sti"), takeID, sn.productID, sn.qty, sn.qty, now); err != nil {
+			 (id, stocktake_id, product_id, stock_location_id, expected_qty, counted_qty,
+			  unit_cost, snapshot_movement_seq, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+			ids.New("sti"), takeID, sn.productID, sn.locationID, sn.qty, sn.qty, sn.movementSeq, now); err != nil {
 			return Detail{}, fmt.Errorf("cannot insert stocktake item: %w", err)
 		}
 	}
@@ -145,13 +159,110 @@ func (s *Service) Create(ctx context.Context, financialDate, notes string) (Deta
 	return s.Detail(ctx, takeID)
 }
 
-// SetCount مقدار شمارش‌شدهٔ یک کالا را در پیش‌نویس ثبت می‌کند.
+// SetCount مقدار شمارش‌شدهٔ یک کالا در انبار اصلی را در پیش‌نویس ثبت می‌کند.
 func (s *Service) SetCount(ctx context.Context, takeID, productID string, counted int64) error {
+	return s.SetCountAndUnitCostAt(ctx, takeID, productID, "loc-main", counted, nil)
+}
+
+// SetCountAndUnitCost مقدار فیزیکی و بهای اختیاری آن را در انبار اصلی ثبت می‌کند.
+// این کار مانع قطعی‌شدن شمارش بین ثبت مقدار و بهای آن می‌شود.
+func (s *Service) SetCountAndUnitCost(ctx context.Context, takeID, productID string, counted int64, unitCost *int64) error {
+	return s.SetCountAndUnitCostAt(ctx, takeID, productID, "loc-main", counted, unitCost)
+}
+
+// SetCountAndUnitCostAt مقدار فیزیکی و بهای اختیاری یک (کالا، مکان) را در یک
+// تراکنش ثبت می‌کند و مرز گردش همان (کالا، مکان) را ذخیره می‌کند (ADR-005).
+func (s *Service) SetCountAndUnitCostAt(ctx context.Context, takeID, productID, locationID string, counted int64, unitCost *int64) error {
+	if locationID == "" {
+		locationID = "loc-main"
+	}
 	if counted < 0 {
 		return domainerrors.New(domainerrors.CodeValidationFailed, "مقدار شمارش‌شده نمی‌تواند منفی باشد")
 	}
+	if unitCost != nil && *unitCost < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin stocktake count update: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := requireDraftStocktake(ctx, tx, takeID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE stocktake_items
+		    SET counted_qty = ?, counted_at = ?,
+		        counted_movement_seq = (SELECT COALESCE(MAX(rowid), 0) FROM stock_movements
+		                                 WHERE product_id = ? AND stock_location_id = ?),
+		        unit_cost = CASE WHEN ? IS NULL THEN unit_cost ELSE ? END
+		  WHERE stocktake_id = ? AND product_id = ? AND stock_location_id = ?`,
+		counted, time.Now().UTC().UnixMilli(), productID, locationID,
+		nullableInt64(unitCost), nullableInt64(unitCost),
+		takeID, productID, locationID)
+	if err != nil {
+		return fmt.Errorf("cannot update stocktake count: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("cannot verify stocktake count update: %w", err)
+	}
+	if n != 1 {
+		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+			"این کالا در این مکان در سند شمارش نیست", productID+"@"+locationID)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit stocktake count: %w", err)
+	}
+	return nil
+}
+
+// SetUnitCost بهای واحد سطر انبار اصلی را فقط در پیش‌نویس ثبت می‌کند.
+func (s *Service) SetUnitCost(ctx context.Context, takeID, productID string, cost int64) error {
+	return s.SetUnitCostAt(ctx, takeID, productID, "loc-main", cost)
+}
+
+// SetUnitCostAt بهای واحد سطر یک (کالا، مکان) را فقط در پیش‌نویس ثبت می‌کند.
+func (s *Service) SetUnitCostAt(ctx context.Context, takeID, productID, locationID string, cost int64) error {
+	if locationID == "" {
+		locationID = "loc-main"
+	}
+	if cost < 0 {
+		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("cannot begin stocktake unit-cost update: %w", err)
+	}
+	defer tx.Rollback()
+	if err := requireDraftStocktake(ctx, tx, takeID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE stocktake_items SET unit_cost = ?
+		  WHERE stocktake_id = ? AND product_id = ? AND stock_location_id = ?`,
+		cost, takeID, productID, locationID)
+	if err != nil {
+		return fmt.Errorf("cannot update unit cost: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("cannot verify unit-cost update: %w", err)
+	}
+	if n != 1 {
+		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
+			"این کالا در این مکان در سند شمارش نیست", productID+"@"+locationID)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("cannot commit unit-cost update: %w", err)
+	}
+	return nil
+}
+
+func requireDraftStocktake(ctx context.Context, tx *sql.Tx, takeID string) error {
 	var status string
-	if err := s.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		`SELECT status FROM stocktakes WHERE id = ?`, takeID).Scan(&status); err != nil {
 		if err == sql.ErrNoRows {
 			return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound, "سند شمارش یافت نشد", takeID)
@@ -162,31 +273,14 @@ func (s *Service) SetCount(ctx context.Context, takeID, productID string, counte
 		return domainerrors.NewWithDetail(domainerrors.CodePostedDocImmutable,
 			"شمارش قطعی‌شده قابل ویرایش نیست", status)
 	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET counted_qty = ? WHERE stocktake_id = ? AND product_id = ?`,
-		counted, takeID, productID)
-	if err != nil {
-		return fmt.Errorf("cannot update count: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domainerrors.NewWithDetail(domainerrors.CodeDocumentNotFound,
-			"این کالا در سند شمارش نیست", productID)
-	}
 	return nil
 }
 
-// SetUnitCost بهای واحد سطر را برای کالاهای بدون سابقهٔ خرید ثبت می‌کند.
-func (s *Service) SetUnitCost(ctx context.Context, takeID, productID string, cost int64) error {
-	if cost < 0 {
-		return domainerrors.New(domainerrors.CodeValidationFailed, "بهای واحد نمی‌تواند منفی باشد")
+func nullableInt64(value *int64) any {
+	if value == nil {
+		return nil
 	}
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE stocktake_items SET unit_cost = ? WHERE stocktake_id = ? AND product_id = ?`,
-		cost, takeID, productID)
-	if err != nil {
-		return fmt.Errorf("cannot update unit cost: %w", err)
-	}
-	return nil
+	return *value
 }
 
 // Detail سند شمارش را با اقلام برمی‌گرداند.
@@ -207,11 +301,22 @@ func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
 	d.Header.Notes = notes.String
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT si.product_id, p.sku, p.name, si.expected_qty, si.counted_qty, si.unit_cost
+		`SELECT si.product_id, p.sku, p.name, si.stock_location_id, sl.name,
+		        si.expected_qty + COALESCE((
+		            SELECT SUM(sm.quantity_delta)
+		              FROM stock_movements sm
+		              WHERE sm.product_id = si.product_id
+		               AND sm.stock_location_id = si.stock_location_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
+		        ), 0) AS expected_at_count,
+		        si.counted_qty, si.unit_cost
 		   FROM stocktake_items si
+		   JOIN stocktakes st ON st.id = si.stocktake_id
 		   JOIN products p ON p.id = si.product_id
+		   JOIN stock_locations sl ON sl.id = si.stock_location_id
 		  WHERE si.stocktake_id = ?
-		  ORDER BY p.sku`, takeID)
+		  ORDER BY p.sku, si.stock_location_id`, takeID)
 	if err != nil {
 		return Detail{}, fmt.Errorf("cannot load stocktake items: %w", err)
 	}
@@ -220,6 +325,7 @@ func (s *Service) Detail(ctx context.Context, takeID string) (Detail, error) {
 	for rows.Next() {
 		var it Item
 		if err := rows.Scan(&it.ProductID, &it.SKU, &it.Name,
+			&it.LocationID, &it.LocationName,
 			&it.ExpectedQty, &it.CountedQty, &it.UnitCost); err != nil {
 			return Detail{}, fmt.Errorf("cannot scan stocktake item: %w", err)
 		}
@@ -256,22 +362,62 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 			"این شمارش قبلاً قطعی شده است", status)
 	}
 
+	// Legacy drafts may contain edited counts without a timestamp. Their
+	// physical count time cannot be reconstructed safely, so require recount
+	// instead of silently applying a potentially duplicated stock adjustment.
+	var untrackedCounts int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM stocktake_items
+		  WHERE stocktake_id = ? AND counted_qty <> expected_qty
+		    AND (snapshot_movement_seq IS NULL OR counted_movement_seq IS NULL)`,
+		takeID).Scan(&untrackedCounts); err != nil {
+		return Detail{}, fmt.Errorf("cannot validate count timestamps: %w", err)
+	}
+	if untrackedCounts > 0 {
+		return Detail{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"برای قطعی‌سازی این پیش‌نویس قدیمی، مقدار شمارش‌شدهٔ اقلام دارای مغایرت را دوباره ثبت کنید")
+	}
+
 	type diffRow struct {
-		productID string
-		diff      int64
-		unitCost  int64
+		productID  string
+		locationID string
+		diff       int64
+		unitCost   int64
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT product_id, counted_qty - expected_qty, unit_cost
-		   FROM stocktake_items WHERE stocktake_id = ? AND counted_qty <> expected_qty
-		  ORDER BY product_id`, takeID)
+		`SELECT si.product_id, si.stock_location_id,
+		        si.counted_qty - (
+		            si.expected_qty + COALESCE((
+		                SELECT SUM(sm.quantity_delta)
+		                  FROM stock_movements sm
+		                  WHERE sm.product_id = si.product_id
+		               AND sm.stock_location_id = si.stock_location_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
+		            ), 0)
+		        ) AS difference,
+		        si.unit_cost
+		   FROM stocktake_items si
+		   JOIN stocktakes st ON st.id = si.stocktake_id
+		  WHERE si.stocktake_id = ?
+		    AND si.counted_qty <> (
+		        si.expected_qty + COALESCE((
+		            SELECT SUM(sm.quantity_delta)
+		              FROM stock_movements sm
+		              WHERE sm.product_id = si.product_id
+		               AND sm.stock_location_id = si.stock_location_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
+		        ), 0)
+		    )
+		  ORDER BY si.product_id, si.stock_location_id`, takeID)
 	if err != nil {
 		return Detail{}, fmt.Errorf("cannot load differences: %w", err)
 	}
 	var diffs []diffRow
 	for rows.Next() {
 		var d diffRow
-		if err := rows.Scan(&d.productID, &d.diff, &d.unitCost); err != nil {
+		if err := rows.Scan(&d.productID, &d.locationID, &d.diff, &d.unitCost); err != nil {
 			rows.Close()
 			return Detail{}, fmt.Errorf("cannot scan difference: %w", err)
 		}
@@ -310,7 +456,7 @@ func (s *Service) Post(ctx context.Context, takeID string) (Detail, error) {
 		}
 		if _, err := s.adj.CreateTx(ctx, tx, stockadj.Request{
 			Kind: kind, ProductID: d.productID, Quantity: qty, UnitCost: unitCost,
-			FinancialDate: date, Reason: "انبارگردانی", LocationID: "loc-main",
+			FinancialDate: date, Reason: "انبارگردانی", LocationID: d.locationID,
 		}); err != nil {
 			return Detail{}, err
 		}
@@ -342,8 +488,18 @@ func (s *Service) List(ctx context.Context, limit int) ([]Header, error) {
 		`SELECT st.id, st.document_no, st.financial_date, st.status, COALESCE(st.notes, ''),
 		        st.created_at,
 		        (SELECT COUNT(*) FROM stocktake_items si WHERE si.stocktake_id = st.id),
-		        (SELECT COUNT(*) FROM stocktake_items si WHERE si.stocktake_id = st.id
-		          AND si.counted_qty <> si.expected_qty)
+		        (SELECT COUNT(*) FROM stocktake_items si
+		          WHERE si.stocktake_id = st.id
+		            AND si.counted_qty <> (
+		                si.expected_qty + COALESCE((
+		                    SELECT SUM(sm.quantity_delta)
+		                      FROM stock_movements sm
+		                      WHERE sm.product_id = si.product_id
+		               AND sm.stock_location_id = si.stock_location_id
+		               AND sm.rowid > COALESCE(si.snapshot_movement_seq, 0)
+		               AND sm.rowid <= COALESCE(si.counted_movement_seq, si.snapshot_movement_seq, 0)
+		                ), 0)
+		            ))
 		   FROM stocktakes st
 		  ORDER BY st.created_at DESC
 		  LIMIT ?`, limit)

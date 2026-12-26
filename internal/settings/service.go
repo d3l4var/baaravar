@@ -30,8 +30,10 @@ type Setting struct {
 // دیگری — از جمله general/currency و general/installation_id و هر کلید سیستمی
 // آینده — تا وقتی صریحاً به این فهرست اضافه نشود از مسیر سرویس قابل ویرایش نیست.
 var editableSystemKeys = map[string]bool{
-	"ui/calendar":           true,
-	"ui/language":           true,
+	"ui/calendar": true,
+	"ui/language": true,
+	// واحد نمایش مبالغ (ریال/تومان؛ Migration 0057 / P0-0056): فقط نمایش، بدون تغییر دادهٔ مالی.
+	"ui/currency_display":   true,
 	"backup/auto_enabled":   true,
 	"backup/interval_hours": true,
 	"backup/max_versions":   true,
@@ -121,6 +123,11 @@ func (s *Service) Set(ctx context.Context, category, key, value string) error {
 	}
 	if err := validate(valueType, value); err != nil {
 		return err
+	}
+	// مقادیر مجاز تنظیمات شمارشی (واحد نمایش مبالغ)
+	if category+"/"+key == "ui/currency_display" && value != "rial" && value != "toman" {
+		return domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+			"واحد نمایش مبالغ باید rial یا toman باشد", value)
 	}
 	// محدوده‌های معنادار برای تنظیمات عددی پشتیبان‌گیری؛ مقدار نامعتبر
 	// نباید بی‌صدا نادیده گرفته شود.

@@ -494,9 +494,18 @@ func TestCursorBindingAndTampering(t *testing.T) {
 	snapA := pageA["snapshot_id"].(string)
 	cursorA := pageA["next_cursor"].(string)
 
+	// تغییر کاتالوگ تا snapshot دوم واقعاً جدید باشد؛ با کاتالوگ بدون تغییر،
+	// سرویس همان snapshot را بازاستفاده می‌کند (content_hash یکسان) و آزمون
+	// bind بودن cursor به snapshot را نمی‌سنجد.
+	if _, err := h.db.Exec(`UPDATE products SET name = 'کالای الف (ویرایش)' WHERE id = 'prd-a'`); err != nil {
+		t.Fatalf("mutate catalog: %v", err)
+	}
 	_, dataB := h.createSnapshot(1, "cur-b")
 	pageB := decodePage(t, dataB)
 	snapB := pageB["snapshot_id"].(string)
+	if snapB == snapA {
+		t.Fatal("mutated catalog must produce a distinct snapshot")
+	}
 
 	// cursor از snapshot A روی snapshot B → 400
 	resp, data := h.request(http.MethodGet, "/partner/v1/catalog/snapshots/"+snapB+"/pages?cursor="+cursorA, h.token, "", nil)
@@ -715,8 +724,10 @@ func TestRateLimit(t *testing.T) {
 	if r := do("rl-1"); r.StatusCode != 201 {
 		t.Fatalf("rl-1: %d", r.StatusCode)
 	}
-	if r := do("rl-2"); r.StatusCode != 201 {
-		t.Fatalf("rl-2: %d", r.StatusCode)
+	// کاتالوگ تغییر نکرده؛ درخواست دوم با کلید idempotency تازه همان snapshot را
+	// بازاستفاده می‌کند (200) ولی در سهمیهٔ پنجره شمرده می‌شود.
+	if r := do("rl-2"); r.StatusCode != 200 {
+		t.Fatalf("rl-2: expected reused snapshot (200), got %d", r.StatusCode)
 	}
 	r3 := do("rl-3")
 	if r3.StatusCode != 429 {
@@ -726,8 +737,8 @@ func TestRateLimit(t *testing.T) {
 		t.Fatal("429 must carry Retry-After")
 	}
 	h.clk.Advance(61 * time.Second)
-	if r := do("rl-4"); r.StatusCode != 201 {
-		t.Fatalf("after window: expected 201, got %d", r.StatusCode)
+	if r := do("rl-4"); r.StatusCode != 200 {
+		t.Fatalf("after window: expected reused snapshot (200), got %d", r.StatusCode)
 	}
 }
 
@@ -908,5 +919,58 @@ func TestAuditEventsCompleteAndClean(t *testing.T) {
 	}
 	if strings.Contains(full, h.token) || strings.Contains(full, cursor) {
 		t.Fatal("audit records must never contain token or cursor values")
+	}
+}
+
+func TestUnchangedCatalogReusesSnapshotAndExpiredSnapshotsArePurged(t *testing.T) {
+	h := newHarness(t)
+	seedCatalog(t, h.db)
+
+	create := func(key string) (*partner.Page, int, *partner.APIError) {
+		status, _, page, apiErr := h.svc.CreateSnapshot(context.Background(), &h.cred, partner.CreateRequest{
+			IdempotencyKey: key, IncludeInactive: true, PageSize: 100,
+		}, "trace-"+key)
+		return page, status, apiErr
+	}
+
+	first, status, apiErr := create("snapshot-key-one")
+	if apiErr != nil || status != 201 || first == nil {
+		t.Fatalf("first snapshot: status=%d err=%v", status, apiErr)
+	}
+	second, status, apiErr := create("snapshot-key-two")
+	if apiErr != nil || status != 200 || second == nil {
+		t.Fatalf("reused snapshot: status=%d err=%v", status, apiErr)
+	}
+	if first.SnapshotID != second.SnapshotID {
+		t.Fatalf("unchanged catalog must reuse snapshot: first=%s second=%s", first.SnapshotID, second.SnapshotID)
+	}
+	var snapshotCount int
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM partner_snapshots").Scan(&snapshotCount); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if snapshotCount != 1 {
+		t.Fatalf("expected one materialized snapshot after repeated fetches, got %d", snapshotCount)
+	}
+
+	h.clk.Advance(partner.SnapshotTTL + partner.SnapshotRetention + time.Hour)
+	third, status, apiErr := create("snapshot-key-three")
+	if apiErr != nil || status != 201 || third == nil {
+		t.Fatalf("snapshot after retention: status=%d err=%v", status, apiErr)
+	}
+	if third.SnapshotID == first.SnapshotID {
+		t.Fatalf("expired snapshot must not be reused after retention")
+	}
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM partner_snapshots").Scan(&snapshotCount); err != nil {
+		t.Fatalf("count snapshots after retention cleanup: %v", err)
+	}
+	if snapshotCount != 1 {
+		t.Fatalf("expired snapshot should be purged before creating the new one, got %d rows", snapshotCount)
+	}
+	var oldSnapshotCount int
+	if err := h.db.QueryRow("SELECT COUNT(*) FROM partner_snapshots WHERE id = ?", first.SnapshotID).Scan(&oldSnapshotCount); err != nil {
+		t.Fatalf("check old snapshot: %v", err)
+	}
+	if oldSnapshotCount != 0 {
+		t.Fatalf("old expired snapshot %s was not purged", first.SnapshotID)
 	}
 }

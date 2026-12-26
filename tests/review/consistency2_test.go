@@ -142,11 +142,18 @@ func TestDuplicatePurchaseLeavesNoOrphanDraft(t *testing.T) {
 		Items:          []purchasing.Item{{ProductID: productID, Quantity: 2, UnitPrice: 50000}},
 		IdempotencyKey: "purchase.posted:external-9",
 	}
-	if _, err := svc.Post(ctx, req); err != nil {
+	first, err := svc.Post(ctx, req)
+	if err != nil {
 		t.Fatalf("first post failed: %v", err)
 	}
-	if _, err := svc.Post(ctx, req); err == nil {
-		t.Fatal("expected conflict on duplicate purchase")
+	// یافتهٔ ۰۴/۲۳: تکرار همان کلید idempotency سند قبلی را برمی‌گرداند و سند
+	// تازه یا پیش‌نویس یتیمی نمی‌سازد.
+	replay, err := svc.Post(ctx, req)
+	if err != nil {
+		t.Fatalf("duplicate purchase must replay the prior result, got %v", err)
+	}
+	if replay.PurchaseID != first.PurchaseID {
+		t.Fatalf("replay returned purchase %s, want %s", replay.PurchaseID, first.PurchaseID)
 	}
 
 	var purchases, drafts int

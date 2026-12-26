@@ -11,6 +11,7 @@ export interface PnL {
   netRevenue: number
   cogs: number
   grossProfit: number
+  cashOverages: number
   provisionalCost: number
   hasProvisional: boolean
   operatingExpenses: number
@@ -62,6 +63,9 @@ export interface StockRow {
   sku: string
   name: string
   quantity: number
+  quarantineQuantity: number
+  scrapQuantity: number
+  physicalQuantity: number
   value: number
   minStock: number
   belowMin: boolean
@@ -121,6 +125,43 @@ export interface CashAccount {
   iban?: string
   cardNo?: string
   notes?: string
+}
+
+export interface ReconcileStatementLine {
+  date: string
+  amount: number
+  description?: string
+  reference?: string
+}
+
+export interface ReconcileMatch extends ReconcileStatementLine {
+  transactionId: string
+  bookDate: string
+  bookAmount: number
+  bookDescription?: string
+}
+
+export interface ReconcileBookLine {
+  transactionId: string
+  date: string
+  amount: number
+  type: string
+  description?: string
+}
+
+export interface ReconcileResult {
+  accountId: string
+  accountName: string
+  statementDate: string
+  bookBalance: number
+  hasClosingBalance: boolean
+  statementClosingBalance: number
+  difference: number
+  statementTotal: number
+  bookTotal: number
+  matched: ReconcileMatch[]
+  statementOnly: ReconcileStatementLine[]
+  bookOnly: ReconcileBookLine[]
 }
 
 export interface CashResult {
@@ -355,8 +396,12 @@ export interface ProductDetail {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   quantity: number
+  quarantineQuantity: number
+  scrapQuantity: number
+  physicalQuantity: number
   stockValue: number
   expiryDate?: string
   isActive: boolean
@@ -370,6 +415,7 @@ export interface ProductListItem {
   unitName: string
   costMethod: string
   minStock: number
+  reorderPoint: number
   salePrice: number
   isActive: boolean
   baseUnitRowId: string
@@ -446,19 +492,49 @@ export function setAccessToken(token: string) {
   }
 }
 
+// کلید ایدمپوتنسی درخواست‌های POST: تا وقتی نتیجهٔ درخواست قطعی نشده (خطای
+// شبکه یا مهلت) همان کلید برای تلاش بعدیِ همان محتوا استفاده می‌شود تا سرور
+// درخواست را بازپخش کند نه اینکه اثر دوم بسازد. پس از موفقیت یا خطای 4xx کلید
+// آزاد می‌شود تا ثبت عمدیِ مشابه بعدی کلید تازه بگیرد.
+const pendingIdempotencyKeys = new Map<string, string>()
+
+function pendingKeyCacheKey(path: string, body: BodyInit | null | undefined): string {
+  return `${path}|${typeof body === 'string' ? body : ''}`
+}
+
+function idempotencyKeyFor(path: string, body: BodyInit | null | undefined): string {
+  const cacheKey = pendingKeyCacheKey(path, body)
+  const existing = pendingIdempotencyKeys.get(cacheKey)
+  if (existing) return existing
+  const key = window.crypto.randomUUID()
+  pendingIdempotencyKeys.set(cacheKey, key)
+  return key
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // بدون مهلت، درخواست معلق رابط کاربری را قفل می‌کند
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   const token = getAccessToken()
+  const explicitHeaders = (init?.headers as Record<string, string> | undefined) ?? {}
+  const isPost = (init?.method ?? 'GET').toUpperCase() === 'POST'
+  const idemKey = isPost && !explicitHeaders['Idempotency-Key']
+    ? idempotencyKeyFor(path, init?.body)
+    : ''
   const res = await fetch(path, {
     signal: controller.signal,
+    ...init,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(idemKey ? { 'Idempotency-Key': idemKey } : {}),
+      ...explicitHeaders,
     },
-    ...init,
   }).finally(() => clearTimeout(timer))
+  if (idemKey && (res.ok || res.status < 500)) {
+    // درخواست قطعی شد (موفق یا رد اعتبارسنجی)؛ کلید برای ثبت بعدی آزاد است.
+    pendingIdempotencyKeys.delete(pendingKeyCacheKey(path, init?.body))
+  }
   if (res.status === 401) {
     window.dispatchEvent(new Event('baravar:unauthorized'))
     throw new Error('کد دسترسی نامعتبر است')
@@ -499,7 +575,7 @@ export const api = {
   productDetail: (id: string) => request<ProductDetail>(`/api/products/${id}/detail`),
   updateProduct: (
     id: string,
-    payload: { name?: string; categoryId?: string; minStock?: number; expiryDate?: string },
+    payload: { name?: string; categoryId?: string; minStock?: number; reorderPoint?: number; expiryDate?: string },
   ) =>
     request<ProductDetail>(`/api/products/${id}`, {
       method: 'PATCH',
@@ -514,7 +590,10 @@ export const api = {
     financialDate: string
     items: SaleItemInput[]
     paidTotal: number
+    cashAccountId?: string
+    idempotencyKey?: string
     notes?: string
+    invoiceDiscountTotal?: number
   }) =>
     request<{ saleId: string; documentNo: string }>('/api/sales/drafts', {
       method: 'POST',
@@ -522,6 +601,31 @@ export const api = {
     }),
   postSale: (saleId: string) =>
     request<SaleResult>(`/api/sales/${saleId}/post`, { method: 'POST' }),
+  saleReturn: (
+    saleId: string,
+    payload: {
+      financialDate: string
+      cashAccountId?: string
+      notes?: string
+      items: { saleItemId: string; quantity: number; qualityStatus: string }[]
+    },
+  ) =>
+    request<{ returnId: string; documentNo: string; returnTotal: number; recoveredCost: number }>(
+      `/api/sales/${saleId}/returns`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  purchaseReturn: (
+    purchaseId: string,
+    payload: {
+      financialDate: string
+      notes?: string
+      items: { purchaseItemId: string; quantity: number }[]
+    },
+  ) =>
+    request<{ returnId: string; documentNo: string; returnTotal: number; removedValue: number }>(
+      `/api/purchases/${purchaseId}/returns`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   deleteSaleDraft: (saleId: string) =>
     request<void>(`/api/sales/${saleId}`, { method: 'DELETE' }),
   cashAccounts: () => request<CashAccount[]>('/api/cash/accounts'),
@@ -564,6 +668,18 @@ export const api = {
     payload: { actualBalance: number; reason?: string; financialDate: string },
   ) =>
     request<CashAccount>(`/api/cash/accounts/${id}/balance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reconcileAccount: (
+    id: string,
+    payload: {
+      statementDate: string
+      closingBalance?: number
+      lines: ReconcileStatementLine[]
+    },
+  ) =>
+    request<ReconcileResult>(`/api/cash/accounts/${id}/reconcile`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -709,6 +825,19 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
   settings: () => request<Setting[]>('/api/settings'),
+  createJournalEntry: (payload: {
+    financialDate: string
+    description: string
+    lines: { accountCode: string; debit: number; credit: number }[]
+  }) =>
+    request<{ entryId: string; documentNo: string; totalDebit: number; totalCredit: number }>(
+      '/api/journal-entries',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': window.crypto.randomUUID() },
+        body: JSON.stringify(payload),
+      },
+    ),
   updateSetting: (payload: { category: string; key: string; value: string }) =>
     request<{ category: string; key: string; value: string }>('/api/settings', {
       method: 'PUT',
@@ -719,6 +848,22 @@ export const api = {
       `/api/products/${productId}/prices`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
+  stockTransfer: (payload: {
+    productId: string
+    fromLocationId: string
+    toLocationId: string
+    quantity: number
+    financialDate: string
+    reason?: string
+  }) =>
+    request<{
+      transferId: string
+      documentNo: string
+      quantity: number
+      valueMoved: number
+      fromLocation: string
+      toLocation: string
+    }>('/api/stock-transfers', { method: 'POST', body: JSON.stringify(payload) }),
   productList: (params: { categoryId?: string } = {}) =>
     request<ProductListItem[]>(
       `/api/products${params.categoryId ? `?categoryId=${params.categoryId}` : ''}`,
@@ -731,6 +876,7 @@ export const api = {
     baseUnitId: string
     costMethod: string
     minStock: number
+    reorderPoint?: number
     salePrice: number
     barcode?: string
     barcodeType?: string
@@ -831,12 +977,18 @@ export const api = {
     notes?: string
   }) =>
     request<Cheque>('/api/cheques', { method: 'POST', body: JSON.stringify(payload) }),
-  collectCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/collect`, { method: 'POST' }),
+  collectCheque: (id: string, cashAccountId?: string) =>
+    request<Cheque>(`/api/cheques/${id}/collect`, {
+      method: 'POST',
+      ...(cashAccountId ? { body: JSON.stringify({ cashAccountId }) } : {}),
+    }),
   bounceCheque: (id: string) =>
     request<Cheque>(`/api/cheques/${id}/bounce`, { method: 'POST' }),
-  settleCheque: (id: string) =>
-    request<Cheque>(`/api/cheques/${id}/settle`, { method: 'POST' }),
+  settleCheque: (id: string, cashAccountId?: string) =>
+    request<Cheque>(`/api/cheques/${id}/settle`, {
+      method: 'POST',
+      ...(cashAccountId ? { body: JSON.stringify({ cashAccountId }) } : {}),
+    }),
   stocktakes: () => request<StocktakeHeader[]>('/api/stocktakes'),
   stocktake: (id: string) => request<StocktakeDetail>(`/api/stocktakes/${id}`),
   createStocktake: (payload: { financialDate: string; notes?: string }) =>
@@ -844,7 +996,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  setStocktakeCount: (id: string, payload: { productId: string; counted: number; unitCost?: number }) =>
+  setStocktakeCount: (id: string, payload: { productId: string; locationId?: string; counted: number; unitCost?: number }) =>
     request<StocktakeDetail>(`/api/stocktakes/${id}/items`, {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -870,7 +1022,9 @@ export const api = {
     items: SaleItemInput[]
     landedCost?: number
     paidTotal: number
+    cashAccountId?: string
     notes?: string
+    invoiceDiscountTotal?: number
   }) =>
     request<{ purchaseId: string; documentNo: string }>('/api/purchases/drafts', {
       method: 'POST',
@@ -882,9 +1036,28 @@ export const api = {
     request<void>(`/api/purchases/${purchaseId}`, { method: 'DELETE' }),
 }
 
+// واحد نمایش مبالغ در رابط کاربری. ذخیره‌سازی همیشه ریال است؛ این فقط
+// قالب‌بندی نمایش را عوض می‌کند (تنظیم ui/currency_display، پورت P0-0056).
+let currencyDisplay: 'rial' | 'toman' = 'rial'
+
+export function setCurrencyDisplay(mode: string): void {
+  currencyDisplay = mode === 'toman' ? 'toman' : 'rial'
+}
+
+export function getCurrencyDisplay(): 'rial' | 'toman' {
+  return currencyDisplay
+}
+
 export function rial(value: number): string {
   const sign = value < 0 ? '-' : ''
-  const digits = Math.abs(value).toString()
+  const abs = Math.abs(value)
+  if (currencyDisplay === 'toman') {
+    const whole = Math.floor(abs / 10)
+    const frac = abs % 10
+    const grouped = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
+    return `${sign}${grouped}${frac ? `.${frac}` : ''} تومان`
+  }
+  const digits = abs.toString()
   const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
   return `${sign}${grouped} ریال`
 }
@@ -963,6 +1136,8 @@ export interface StocktakeItem {
   productId: string
   sku: string
   name: string
+  locationId: string
+  locationName: string
   expectedQty: number
   countedQty: number
   difference: number
@@ -980,6 +1155,9 @@ export interface Cheque {
   contactId: string
   contactName: string
   amount: number
+  allocatedAmount: number
+  unallocatedAmount: number
+  allocationState: 'legacy_unreconciled' | 'allocated' | 'reversed'
   dueDate: string
   chequeNo?: string
   bankName?: string

@@ -13,10 +13,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
+	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/identity"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -61,6 +63,13 @@ func main() {
 		log.Printf("وضعیت شناسهٔ نصب: تأیید شد")
 	}
 
+	// نصب تازه باید پیش از نمایش رابط کاربری یک دوره مالی قابل ثبت داشته باشد.
+	if p, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+		log.Fatalf("ساخت/بازیابی دوره مالی جاری: %v", err)
+	} else {
+		log.Printf("دوره مالی فعال: %s (%s تا %s)", p.Name, p.StartDate, p.EndDate)
+	}
+
 	// پشتیبان‌گیری خودکار در پس‌زمینه
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -70,7 +79,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("فایل‌های رابط کاربری: %v", err)
 	}
-	handler := api.New(db).WithWebDirFS(webFS).Handler()
+	handler := api.New(db).WithWebDirFS(webFS).WithBackupDir(filepath.Join(filepath.Dir(dbPath), "backups")).Handler()
 
 	err = wails.Run(&options.App{
 		Title:     "بارآور — حسابداری و مدیریت فروشگاه",

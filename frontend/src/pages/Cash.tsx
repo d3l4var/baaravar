@@ -1,7 +1,7 @@
 import PageHelp from '../components/PageHelp'
 import AmountInput from '../components/AmountInput'
 import { useEffect, useState } from 'react'
-import { api, rial, type CashAccount, type Contact } from '../api'
+import { api, rial, type CashAccount, type Contact, type ReconcileResult } from '../api'
 import { todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
 
@@ -52,6 +52,66 @@ export default function Cash() {
   const [moveError, setMoveError] = useState<string | null>(null)
   const [moveMessage, setMoveMessage] = useState<string | null>(null)
 
+  // مغایرت‌گیری صورت‌حساب بانکی
+  const [recAccountId, setRecAccountId] = useState('')
+  const [recDate, setRecDate] = useState(todayISO())
+  const [recLines, setRecLines] = useState('')
+  const [recUseClosing, setRecUseClosing] = useState(false)
+  const [recClosing, setRecClosing] = useState(0)
+  const [recBusy, setRecBusy] = useState(false)
+  const [recError, setRecError] = useState<string | null>(null)
+  const [recResult, setRecResult] = useState<ReconcileResult | null>(null)
+
+  function normalizeDigits(text: string): string {
+    return text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+  }
+
+  async function submitReconcile(e: React.FormEvent) {
+    e.preventDefault()
+    if (!recAccountId) {
+      setRecError('حساب بانکی را انتخاب کنید')
+      return
+    }
+    const lines: { date: string; amount: number; description?: string }[] = []
+    const rawLines = recLines.split('\n').map((l) => l.trim()).filter(Boolean)
+    for (let i = 0; i < rawLines.length; i++) {
+      const parts = normalizeDigits(rawLines[i]).split(/[,\t]/).map((p) => p.trim())
+      if (parts.length < 2) {
+        setRecError(`ردیف ${i + 1} صورت‌حساب باید حداقل «تاریخ,مبلغ» داشته باشد`)
+        return
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+        setRecError(`تاریخ ردیف ${i + 1} باید به شکل YYYY-MM-DD باشد`)
+        return
+      }
+      const amount = Number(parts[1])
+      if (!Number.isInteger(amount) || amount === 0) {
+        setRecError(`مبلغ ردیف ${i + 1} باید عدد صحیح و غیرصفر باشد (واریز مثبت، برداشت منفی)`)
+        return
+      }
+      lines.push({ date: parts[0], amount, description: parts[2] ?? '' })
+    }
+    if (lines.length === 0) {
+      setRecError('حداقل یک ردیف صورت‌حساب وارد کنید')
+      return
+    }
+    setRecBusy(true)
+    setRecError(null)
+    setRecResult(null)
+    try {
+      const res = await api.reconcileAccount(recAccountId, {
+        statementDate: recDate,
+        closingBalance: recUseClosing ? recClosing : undefined,
+        lines,
+      })
+      setRecResult(res)
+    } catch (err) {
+      setRecError((err as Error).message)
+    } finally {
+      setRecBusy(false)
+    }
+  }
+
   function reload() {
     api
       .cashAccounts()
@@ -62,6 +122,8 @@ export default function Cash() {
           setFromId((prev) => prev || list[0].id)
           setToId((prev) => prev || list[1].id)
         }
+        const bank = list.find((a: CashAccount) => a.type === 'bank')
+        setRecAccountId((prev) => prev || bank?.id || list[0]?.id || '')
       })
       .catch((e: Error) => setError(e.message))
   }
@@ -271,6 +333,7 @@ export default function Cash() {
       "ماندهٔ هر صندوق/بانک و کل موجودی نقدی در بالای صفحه نمایش داده می‌شود.",
       "«دریافت» و «پرداخت» وجه را با تخصیص به فاکتور یا به‌صورت پیش‌دریافت ثبت می‌کنند.",
       "«انتقال و تسویه کارت‌خوان» پول را بین صندوق و بانک جابه‌جا می‌کند.",
+      "در «مغایرت‌گیری بانکی» ردیف‌های صورت‌حساب بانک را وارد کنید تا اقلام تطبیق‌خورده و اختلاف مشخص شود.",
       "حساب‌های صندوق/بانک را می‌توانید اضافه، ویرایش یا غیرفعال کنید.",
         ]}
         note="حساب دارای مانده یا سابقه تراکنش حذف نمی‌شود؛ فقط غیرفعال می‌شود."
@@ -664,6 +727,166 @@ export default function Cash() {
         <p className="muted">
           انتقال بین صندوق و بانک اثر درآمد/هزینه ندارد؛ کارمزد تسویه کارت‌خوان به حساب هزینه بانکی می‌رود.
         </p>
+      </section>
+
+      <section className="panel">
+        <h2>مغایرت‌گیری بانکی</h2>
+        <p className="muted">
+          ردیف‌های صورت‌حساب بانک را به شکل «تاریخ,مبلغ,شرح» (هر ردیف یک خط؛ واریز مثبت، برداشت منفی)
+          وارد کنید. تطبیق فقط‌خواندنی است و سندی نمی‌سازد.
+        </p>
+        <form onSubmit={submitReconcile} className="stack">
+          <div className="row">
+            <label className="inline-label">
+              حساب
+              <select
+                aria-label="حساب مغایرت‌گیری"
+                value={recAccountId}
+                onChange={(e) => setRecAccountId(e.target.value)}
+              >
+                {accounts
+                  .filter((a) => a.isActive)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <JalaliDateInput value={recDate} onChange={setRecDate} label="تاریخ صورت‌حساب" />
+            <label className="check-chip">
+              <input
+                type="checkbox"
+                checked={recUseClosing}
+                onChange={(e) => setRecUseClosing(e.target.checked)}
+              />
+              مانده پایان صورت‌حساب
+            </label>
+            {recUseClosing && (
+              <AmountInput
+                value={recClosing}
+                onChange={setRecClosing}
+                max={999999999999}
+                placeholder="مانده پایان صورت‌حساب"
+                ariaLabel="مانده پایان صورت‌حساب"
+              />
+            )}
+          </div>
+          <textarea
+            aria-label="ردیف‌های صورت‌حساب"
+            rows={4}
+            placeholder={'2026-06-15,100000,واریز مشتری\n2026-06-16,-40000,برداشت'}
+            value={recLines}
+            onChange={(e) => setRecLines(e.target.value)}
+            dir="ltr"
+          />
+          {recError && <div className="alert error">{recError}</div>}
+          <div className="row">
+            <button className="primary" type="submit" disabled={recBusy}>
+              {recBusy ? 'در حال تطبیق…' : 'تطبیق صورت‌حساب'}
+            </button>
+          </div>
+        </form>
+        {recResult && (
+          <div className="stack" style={{ marginTop: 12 }}>
+            <div className="totals">
+              <div>
+                مانده دفتری: <strong>{rial(recResult.bookBalance)}</strong>
+              </div>
+              <div>
+                جمع صورت‌حساب: <strong>{rial(recResult.statementTotal)}</strong>
+              </div>
+              {recResult.hasClosingBalance && (
+                <div>
+                  اختلاف با مانده پایان صورت‌حساب:{' '}
+                  <strong className={recResult.difference === 0 ? undefined : 'warn'}>
+                    {rial(recResult.difference)}
+                  </strong>
+                </div>
+              )}
+              <div>
+                تطبیق‌خورده: <strong>{recResult.matched.length}</strong> — فقط صورت‌حساب:{' '}
+                <strong>{recResult.statementOnly.length}</strong> — فقط دفتر:{' '}
+                <strong>{recResult.bookOnly.length}</strong>
+              </div>
+            </div>
+            {recResult.matched.length > 0 && (
+              <>
+                <h3>اقلام تطبیق‌خورده</h3>
+                <table className="inner">
+                  <thead>
+                    <tr>
+                      <th>تاریخ صورت‌حساب</th>
+                      <th>مبلغ</th>
+                      <th>شرح صورت‌حساب</th>
+                      <th>تاریخ دفتر</th>
+                      <th>شرح دفتر</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recResult.matched.map((m, i) => (
+                      <tr key={`${m.transactionId}-${i}`}>
+                        <td>{m.date}</td>
+                        <td>{rial(m.amount)}</td>
+                        <td>{m.description || '—'}</td>
+                        <td>{m.bookDate}</td>
+                        <td>{m.bookDescription || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+            {recResult.statementOnly.length > 0 && (
+              <>
+                <h3>فقط در صورت‌حساب (در دفتر ثبت نشده)</h3>
+                <table className="inner">
+                  <thead>
+                    <tr>
+                      <th>تاریخ</th>
+                      <th>مبلغ</th>
+                      <th>شرح</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recResult.statementOnly.map((l, i) => (
+                      <tr key={i}>
+                        <td>{l.date}</td>
+                        <td>{rial(l.amount)}</td>
+                        <td>{l.description || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+            {recResult.bookOnly.length > 0 && (
+              <>
+                <h3>فقط در دفتر (در صورت‌حساب نیست)</h3>
+                <table className="inner">
+                  <thead>
+                    <tr>
+                      <th>تاریخ</th>
+                      <th>مبلغ</th>
+                      <th>نوع</th>
+                      <th>شرح</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recResult.bookOnly.map((l) => (
+                      <tr key={l.transactionId}>
+                        <td>{l.date}</td>
+                        <td>{rial(l.amount)}</td>
+                        <td>{l.type}</td>
+                        <td>{l.description || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </div>
+        )}
       </section>
     </div>
   )
