@@ -2124,3 +2124,123 @@ tr.selected { background: color-mix(in srgb, var(--domain-sales) 13%, var(--pane
   outline: 3px solid color-mix(in srgb, var(--focus-ring) 68%, transparent);
   outline-offset: 3px;
 }
+
+
+/* Data-dense retail workflows: improve hierarchy without changing layout or data. */
+.content { max-width: 1240px; }
+.stack { gap: 18px; }
+.panel {
+  position: relative;
+  border-radius: 15px;
+  padding: 18px;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.15px;
+}
+.panel h2::before {
+  content: "";
+  width: 4px;
+  height: 18px;
+  flex: 0 0 4px;
+  border-radius: 99px;
+  background: var(--page-accent, var(--brand));
+}
+.panel h3 { font-size: 14px; font-weight: 750; }
+.card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 15px;
+  padding: 17px 18px;
+  box-shadow: var(--shadow-soft);
+}
+.card::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 3px;
+  background: var(--page-accent, var(--brand));
+  opacity: .8;
+}
+.dashboard-kpis .card:nth-child(1)::before { background: var(--domain-sales); }
+.dashboard-kpis .card:nth-child(2)::before { background: var(--domain-management); }
+.dashboard-kpis .card:nth-child(3)::before { background: var(--ok); }
+.dashboard-kpis .card:nth-child(4)::before { background: var(--domain-analysis); }
+.dashboard-kpis .card-title { font-size: 12px; font-weight: 650; }
+.dashboard-kpis .card-value {
+  margin-top: 5px;
+  font-size: clamp(17px, 2vw, 22px);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.25px;
+}
+.dashboard-kpis .card.highlight {
+  border-color: color-mix(in srgb, var(--ok) 34%, var(--line));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 8%, var(--panel)), var(--panel) 70%);
+}
+.dashboard-kpis .card.highlight .card-value { color: var(--ok); }
+table { font-variant-numeric: tabular-nums; }
+thead th {
+  background: var(--surface-inset);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+tbody tr:last-child td { border-bottom-color: transparent; }
+tbody tr:not(.total-row):hover td {
+  background: color-mix(in srgb, var(--brand) 4%, var(--panel));
+}
+.total-row td {
+  border-top: 1px solid var(--line);
+  font-weight: 800;
+}
+.badge { font-weight: 750; line-height: 1.7; }
+.alert { border: 1px solid transparent; }
+.alert.error { border-color: color-mix(in srgb, var(--bad) 28%, transparent); }
+.alert.ok { border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
+.alert.warn { border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.pos-grand-total, .purchase-grand-total {
+  color: var(--brand);
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+.invoice-head { border-bottom-color: var(--line); }
+.pcard, .suggest-item {
+  color: var(--ink);
+  background: var(--surface-raised);
+  border-color: var(--line);
+}
+.pcard-img {
+  background: color-mix(in srgb, var(--domain-inventory) 13%, var(--panel));
+  color: var(--domain-inventory);
+}
+:root[data-theme="dark"] .pcard,
+:root[data-theme="dark"] .suggest-item,
+:root[data-theme="dark"] .chip {
+  background: var(--surface-raised);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme="dark"] .card.highlight {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 15%, var(--panel)), var(--panel) 75%);
+}
+:root[data-theme="dark"] thead th { background: var(--surface-inset); }
+:root[data-theme="dark"] .invoice-head { border-bottom-color: var(--line); }
+@media (max-width: 760px) {
+  .content { padding: 14px; }
+  .panel { padding: 14px; }
+  .dashboard-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-kpis .card { min-width: 0; padding: 13px; }
+  .dashboard-kpis .card-value { overflow-wrap: anywhere; }
+  .row { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel { transition: none; }
+}
