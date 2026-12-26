@@ -32,6 +32,39 @@ test('صفحه اصلی رندر می‌شود و ناوبری کامل است',
   await expect(page.locator('.today')).toContainText('۱۴')
 })
 
+test('ناوبری گروهی در عرض‌های پشتیبانی‌شده قابل استفاده و بدون برش است', async ({ page }) => {
+  await page.goto('/')
+  const viewports = [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 800 },
+    { width: 1024, height: 768 },
+  ]
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    const group = page.locator('details.nav-group').filter({
+      has: page.locator('summary', { hasText: 'مالی' }),
+    })
+    await group.locator('summary').click()
+    await expect(group).toHaveAttribute('open', '')
+    const menu = await group.locator('.nav-menu').boundingBox()
+    expect(menu).not.toBeNull()
+    expect(menu!.x).toBeGreaterThanOrEqual(0)
+    expect(menu!.x + menu!.width).toBeLessThanOrEqual(viewport.width + 1)
+    await group.locator('summary').click()
+    await expect(group).not.toHaveAttribute('open', '')
+  }
+
+  const analysis = page.locator('details.nav-group').filter({
+    has: page.locator('summary', { hasText: 'تحلیل' }),
+  })
+  await analysis.locator('summary').focus()
+  await page.keyboard.press('Enter')
+  await expect(analysis).toHaveAttribute('open', '')
+  await analysis.getByRole('button', { name: 'گزارش‌ها', exact: true }).click()
+  await expect(page).toHaveURL(/#reports$/)
+  await expect(analysis).not.toHaveAttribute('open', '')
+})
+
 test('داشبورد اعداد گزارش را از API می‌خواند', async ({ page }) => {
   await page.goto('/')
   const cards = page.locator('.card')
