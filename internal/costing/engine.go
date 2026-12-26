@@ -498,6 +498,8 @@ type TransferRequest struct {
 // واحد و همان تاریخ لایه ساخته می‌شوند (حفظ سن لایه). میانگین موزون: ارزش
 // متناسب منتقل و باقی‌ماندهٔ گردکردن در مبدأ می‌ماند. موجودی منفی/کسری برای
 // انتقال مجاز نیست و هیچ رویداد درآمد/هزینه‌ای ساخته نمی‌شود.
+// انتقال به/از مکان ضایعات نیز مجاز نیست؛ ضایعات غیردارایی است و ارزش آن
+// فقط با شناسایی خسارت (WriteOff) تعیین تکلیف می‌شود (ADR-005).
 func (e *Engine) Transfer(ctx context.Context, tx *sql.Tx, req TransferRequest) (Result, error) {
 	if req.Quantity <= 0 {
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
@@ -513,9 +515,44 @@ func (e *Engine) Transfer(ctx context.Context, tx *sql.Tx, req TransferRequest) 
 		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مکان مبدأ و مقصد انتقال نباید یکسان باشند")
 	}
+
+	// ضایعات غیردارایی است و ارزش موجودی ندارد (ADR-005): ارزش انبار فقط با
+	// شناسایی خسارت (WriteOff) از اصلی/قرنطینه به هزینه می‌رود. انتقال به/از
+	// هر مکانی با نوع waste، ارزش را در مکانی بدون مسیر خروج حبس می‌کند و
+	// تطبیق ارزش انبار با حساب کنترل موجودی ۱۳۰۱ را می‌شکند. گارد بر پایهٔ
+	// location_type است تا مکان‌های سفارشی ضایعات را نیز پوشش دهد.
+	var wasteLocations int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM stock_locations
+		  WHERE id IN (?, ?) AND location_type = 'waste'`,
+		req.FromLocationID, req.ToLocationID).Scan(&wasteLocations); err != nil {
+		return Result{}, fmt.Errorf("cannot validate transfer locations for waste: %w", err)
+	}
+	if wasteLocations > 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"انتقال به/از مکان ضایعات مجاز نیست؛ ضایعات غیردارایی است و کالای آن فقط با شناسایی خسارت (WriteOff) تعیین تکلیف می‌شود")
+	}
+
 	method, err := e.methodOf(ctx, tx, req.ProductID)
 	if err != nil {
 		return Result{}, err
+	}
+
+	// انتقال، خرید/ورود جدید نیست و اطلاعات لازم برای ثبت تسویهٔ مالی کسری
+	// (بهای واقعی تأمین و اتصال به قلم خرید) را ندارد. تا زمانی که کسری مقصد
+	// باز است، انتقال را رد می‌کنیم تا موجودی فیزیکی با valuation shortfall
+	// از هم جدا نشوند و در MA به حالت quantity=0/value>0 نرسیم.
+	var unresolvedShortfalls int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM valuation_shortfalls
+		  WHERE product_id = ? AND stock_location_id = ?
+		    AND status IN ('pending', 'partial', 'blocked')`,
+		req.ProductID, req.ToLocationID).Scan(&unresolvedShortfalls); err != nil {
+		return Result{}, fmt.Errorf("cannot check destination shortfalls for transfer: %w", err)
+	}
+	if unresolvedShortfalls > 0 {
+		return Result{}, domainerrors.New(domainerrors.CodeValidationFailed,
+			"انتقال به مکانی با کسری ارزش‌گذاری حل‌نشده مجاز نیست؛ ابتدا کسری را از مسیر ورود یا برگشت تعیین تکلیف کنید")
 	}
 
 	var available int64
