@@ -1388,6 +1388,12 @@ test('ورودی تاریخ صندوق و مغایرت‌گیری هم‌ردی�
   expect(Math.abs(dateBox!.y - selectBox!.y)).toBeLessThanOrEqual(2)
   const overflow = await row.evaluate((el) => el.scrollWidth - el.clientWidth)
   expect(overflow).toBeLessThanOrEqual(1)
+  // فشرده‌سازی فقط در صفحهٔ صندوق و بانک اعمال می‌شود
+  await navigateTo(page, 'هزینه‌ها')
+  const expenseDateField = page.locator('.date-field').first()
+  await expect(expenseDateField).toBeVisible()
+  const expenseDir = await expenseDateField.evaluate((el) => getComputedStyle(el).flexDirection)
+  expect(expenseDir).toBe('row')
 })
 
 test('طرف حساب‌ها: گروه‌بندی، ویرایش و حذف', async ({ page }) => {

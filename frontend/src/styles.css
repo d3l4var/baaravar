@@ -2434,7 +2434,7 @@ tbody tr:not(.total-row):hover td {
 .role-chip:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* ورودی تاریخ: عرض فشرده و هم‌ردیف با ورودی‌ها/سلکتورهای اطراف */
-.date-field { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; flex: 0 0 auto; max-width: 100%; }
-.date-field .date-control { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
-.date-control input.date-text { flex: 0 0 132px; width: 132px; min-width: 0; }
-.date-field .date-label { white-space: nowrap; font-size: .8rem; color: var(--muted); }
+.cash-page .date-field { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; flex: 0 0 auto; max-width: 100%; }
+.cash-page .date-field .date-control { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+.cash-page .date-control input.date-text { flex: 0 0 132px; width: 132px; min-width: 0; }
+.cash-page .date-field .date-label { white-space: nowrap; font-size: .8rem; color: var(--muted); }
