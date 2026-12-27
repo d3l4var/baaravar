@@ -641,19 +641,22 @@ export default function Sales() {
                       )}
                     </td>
                     <td>
-                      <NumberPadInput
-                        value={l.unitPrice}
-                        onChange={(v) => setPrice(l.productId, v)}
-                        max={999999999999}
-                        placeholder="100,000,000 ریال"
-                      />
-                      <button
-                        className="ghost"
-                        title="ثبت این مبلغ به‌عنوان قیمت فروش کالا"
-                        onClick={() => savePrice(l)}
-                      >
-                        ثبت قیمت
-                      </button>
+                      <div className="price-cell">
+                        <NumberPadInput
+                          value={l.unitPrice}
+                          onChange={(v) => setPrice(l.productId, v)}
+                          max={999999999999}
+                          placeholder="100,000,000 ریال"
+                          hideToggle
+                        />
+                        <button
+                          className="ghost price-save-btn"
+                          title="ثبت این مبلغ به‌عنوان قیمت فروش کالا"
+                          onClick={() => savePrice(l)}
+                        >
+                          ثبت قیمت
+                        </button>
+                      </div>
                     </td>
                     <td>{rial(l.quantity * l.unitPrice - l.lineDiscount)}</td>
                     <td>
