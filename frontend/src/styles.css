@@ -2478,3 +2478,13 @@ tbody tr:not(.total-row):hover td {
 .cash-page .form-grid .form-row > label.inline-label > .date-field .date-control { flex: 1 1 auto; position: relative; }
 .cash-page .form-grid .form-row > label.inline-label > .date-field .date-control input.date-text { flex: 1 1 auto; width: 100%; min-width: 0; font-size: .9rem; padding: 0 10px 0 44px; }
 .cash-page .form-grid .form-row > label.inline-label > .date-field .date-picker { position: absolute; inset-inline-end: 2px; top: 2px; width: 40px; height: 40px; min-height: 40px; }
+
+
+/* سربرگ: کلید شب/روز هم‌ارتفاع با جعبهٔ تاریخ/ساعت و نمایش نام روز جاری داخل آن */
+.topbar-actions { align-items: center; }
+.topbar-actions .today,
+.topbar-actions .theme-toggle { height: 44px; min-height: 44px; box-sizing: border-box; }
+.topbar-actions .today { align-items: center; }
+.theme-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.theme-toggle-day { font-weight: 800; }
+.theme-toggle-icon { font-size: 15px; line-height: 1; }

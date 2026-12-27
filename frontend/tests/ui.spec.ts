@@ -1647,33 +1647,49 @@ test('تعدیل دستی مانده حساب صندوق', async ({ page }) => {
 })
 
 
-test('تم روشن و تیره انتخاب کاربر را حفظ می‌کند', async ({ page }) => {
+test('تم روشن و تیره انتخاب کاربر را حفظ می‌کند و کلید شب/روز نام روز جاری را نشان می‌دهد', async ({ page }) => {
   await page.goto('/')
   const root = page.locator('html')
-  const toggle = page.getByRole('button', { name: 'روز', exact: true })
+  const toggle = page.locator('.theme-toggle')
+  const expectedDay = await page.evaluate(
+    () => ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه'][new Date().getDay()],
+  )
 
   await expect(root).toHaveAttribute('data-theme', 'dark')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-  await expect(toggle).toHaveText(/روز/)
-  await expect(toggle).not.toContainText('تم')
+  await expect(toggle.locator('.theme-toggle-day')).toHaveText(expectedDay)
+  await expect(toggle.locator('.theme-toggle-icon')).toHaveText('☾')
   await toggle.click()
 
   await expect(root).toHaveAttribute('data-theme', 'light')
-  await expect(page.getByRole('button', { name: 'شب', exact: true })).toHaveAttribute('aria-pressed', 'false')
-  await expect(page.getByRole('button', { name: 'شب', exact: true })).toHaveText(/شب/)
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(toggle.locator('.theme-toggle-day')).toHaveText(expectedDay)
+  await expect(toggle.locator('.theme-toggle-icon')).toHaveText('☼')
 
   await page.reload()
   await expect(root).toHaveAttribute('data-theme', 'light')
-  await expect(page.getByRole('button', { name: 'شب', exact: true })).toBeVisible()
+  await expect(page.locator('.theme-toggle')).toBeVisible()
 })
 
-test('برند بدون زیرعنوان است و کلید شب/روز با فاصلهٔ تاریخ/ساعت و رنگ متضاد کنار آن قرار دارد', async ({ page }) => {
+test('برند بدون زیرعنوان است و کلید شب/روز هم‌ارتفاع تاریخ/ساعت با رنگ متضاد کنار آن قرار دارد', async ({ page }) => {
   await page.goto('/')
   const header = page.locator('header.topbar')
   await expect(header).not.toContainText('حسابداری و مدیریت فروشگاه')
   const brand = page.locator('.brand')
-  const toggle = page.locator('.topbar-actions').getByRole('button', { name: 'روز', exact: true })
+  const actions = page.locator('.topbar-actions')
+  const toggle = actions.locator('.theme-toggle')
+  const today = actions.locator('.today')
   await expect(toggle).toBeVisible()
+  await expect(today).toBeVisible()
+  const toggleBox = await toggle.boundingBox()
+  const todayBox = await today.boundingBox()
+  expect(toggleBox).not.toBeNull()
+  expect(todayBox).not.toBeNull()
+  // کلید شب/روز هم‌ارتفاع جعبهٔ تاریخ/ساعت و کنار آن است
+  expect(Math.abs(toggleBox!.height - todayBox!.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(toggleBox!.y - todayBox!.y)).toBeLessThanOrEqual(1)
+  expect(toggleBox!.x).toBeGreaterThan(todayBox!.x)
+  expect(Math.abs(toggleBox!.x - (todayBox!.x + todayBox!.width))).toBeLessThanOrEqual(14)
   const gaps = await page.evaluate(() => ({
     brand: getComputedStyle(document.querySelector('.brand')!).gap,
     today: getComputedStyle(document.querySelector('.today')!).gap,
@@ -1736,7 +1752,7 @@ test('کنتراست دکمهٔ اصلی و متن کم‌رنگ در هر دو 
     return result
   })
   for (const theme of ['dark', 'light'] as const) {
-    if (theme === 'light') await page.getByRole('button', { name: 'روز', exact: true }).click()
+    if (theme === 'light') await page.locator('.theme-toggle').click()
     const result = await ratios()
     expect(result.button, `primary button contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
     expect(result.muted, `muted text contrast in ${theme} theme`).toBeGreaterThanOrEqual(4.5)
@@ -2215,4 +2231,48 @@ test('سند اصلاحی دستی: افزودن خط سمت راست ثبت و 
   expect(styles.thAlign).toBe('center')
   expect(styles.tdAlign).toBe('center')
   expect(Math.abs(styles.width - styles.panelWidth)).toBeLessThanOrEqual(2)
+})
+
+test('تنظیمات: توضیح تکراری هم‌نام با برچسب نمایش داده نمی‌شود', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'تنظیمات')
+  await page.getByRole('tab', { name: 'فروشگاه' }).click()
+  const panel = page.locator('section.settings-tab-panel')
+  await expect(panel.locator('.setting-field-copy label', { hasText: 'واحد پول پایه' })).toBeVisible()
+  await expect(panel.locator('.setting-field-copy span.muted', { hasText: /^واحد پول پایه$/ })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'رابط کاربری' }).click()
+  await expect(panel.locator('.setting-field-copy label', { hasText: 'تقویم نمایش' })).toBeVisible()
+  await expect(panel.locator('.setting-field-copy label', { hasText: 'زبان رابط کاربری' })).toBeVisible()
+  await expect(panel.locator('.setting-field-copy span.muted', { hasText: /^تقویم نمایش$/ })).toHaveCount(0)
+  await expect(panel.locator('.setting-field-copy span.muted', { hasText: /^زبان رابط کاربری$/ })).toHaveCount(0)
+})
+
+test('سند اصلاحی دستی: تاریخ سند به‌صورت placeholder داخل ورودی است', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'سند اصلاحی')
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'سند اصلاحی دستی' })
+  await expect(panel.locator('.date-label')).toHaveCount(0)
+  const dateInput = panel.locator('.date-field input.date-text')
+  await expect(dateInput).toHaveAttribute('placeholder', 'تاریخ سند')
+  await expect(dateInput).toHaveValue(/^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/)
+})
+
+test('چک‌ها: ورودی مبلغ میلیاردی با جداکننده هزارگان و ثبت درست', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'چک‌ها')
+  const form = page.locator('#cheque-create-form')
+  const amountInput = form.getByLabel('مبلغ چک')
+  await expect(amountInput).toBeVisible()
+  await amountInput.fill('1250000000')
+  await expect(amountInput).toHaveValue('1,250,000,000')
+  const contactSelect = form.locator('select').nth(1)
+  await contactSelect.selectOption({ index: 1 })
+  const chequeNo = `CHK-BIG-${Date.now()}`
+  await form.getByPlaceholder('شماره چک').fill(chequeNo)
+  await form.getByPlaceholder('بانک').fill('ملت')
+  await page.getByRole('button', { name: 'ثبت چک' }).click()
+  await expect(page.locator('.alert.ok')).toContainText('چک ثبت شد')
+  const row = page.locator('tbody tr', { hasText: chequeNo })
+  await expect(row).toContainText('1٬250٬000٬000')
 })

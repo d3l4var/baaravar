@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, rial, type Cheque, type Contact, type CashAccount } from '../api'
 import { gregorianToJalali, todayISO } from '../jalali'
 import JalaliDateInput from '../components/JalaliDateInput'
+import AmountInput from '../components/AmountInput'
 
 const STATUS_LABEL: Record<string, string> = {
   in_hand: 'در جریان',
@@ -169,14 +170,12 @@ export default function Cheques() {
                 </option>
               ))}
             </select>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              className="qty"
-              placeholder="مبلغ (ریال)"
+            <AmountInput
               value={amount}
-              onChange={(e) => setAmount(Number(e.target.value))}
+              onChange={setAmount}
+              max={999999999999}
+              placeholder="مبلغ (ریال)"
+              ariaLabel="مبلغ چک"
             />
           </div>
           <div className="row">

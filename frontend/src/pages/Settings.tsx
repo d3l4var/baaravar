@@ -232,7 +232,7 @@ export default function Settings() {
                 const id = `${s.category}/${s.key}`, value = draft[id] ?? s.value
                 const changed = value !== s.value
                 return <div className="setting-field" key={id}>
-                  <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>{s.description && <span className="muted">{s.description}</span>}</div>
+                  <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>{s.description && s.description !== (KEY_LABEL[s.key] ?? s.key) && <span className="muted">{s.description}</span>}</div>
                   <div className="setting-field-control">
                     {s.valueType === 'bool' ? <select aria-label={KEY_LABEL[s.key] ?? s.key} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })}><option value="1">فعال</option><option value="0">غیرفعال</option></select> :
                       <input aria-label={KEY_LABEL[s.key] ?? s.key} type="number" min="1" max={s.key === 'interval_hours' ? 720 : 1000} value={value} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />}
@@ -261,7 +261,7 @@ export default function Settings() {
                 else control = <input aria-label={KEY_LABEL[s.key] ?? s.key} value={value} disabled={!canEdit} onChange={(e) => setDraft({ ...draft, [id]: e.target.value })} />
                 return <div className="setting-field" key={id}>
                   <div className="setting-field-copy"><label>{KEY_LABEL[s.key] ?? s.key}</label>
-                    {s.description && <span className="muted">{s.description}</span>}
+                    {s.description && s.description !== (KEY_LABEL[s.key] ?? s.key) && <span className="muted">{s.description}</span>}
                     {!canEdit && <span className="muted">این مقدار سیستمی و محافظت‌شده است.</span>}
                     {(id === 'ui/calendar' || id === 'ui/language') && <span className="muted">گزینه‌های دیگر هنوز در کل برنامه پشتیبانی نمی‌شوند.</span>}
                   </div>
