@@ -2408,3 +2408,33 @@ tbody tr:not(.total-row):hover td {
 /* کالا و انبار: وسط‌چین کردن تب‌ها و چیپ‌های دسته‌بندی */
 .products-tabs { justify-content: center; }
 .products-page .chips { justify-content: center; }
+
+
+/* طرف حساب‌ها: نقش‌ها به‌صورت چیپ گرد با علامت تایید به‌جای چک‌باکس مربعی */
+.role-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin: 4px; padding: 8px 14px; min-height: 44px;
+  border: 1px solid var(--line); border-radius: 90px;
+  background: var(--surface-raised); color: var(--ink);
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.role-chip:hover { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); background: var(--surface-inset); }
+.role-chip input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.role-check {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--surface-inset);
+  color: var(--on-brand); font-size: 12px; font-weight: 800; line-height: 1;
+}
+.role-chip.active {
+  background: var(--brand-soft); border-color: var(--brand); color: var(--brand);
+}
+.role-chip.active .role-check { background: var(--brand); border-color: var(--brand); }
+.role-chip:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* ورودی تاریخ: عرض فشرده و هم‌ردیف با ورودی‌ها/سلکتورهای اطراف */
+.date-field { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; flex: 0 0 auto; max-width: 100%; }
+.date-field .date-control { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+.date-control input.date-text { flex: 0 0 132px; width: 132px; min-width: 0; }
+.date-field .date-label { white-space: nowrap; font-size: .8rem; color: var(--muted); }

@@ -238,16 +238,20 @@ export default function Contacts() {
             />
           </div>
           <div className="form-row">
-            {Object.entries(ROLE_LABEL).map(([role, label]) => (
-              <label key={role}>
-                <input
-                  type="checkbox"
-                  checked={roles.includes(role)}
-                  onChange={() => toggleRole(role)}
-                />{' '}
-                {label}
-              </label>
-            ))}
+            {Object.entries(ROLE_LABEL).map(([role, label]) => {
+              const active = roles.includes(role)
+              return (
+                <label key={role} className={active ? 'role-chip active' : 'role-chip'}>
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={() => toggleRole(role)}
+                  />
+                  <span className="role-check" aria-hidden="true">{active ? '✓' : ''}</span>
+                  <span>{label}</span>
+                </label>
+              )
+            })}
           </div>
         </form>
         {error && <div className="alert error">{error}</div>}
@@ -385,16 +389,20 @@ export default function Contacts() {
               />
             </div>
             <div className="row">
-              {Object.entries(ROLE_LABEL).map(([role, label]) => (
-                <label key={role}>
-                  <input
-                    type="checkbox"
-                    checked={eRoles.includes(role)}
-                    onChange={() => toggleEditRole(role)}
-                  />{' '}
-                  {label}
-                </label>
-              ))}
+              {Object.entries(ROLE_LABEL).map(([role, label]) => {
+                const active = eRoles.includes(role)
+                return (
+                  <label key={role} className={active ? 'role-chip active' : 'role-chip'}>
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() => toggleEditRole(role)}
+                    />
+                    <span className="role-check" aria-hidden="true">{active ? '✓' : ''}</span>
+                    <span>{label}</span>
+                  </label>
+                )
+              })}
               <button className="primary" type="submit" disabled={editBusy}>
                 {editBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
               </button>
