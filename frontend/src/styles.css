@@ -2462,3 +2462,12 @@ tbody tr:not(.total-row):hover td {
 .help-section h3 { font-size: .9rem; margin: 0 0 6px; color: var(--ink); }
 .help-modal .page-help-steps { margin: 0; padding-inline-start: 18px; line-height: 1.9; font-size: .88rem; }
 .header-help { display: none; }
+
+
+/* تب‌های گزارش‌ها و تنظیمات: وسط‌چین */
+.settings-tabs, .reports-tabs { justify-content: center; }
+/* جدول سند اصلاحی دستی: وسط‌چین و ستون‌های هم‌تراز */
+.reports-page table.inner { margin-inline: auto; width: 100%; }
+.reports-page table.inner th, .reports-page table.inner td { text-align: center; vertical-align: middle; }
+.reports-page table.inner select, .reports-page table.inner input { width: 100%; }
+.section-heading .section-actions { gap: 8px; align-items: center; }
