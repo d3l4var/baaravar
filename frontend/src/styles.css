@@ -228,7 +228,8 @@ button {
   padding: 9px 16px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--panel);
+  color: var(--ink);
   cursor: pointer;
 }
 
@@ -248,6 +249,26 @@ button.ghost {
   border: none;
   color: var(--bad);
   background: transparent;
+}
+
+button.danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+  font-weight: 600;
+}
+
+button.danger:hover {
+  filter: brightness(1.06);
+}
+
+button.danger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+:root[data-theme="dark"] button.danger {
+  color: #2a1110;
 }
 
 .totals {

@@ -1187,7 +1187,7 @@ test('مدیریت چک: ثبت، وصول و هشدار سررسید', async ({
   const contactSelect = chequeForm.locator('select').nth(1)
   const contactValue = await contactSelect.locator('option').nth(1).getAttribute('value')
   await contactSelect.selectOption(contactValue!)
-  await page.getByPlaceholder('مبلغ (ریال)').fill('75000')
+  await chequeForm.getByLabel('مبلغ چک').fill('75000')
   const chequeNo = `CHK-${Date.now()}`
   await page.getByPlaceholder('شماره چک').fill(chequeNo)
   await page.getByPlaceholder('بانک').fill('ملت')
@@ -2275,4 +2275,116 @@ test('چک‌ها: ورودی مبلغ میلیاردی با جداکننده ه
   await expect(page.locator('.alert.ok')).toContainText('چک ثبت شد')
   const row = page.locator('tbody tr', { hasText: chequeNo })
   await expect(row).toContainText('1٬250٬000٬000')
+})
+
+test('ورودی مبلغ هزینه و چک: جای‌نگهدار 100,000,000 ریال و ظرفیت ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'هزینه‌ها')
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ثبت هزینه' })
+  const amount = panel.getByLabel('مبلغ هزینه')
+  await expect(amount).toHaveAttribute('placeholder', '100,000,000 ریال')
+  await amount.fill('999999999999')
+  await expect(amount).toHaveValue('999,999,999,999')
+  await amount.fill('1234567890123')
+  await expect(amount).toHaveValue('999,999,999,999')
+
+  await navigateTo(page, 'چک‌ها')
+  const chequeAmount = page.locator('#cheque-create-form').getByLabel('مبلغ چک')
+  await expect(chequeAmount).toHaveAttribute('placeholder', '100,000,000 ریال')
+  await chequeAmount.fill('999999999999')
+  await expect(chequeAmount).toHaveValue('999,999,999,999')
+})
+
+test('ورودی قیمت کالا: جای‌نگهدار 100,000,000 ریال و ظرفیت ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
+  const price = page.locator('section.product-create').getByLabel('قیمت فروش')
+  await expect(price).toHaveAttribute('placeholder', '100,000,000 ریال')
+  await price.fill('999999999999')
+  await expect(price).toHaveValue('999,999,999,999')
+  await price.fill('1234567890123')
+  await expect(price).toHaveValue('999,999,999,999')
+})
+
+test('ورودی قیمت واحد فروش: جای‌نگهدار 100,000,000 ریال و ظرفیت ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'فروش')
+  const barcode = page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید')
+  await barcode.fill('6260102345674')
+  await barcode.press('Enter')
+  const unitPrice = page.locator('.numpad-input').first()
+  await expect(unitPrice).toHaveAttribute('placeholder', '100,000,000 ریال')
+  await unitPrice.fill('999999999999')
+  await expect(unitPrice).toHaveValue('999,999,999,999')
+})
+
+test('انتخابگر تاریخ شناور است و اسکرول صفحه را تغییر نمی‌دهد؛ تپ روی ورودی خالی تاریخ امروز را پر می‌کند', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  await openProductsTab(page, 'ایمپورت و کالای جدید')
+  const form = page.locator('section.product-create')
+  const dateInput = form.locator('.date-field input.date-text')
+  await expect(dateInput).toHaveValue('')
+  // کلیک روی ورودی خالی، تاریخ امروز را پیش‌فرض پر می‌کند
+  await dateInput.click()
+  await expect(dateInput).toHaveValue(/^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/)
+
+  const before = await page.evaluate(() => document.documentElement.scrollHeight)
+  await form.locator('.date-field .date-picker').click()
+  const popover = form.locator('.date-popover')
+  await expect(popover).toBeVisible()
+  const geom = await popover.evaluate((el) => {
+    const style = getComputedStyle(el)
+    const rect = el.getBoundingClientRect()
+    return { position: style.position, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, vw: window.innerWidth, vh: window.innerHeight }
+  })
+  expect(geom.position).toBe('fixed')
+  expect(geom.top).toBeGreaterThanOrEqual(0)
+  expect(geom.left).toBeGreaterThanOrEqual(0)
+  expect(geom.right).toBeLessThanOrEqual(geom.vw)
+  expect(geom.bottom).toBeLessThanOrEqual(geom.vh)
+  const after = await page.evaluate(() => document.documentElement.scrollHeight)
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(1)
+  await page.keyboard.press('Escape')
+  await expect(popover).toHaveCount(0)
+})
+
+test('تم تیره: دکمهٔ جست‌وجوی فاکتورها و دکمهٔ حذف در پاپ‌آپ کنتراست کافی دارند', async ({ page }) => {
+  await page.goto('/')
+  await page.addStyleTag({ content: '* { transition: none !important; }' })
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  const contrast = async (selector: string) => page.evaluate((sel) => {
+    const el = document.querySelector(sel) as HTMLElement | null
+    if (!el) return null
+    const style = getComputedStyle(el)
+    const luminance = (color: string) => {
+      const channels = color.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? []
+      const linear = channels.map((value) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+    const values = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a)
+    return { ratio: (values[0] + 0.05) / (values[1] + 0.05), color: style.color, bg: style.backgroundColor }
+  }, selector)
+
+  await navigateTo(page, 'فاکتورها')
+  const search = await contrast('form button[type="submit"]')
+  expect(search, 'invoices search button').not.toBeNull()
+  expect(search!.ratio, JSON.stringify(search)).toBeGreaterThanOrEqual(4.5)
+
+  await navigateTo(page, 'کالاها و انبار')
+  const name = `دسته تم تیره ${Date.now()}`
+  await page.getByPlaceholder('نام دسته‌بندی').fill(name)
+  await page.getByRole('button', { name: 'افزودن دسته' }).click()
+  await expect(page.getByText(`دسته‌بندی «${name}» ثبت شد`)).toBeVisible()
+  await page.locator('.chip', { hasText: name }).locator('.chip-del').click()
+  const dialog = page.locator('.confirm-dialog')
+  await expect(dialog).toBeVisible()
+  const danger = await contrast('.confirm-dialog button.danger')
+  expect(danger, 'delete category danger button').not.toBeNull()
+  expect(danger!.ratio, JSON.stringify(danger)).toBeGreaterThanOrEqual(4.5)
+  await dialog.getByRole('button', { name: 'انصراف' }).click()
 })

@@ -174,7 +174,7 @@ export default function Cheques() {
               value={amount}
               onChange={setAmount}
               max={999999999999}
-              placeholder="مبلغ (ریال)"
+              placeholder="100,000,000 ریال"
               ariaLabel="مبلغ چک"
             />
           </div>

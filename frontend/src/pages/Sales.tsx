@@ -644,8 +644,8 @@ export default function Sales() {
                       <NumberPadInput
                         value={l.unitPrice}
                         onChange={(v) => setPrice(l.productId, v)}
-                        max={999999999}
-                        placeholder="قیمت واحد"
+                        max={999999999999}
+                        placeholder="100,000,000 ریال"
                       />
                       <button
                         className="ghost"
@@ -675,7 +675,7 @@ export default function Sales() {
                 value={invoiceDiscount}
                 onChange={setInvoiceDiscount}
                 max={netTotal}
-                placeholder="۰ تا جمع خالص کالا"
+                placeholder="100,000,000 ریال"
               />
               <div>
                 مبلغ کالا پس از تخفیف کل: <strong>{rial(netTotal - invoiceDiscount)}</strong>
@@ -694,7 +694,7 @@ export default function Sales() {
                 value={effectivePaid}
                 onChange={setPaid}
                 max={maxPaid}
-                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+                placeholder="100,000,000 ریال"
               />
               {effectivePaid > 0 && (
                 <label>

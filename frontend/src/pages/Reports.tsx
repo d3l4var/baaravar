@@ -687,7 +687,7 @@ export default function Reports() {
                         setJvLines((ls) => ls.map((l, idx) => (idx === i ? { ...l, debit: v } : l)))
                       }
                       max={999999999999}
-                      placeholder="۰"
+                      placeholder="100,000,000 ریال"
                       ariaLabel={`بدهکار خط ${i + 1}`}
                     />
                   </td>
@@ -698,7 +698,7 @@ export default function Reports() {
                         setJvLines((ls) => ls.map((l, idx) => (idx === i ? { ...l, credit: v } : l)))
                       }
                       max={999999999999}
-                      placeholder="۰"
+                      placeholder="100,000,000 ریال"
                       ariaLabel={`بستانکار خط ${i + 1}`}
                     />
                   </td>
