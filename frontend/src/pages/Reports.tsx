@@ -36,6 +36,14 @@ export default function Reports() {
   const [cashFlow, setCashFlow] = useState<CashFlowReport | null>(null)
   const [suggestions, setSuggestions] = useState<PurchaseSuggestion[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [reportTab, setReportTab] = useState<'statements' | 'sales' | 'ledger' | 'purchase' | 'journal'>('statements')
+  const reportTabs: { id: typeof reportTab; label: string }[] = [
+    { id: 'statements', label: 'صورت‌های مالی' },
+    { id: 'sales', label: 'فروش و سود' },
+    { id: 'ledger', label: 'نقدی و دفتر کل' },
+    { id: 'purchase', label: 'سفارش خرید' },
+    { id: 'journal', label: 'سند اصلاحی دستی' },
+  ]
 
   // سند اصلاحی دستی (P0-0057)
   const [jvDate, setJvDate] = useState(todayISO())
@@ -145,13 +153,39 @@ export default function Reports() {
     <div className="stack reports-page">
       <PageHelp
         title="گزارش‌ها"
-        steps={[
-      "بازهٔ تاریخ را انتخاب کنید؛ گزارش‌ها بر همان بازه محاسبه می‌شوند.",
-      "سود و زیان، ترازنامه، دفتر کل، جریان نقدی و فروش به تفکیک کالا در همین صفحه‌اند.",
-      "ترازنامه باید همیشه متوازن باشد؛ اگر نبود یعنی سندی ناقص ثبت شده است.",
-      "گزارش‌ها فقط‌خواندنی‌اند و هیچ سندی نمی‌سازند.",
+        can={[
+          "با زبانه‌های بالا بین صورت‌های مالی، فروش و سود، نقدی و دفتر کل، سفارش خرید و سند اصلاحی دستی جابه‌جا شوید.",
+          "سود و زیان، ترازنامه، تراز آزمایشی، فروش به تفکیک کالا/دسته/ماه/روز، جریان نقدی، دفتر کل و پیشنهاد سفارش خرید را می‌بینید.",
+          "در دفتر کل حساب، حساب را انتخاب کنید تا گردش و ماندهٔ تجمعی آن را ببینید.",
+          "در «سند اصلاحی دستی» می‌توانید سند متوازن با چند خط ثبت کنید.",
         ]}
+        inputs={[
+          "همهٔ اعداد از اسناد ثبت‌شده در فروش، خرید، صندوق و بانک، هزینه‌ها، چک‌ها و انبارگردانی می‌آید.",
+          "ترازنامه و سود و زیان از دفتر کل خوانده می‌شوند؛ اگر سندی ناقص یا نامتوازن باشد، ترازنامه نامتوازن نمایش داده می‌شود.",
+        ]}
+        outputs={[
+          "گزارش‌ها فقط‌خواندنی‌اند و سندی نمی‌سازند.",
+          "تنها «سند اصلاحی دستی» سند جدید در دفتر کل می‌سازد که در ترازنامه، تراز آزمایشی، سود و زیان و دفتر کل حساب‌ها دیده می‌شود.",
+          "سند اصلاحی در دورهٔ باز ثبت می‌شود و پس از ثبت تغییرناپذیر است.",
+        ]}
+        note="ترازنامه باید همیشه متوازن باشد؛ اگر نبود یعنی سندی ناقص ثبت شده است."
       />
+      <div className="settings-tabs reports-tabs" role="tablist" aria-label="بخش‌های گزارش">
+        {reportTabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`reports-tab-${item.id}`}
+            aria-selected={reportTab === item.id}
+            className={reportTab === item.id ? 'settings-tab active' : 'settings-tab'}
+            onClick={() => setReportTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {reportTab === 'statements' && (<>
       <section className="panel report-pnl">
         <h2>صورت سود و زیان</h2>
         <table>
@@ -274,7 +308,9 @@ export default function Reports() {
           </tbody>
         </table>
       </section>
+      </>)}
 
+      {reportTab === 'sales' && (<>
       <section className="panel report-net-sales">
         <h2>فروش خالص به تفکیک کالا</h2>
         {byProduct.length === 0 ? (
@@ -400,6 +436,34 @@ export default function Reports() {
         )}
       </section>
 
+      <section className="panel report-daily-sales">
+        <h2>فروش روزانه</h2>
+        {daily.length === 0 ? (
+          <p className="muted">فروشی ثبت نشده است.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>تاریخ</th>
+                <th>تعداد سند</th>
+                <th>مبلغ فروش</th>
+              </tr>
+            </thead>
+            <tbody>
+              {daily.map((d) => (
+                <tr key={d.date}>
+                  <td title={d.date}>{gregorianToJalali(d.date)}</td>
+                  <td>{d.count}</td>
+                  <td>{rial(d.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      </>)}
+
+      {reportTab === 'purchase' && (<>
       <section className="panel">
         <div className="row no-print" style={{ justifyContent: 'space-between' }}>
           <h2>لیست سفارش تأمین‌کننده</h2>
@@ -443,7 +507,9 @@ export default function Reports() {
           </div>
         )}
       </section>
+      </>)}
 
+      {reportTab === 'ledger' && (<>
       <section className="panel report-cashflow">
         <h2>صورت جریان نقدی</h2>
         {cashFlow ? (
@@ -556,39 +622,30 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel report-daily-sales">
-        <h2>فروش روزانه</h2>
-        {daily.length === 0 ? (
-          <p className="muted">فروشی ثبت نشده است.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>تاریخ</th>
-                <th>تعداد سند</th>
-                <th>مبلغ فروش</th>
-              </tr>
-            </thead>
-            <tbody>
-              {daily.map((d) => (
-                <tr key={d.date}>
-                  <td title={d.date}>{gregorianToJalali(d.date)}</td>
-                  <td>{d.count}</td>
-                  <td>{rial(d.total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
 
+      </>)}
+
+      {reportTab === 'journal' && (<>
       <section className="panel">
-        <div className="section-heading"><h2>سند اصلاحی دستی</h2><button className="primary" type="submit" form="manual-journal-form" disabled={jvBusy}>{jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}</button></div>
+        <div className="section-heading">
+          <h2>سند اصلاحی دستی</h2>
+          <div className="section-heading-actions">
+            <button
+              type="button"
+              className="ghost"
+              form="manual-journal-form"
+              onClick={() => setJvLines((ls) => [...ls, { accountCode: '', debit: 0, credit: 0 }])}
+            >
+              افزودن خط
+            </button>
+            <button className="primary" type="submit" form="manual-journal-form" disabled={jvBusy}>{jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}</button>
+          </div>
+        </div>
         <p className="muted">
           برای اصلاحات و ثبت‌های دستی؛ سند باید متوازن باشد و در دورهٔ باز ثبت می‌شود.
           پس از ثبت، سند تغییرناپذیر است.
         </p>
-        <form id="manual-journal-form" onSubmit={submitJournal} className="stack">
+        <form id="manual-journal-form" onSubmit={submitJournal} className="stack manual-journal-form">
           <div className="row">
             <JalaliDateInput value={jvDate} onChange={setJvDate} label="تاریخ سند" />
             <input
@@ -599,7 +656,7 @@ export default function Reports() {
               onChange={(e) => setJvDesc(e.target.value)}
             />
           </div>
-          <table className="inner">
+          <table className="inner manual-journal-table">
             <thead>
               <tr>
                 <th>حساب</th>
@@ -666,14 +723,7 @@ export default function Reports() {
               ))}
             </tbody>
           </table>
-          <div className="row">
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => setJvLines((ls) => [...ls, { accountCode: '', debit: 0, credit: 0 }])}
-            >
-              افزودن خط
-            </button>
+          <div className="row manual-journal-totals">
             <span className="muted">
               جمع بدهکار: {rial(jvDebitTotal)} — جمع بستانکار: {rial(jvCreditTotal)}
               {jvDebitTotal !== jvCreditTotal ? ' (نامتوازن)' : ''}
@@ -683,6 +733,7 @@ export default function Reports() {
           {jvMessage && <div className="alert ok">{jvMessage}</div>}
         </form>
       </section>
+      </>)}
     </div>
   )
 }

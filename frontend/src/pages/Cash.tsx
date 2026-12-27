@@ -56,7 +56,7 @@ export default function Cash() {
 
   // مغایرت‌گیری صورت‌حساب بانکی
   const [recAccountId, setRecAccountId] = useState('')
-  const [recDate, setRecDate] = useState(todayISO())
+  const [recDate, setRecDate] = useState('')
   const [recLines, setRecLines] = useState('')
   const [recUseClosing, setRecUseClosing] = useState(false)
   const [recClosing, setRecClosing] = useState(0)
@@ -72,6 +72,10 @@ export default function Cash() {
     e.preventDefault()
     if (!recAccountId) {
       setRecError('حساب بانکی را انتخاب کنید')
+      return
+    }
+    if (!recDate) {
+      setRecError('تاریخ صورت‌حساب را انتخاب کنید')
       return
     }
     const lines: { date: string; amount: number; description?: string }[] = []
@@ -124,8 +128,6 @@ export default function Cash() {
           setFromId((prev) => prev || list[0].id)
           setToId((prev) => prev || list[1].id)
         }
-        const bank = list.find((a: CashAccount) => a.type === 'bank')
-        setRecAccountId((prev) => prev || bank?.id || list[0]?.id || '')
       })
       .catch((e: Error) => setError(e.message))
   }
@@ -330,12 +332,21 @@ export default function Cash() {
     <div className="stack cash-page">
       <PageHelp
         title="صندوق و بانک"
-        steps={[
-      "ماندهٔ هر صندوق/بانک و کل موجودی نقدی در بالای صفحه نمایش داده می‌شود.",
-      "«دریافت» و «پرداخت» وجه را با تخصیص به فاکتور یا به‌صورت پیش‌دریافت ثبت می‌کنند.",
-      "«انتقال و تسویه کارت‌خوان» پول را بین صندوق و بانک جابه‌جا می‌کند.",
-      "در «مغایرت‌گیری بانکی» ردیف‌های صورت‌حساب بانک را وارد کنید تا اقلام تطبیق‌خورده و اختلاف مشخص شود.",
-      "حساب‌های صندوق/بانک را می‌توانید اضافه، ویرایش یا غیرفعال کنید.",
+        can={[
+          "ماندهٔ هر صندوق/بانک و کل موجودی نقدی را در بالای صفحه می‌بینید و حساب جدید اضافه، ویرایش، غیرفعال یا حذف می‌کنید.",
+          "«ثبت دریافت» و «ثبت پرداخت» وجه را با تخصیص به طلب/بدهی طرف حساب یا به‌صورت پیش‌دریافت/پیش‌پرداخت ثبت می‌کنند.",
+          "«انتقال و تسویه کارت‌خوان» پول را بین حساب‌ها جابه‌جا می‌کند و کارمزد کارت‌خوان را به هزینه بانکی می‌برد.",
+          "«تعدیل مانده» مانده واقعی شمارش‌شده را با سند تعدیل جایگزین می‌کند و «مغایرت‌گیری بانکی» ردیف‌های صورت‌حساب را با دفتر تطبیق می‌دهد.",
+        ]}
+        inputs={[
+          "مانده‌ها از فروش نقدی، دریافت/پرداخت‌ها، هزینه‌ها، چک‌های وصول‌شده، انتقال‌ها و تعدیل‌ها می‌آید.",
+          "طرف حساب‌ها از بخش طرف حساب‌ها و ماندهٔ طلب/بدهی آن‌ها از فروش و خرید نسیه می‌آید.",
+        ]}
+        outputs={[
+          "دریافت/پرداخت طلب یا بدهی طرف حساب را تسویه می‌کند و مازاد آن پیش‌دریافت/پیش‌پرداخت می‌سازد.",
+          "هزینه‌ها از همین حساب‌ها پرداخت می‌شوند و چک‌های وصول/تسویه‌شده به حساب بانکی می‌آیند.",
+          "انتقال و تسویه کارت‌خوان فقط بین حساب‌ها جابه‌جا می‌کند؛ کارمزد به هزینهٔ بانکی می‌رود.",
+          "مغایرت‌گیری بانکی فقط‌خواندنی است و سندی نمی‌سازد؛ همهٔ گردش‌ها در گزارش جریان نقدی و ترازنامه دیده می‌شود.",
         ]}
         note="حساب دارای مانده یا سابقه تراکنش حذف نمی‌شود؛ فقط غیرفعال می‌شود."
       />
@@ -737,24 +748,29 @@ export default function Cash() {
           وارد کنید. تطبیق فقط‌خواندنی است و سندی نمی‌سازد.
         </p>
         <form id="bank-reconciliation-form" onSubmit={submitReconcile} className="stack">
-          <div className="row">
-            <label className="inline-label">
-              حساب
-              <select
-                aria-label="حساب مغایرت‌گیری"
-                value={recAccountId}
-                onChange={(e) => setRecAccountId(e.target.value)}
-              >
-                {accounts
-                  .filter((a) => a.isActive)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <JalaliDateInput value={recDate} onChange={setRecDate} label="تاریخ صورت‌حساب" />
+          <div className="row recon-row">
+            <select
+              className="recon-account"
+              aria-label="حساب مغایرت‌گیری"
+              value={recAccountId}
+              onChange={(e) => setRecAccountId(e.target.value)}
+            >
+              <option value="">حساب</option>
+              {accounts
+                .filter((a) => a.isActive)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+            </select>
+            <JalaliDateInput
+              value={recDate}
+              onChange={setRecDate}
+              label=""
+              placeholder="تاریخ صورت‌حساب"
+              className="recon-date"
+            />
             <label className="check-chip">
               <input
                 type="checkbox"

@@ -19,7 +19,7 @@
 | PR باز | فقط #5 (Draft، superseded، ادغام نمی‌شود) |
 | Migration | ۷۱ فایل (آخرین: `0075_valuation_allocation_layer_identity.sql`) |
 | آزمون Go | ۳۱ بستهٔ دارای تست، ۱۳۳ فایل تست، ۴۱۰ تابع Test؛ `go test -count=1 -cover ./...` = EXIT=0 |
-| آزمون مرورگری | ۹۲ سناریوی Playwright (روی دادهٔ نمایشی تازه: 92 passed) |
+| آزمون مرورگری | ۹۵ سناریوی Playwright (روی دادهٔ نمایشی تازه: 95 passed) |
 | پوشش کلیدی | accounting 89.6% · reconcile 85.3% · partner 82.2% · journal 81.2% · products 80.7% · contacts 79.8% · reporting 78.4% · sqlite 76.3% · api 74.3% |
 | CI | سبز روی `67761e2` (run `52041139495`): Go vet/gofmt + race، UI build+E2E، Desktop/Xvfb، Linux package و Gitleaks |
 | اصلاحات UI (دور ۱۰۰–۱۰۱) | حباب راهنما/سرصفحهٔ هشدار/کلید افزودن/وسط‌چینی (PR #18)؛ چیپ گرد نقش‌های طرف حساب و ورودی تاریخ فشرده و هم‌ردیف در صندوق/مغایرت‌گیری محدود به `.cash-page` (PR #19) |

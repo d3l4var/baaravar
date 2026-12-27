@@ -2438,3 +2438,61 @@ tbody tr:not(.total-row):hover td {
 .cash-page .date-field .date-control { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .cash-page .date-control input.date-text { flex: 0 0 132px; width: 132px; min-width: 0; }
 .cash-page .date-field .date-label { white-space: nowrap; font-size: .8rem; color: var(--muted); }
+
+
+/* ── راهنما: کلید کنار برند، بلور بخش و کارت راهنما در وسط بخش ── */
+.brand .help-bubble { margin-inline-start: 4px; }
+.content.is-helping > .stack { filter: blur(3px); opacity: .55; pointer-events: none; user-select: none; }
+.help-overlay {
+  position: fixed; inset: 0; z-index: 30;
+  display: grid; place-items: center;
+  padding: 104px 24px 24px;
+  background: color-mix(in srgb, var(--bg) 40%, transparent);
+  backdrop-filter: blur(2px);
+}
+.help-overlay .page-help {
+  width: min(640px, 92vw); max-height: 78vh; overflow: auto;
+  margin: 0; padding: 22px 26px;
+  border-radius: 18px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink);
+  box-shadow: var(--shadow-soft); text-align: start;
+}
+.page-help-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.page-help-head .page-help-title { margin: 0; font-size: 1.05rem; color: var(--brand); }
+.page-help-close { min-height: 36px; padding: 0 14px; }
+.page-help-group { margin-top: 14px; }
+.page-help-group h3 { margin: 0 0 6px; font-size: .86rem; font-weight: 800; color: var(--brand); }
+.page-help-list { margin: 0; padding-inline-start: 18px; line-height: 1.9; font-size: .9rem; }
+.page-help-list li + li { margin-top: 2px; }
+
+/* ── طرف حساب‌ها: مارجین و پس‌زمینهٔ چیپ‌های نقش؛ انتخاب با کادر ۹۰ درجه و علامت تایید ── */
+.role-chip { margin: 6px; background: var(--surface-inset); }
+.role-chip.active { border-radius: 90px; background: var(--brand-soft); }
+
+/* ── صندوق و بانک: ورودی تاریخ هم‌عرض و هم‌ارتفاع با سلکتورها و ورودی‌های هم‌ردیف ── */
+.cash-page .form-grid .form-row > label.inline-label { min-height: 68px; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field { width: 100%; flex: 1 1 auto; align-items: stretch; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field .date-control { flex: 1 1 auto; position: relative; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field .date-control input.date-text { flex: 1 1 auto; width: 100%; min-width: 0; padding-left: 48px; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field .date-picker { position: absolute; inset-inline-end: 2px; top: 2px; width: 40px; height: 40px; min-height: 40px; }
+
+/* ── مغایرت‌گیری بانکی: برچسب داخل کنترل‌ها؛ ورودی تاریخ نصف سلکتور؛ یک خط ── */
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row { display: flex; align-items: center; gap: 10px; max-width: 820px; }
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row > .recon-account { flex: 3 1 0; min-width: 0; }
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row > .date-field { flex: 2 1 0; min-width: 0; flex-direction: row; align-items: center; }
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row > .date-field .date-control { flex: 1 1 auto; }
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row > .date-field .date-control input.date-text { flex: 1 1 auto; width: auto; min-width: 0; }
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row > .check-chip { flex: 0 0 auto; }
+.cash-reconciliation-panel #bank-reconciliation-form > .row.recon-row > .amount-input { flex: 1 1 140px; min-width: 0; }
+
+/* ── گزارش‌ها و تنظیمات: زبانه‌های وسط‌چین ── */
+.settings-tabs { justify-content: center; }
+.reports-tabs { justify-content: center; }
+
+/* ── گزارش‌ها: سند اصلاحی دستی — کلید افزودن خط کنار ثبت، جدول و فرم وسط‌چین ── */
+.section-heading-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reports-page .manual-journal-form { width: min(760px, 100%); margin-inline: auto; }
+.reports-page .manual-journal-form .date-field { flex: 0 0 auto; }
+.reports-page .manual-journal-form .date-control input.date-text { flex: 0 0 140px; width: 140px; }
+.reports-page .manual-journal-table { width: 100%; }
+.reports-page .manual-journal-totals { justify-content: center; }
