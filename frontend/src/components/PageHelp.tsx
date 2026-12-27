@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useContext, useEffect } from 'react'
+import { HelpContext } from '../HelpContext'
 
 interface Props {
   title: string
@@ -8,34 +9,17 @@ interface Props {
 }
 
 /**
- * راهنمای درون‌بخشی: کلید حبابی کوچک در بالای بخش، و متن راهنما زیر آن.
- * هر بخش راهنمای خودش را دارد و وضعیت باز/بسته محلی است.
+ * راهنمای درون‌بخشی: محتوای راهنمای هر صفحه را به سربرگ (کنار تاریخ) ثبت می‌کند.
+ * حباب «راهنما» در سربرگ نمایش داده می‌شود و وضعیت باز/بسته با تغییر صفحه بسته می‌شود.
  */
 export default function PageHelp({ title, steps, note }: Props) {
-  const [open, setOpen] = useState(false)
+  const { setHelp } = useContext(HelpContext)
+  const stepsKey = JSON.stringify(steps)
 
-  return (
-    <div className="help-wrap">
-      <button
-        type="button"
-        className={open ? 'help-bubble active' : 'help-bubble'}
-        onClick={() => setOpen((v) => !v)}
-        title={open ? 'پنهان‌کردن راهنمای این بخش' : 'نمایش راهنمای این بخش'}
-        aria-expanded={open}
-      >
-        راهنما
-      </button>
-      {open && (
-        <section className="panel page-help" aria-label={`راهنمای ${title}`}>
-          <h2 className="page-help-title">راهنمای {title}</h2>
-          <ol className="page-help-steps">
-            {steps.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ol>
-          {note && <p className="muted page-help-note">{note}</p>}
-        </section>
-      )}
-    </div>
-  )
+  useEffect(() => {
+    setHelp({ title, steps: JSON.parse(stepsKey) as string[], note })
+    return () => setHelp(null)
+  }, [title, stepsKey, note, setHelp])
+
+  return null
 }

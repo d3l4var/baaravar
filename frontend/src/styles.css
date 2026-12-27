@@ -2388,3 +2388,23 @@ tbody tr:not(.total-row):hover td {
     text-align: center;
   }
 }
+
+
+/* سربرگ: حباب راهنما سمت راست تاریخ با فاصلهٔ تاریخ از ساعت */
+.topbar-actions { gap: 7px; }
+.header-help { position: relative; align-items: center; }
+.header-help .page-help {
+  position: absolute; top: calc(100% + 8px); inset-inline-end: 0;
+  width: min(420px, 90vw); z-index: 95; text-align: start;
+  box-shadow: var(--shadow-soft);
+}
+/* میزکار: پاپ‌آپ کوتاه نتیجهٔ به‌روزرسانی اعلان‌ها */
+.toast {
+  position: fixed; z-index: 120; inset-inline: 0; bottom: 24px; margin-inline: auto;
+  width: max-content; max-width: 90vw; padding: 10px 16px; border-radius: 12px;
+  background: var(--brand); color: var(--on-brand); font-weight: 700;
+  box-shadow: var(--shadow-soft); text-align: center;
+}
+/* کالا و انبار: وسط‌چین کردن تب‌ها و چیپ‌های دسته‌بندی */
+.products-tabs { justify-content: center; }
+.products-page .chips { justify-content: center; }

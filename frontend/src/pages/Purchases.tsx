@@ -392,7 +392,7 @@ export default function Purchases() {
               }
             }}
           />
-          <button type="submit">افزودن</button>
+          <button type="submit" className="primary">افزودن</button>
         </form>
         {suggOpen && sugg.length > 0 && (
           <div className="suggest-inline" role="listbox" aria-label="پیشنهاد کالا">

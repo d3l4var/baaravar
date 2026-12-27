@@ -14,6 +14,7 @@ import Expenses from './pages/Expenses'
 import Settings from './pages/Settings'
 import Reports from './pages/Reports'
 import { todayJalali } from './jalali'
+import { HelpContext, type HelpContent } from './HelpContext'
 import ErrorBoundary from './ErrorBoundary'
 
 type Tab =
@@ -157,6 +158,8 @@ export default function App() {
   }, [])
   // کد دسترسی فقط وقتی لازم می‌شود که سرور با --host غیرمحلی و توکن اجرا شده باشد
   const [needToken, setNeedToken] = useState(false)
+  const [help, setHelp] = useState<HelpContent | null>(null)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
   useEffect(() => {
     const onUnauthorized = () => setNeedToken(true)
@@ -167,11 +170,15 @@ export default function App() {
   // ساعت جاری برای نمایش تاریخ و ساعت در سرصفحه
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
+    setHelpOpen(false)
+  }, [help?.title])
+  useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 30000)
     return () => window.clearInterval(t)
   }, [])
 
   return (
+    <HelpContext.Provider value={{ setHelp }}>
     <div className="app">
       <header className="topbar">
         <div className="topbar-top">
@@ -182,6 +189,30 @@ export default function App() {
             </button>
           </div>
           <div className="topbar-actions">
+            {help && (
+              <div className="help-wrap header-help">
+                <button
+                  type="button"
+                  className={helpOpen ? 'help-bubble active' : 'help-bubble'}
+                  onClick={() => setHelpOpen((v) => !v)}
+                  title={helpOpen ? 'پنهان‌کردن راهنمای این بخش' : 'نمایش راهنمای این بخش'}
+                  aria-expanded={helpOpen}
+                >
+                  راهنما
+                </button>
+                {helpOpen && (
+                  <section className="panel page-help" aria-label={`راهنمای ${help.title}`}>
+                    <h2 className="page-help-title">راهنمای {help.title}</h2>
+                    <ol className="page-help-steps">
+                      {help.steps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                    </ol>
+                    {help.note && <p className="muted page-help-note">{help.note}</p>}
+                  </section>
+                )}
+              </div>
+            )}
             <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
             <span className="today-time">
@@ -343,5 +374,6 @@ export default function App() {
         </ErrorBoundary>
       </main>
     </div>
+    </HelpContext.Provider>
   )
 }
