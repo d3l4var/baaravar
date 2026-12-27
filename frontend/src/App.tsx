@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import './navigation.css'
+import NavIcon, { type NavIconName } from './components/NavIcon'
 import { api, setAccessToken, setCurrencyDisplay } from './api'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
@@ -46,27 +47,27 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'reports', label: 'گزارش‌ها' },
 ]
 
-const NAV_GROUPS: { id: string; label: string; icon: string; primary: Tab; ids: Tab[] }[] = [
-  { id: 'operations', label: 'عملیات', icon: '⇄', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
-  { id: 'inventory', label: 'کالا و انبار', icon: '▦', primary: 'products', ids: ['products', 'stocktake'] },
-  { id: 'finance', label: 'مالی', icon: '﷼', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
-  { id: 'analysis', label: 'تحلیل', icon: '↗', primary: 'reports', ids: ['reports'] },
-  { id: 'management', label: 'مدیریت', icon: '⚙', primary: 'settings', ids: ['settings'] },
+const NAV_GROUPS: { id: string; label: string; icon: NavIconName; primary: Tab; ids: Tab[] }[] = [
+  { id: 'operations', label: 'عملیات', icon: 'operations', primary: 'sales', ids: ['sales', 'purchases', 'invoices'] },
+  { id: 'inventory', label: 'کالا و انبار', icon: 'inventory', primary: 'products', ids: ['products', 'stocktake'] },
+  { id: 'finance', label: 'مالی', icon: 'finance', primary: 'cash', ids: ['cash', 'contacts', 'expenses', 'cheques'] },
+  { id: 'analysis', label: 'تحلیل', icon: 'analysis', primary: 'reports', ids: ['reports'] },
+  { id: 'management', label: 'مدیریت', icon: 'management', primary: 'settings', ids: ['settings'] },
 ]
 
-const TAB_ICONS: Record<Tab, string> = {
-  dashboard: '⌂',
-  sales: '◈',
-  invoices: '▤',
-  purchases: '◱',
-  products: '▦',
-  stocktake: '◫',
-  cheques: '▭',
-  contacts: '◎',
-  cash: '◉',
-  expenses: '◍',
-  settings: '⚙',
-  reports: '▥',
+const TAB_ICONS: Record<Tab, NavIconName> = {
+  dashboard: 'dashboard',
+  sales: 'sales',
+  invoices: 'invoices',
+  purchases: 'purchases',
+  products: 'products',
+  stocktake: 'stocktake',
+  cheques: 'cheques',
+  contacts: 'contacts',
+  cash: 'cash',
+  expenses: 'expenses',
+  settings: 'settings',
+  reports: 'reports',
 }
 
 const NAV_DESCRIPTIONS: Partial<Record<Tab, string>> = {
@@ -252,7 +253,7 @@ export default function App() {
                 setPinnedGroup(false)
               }}
             >
-              <span className="nav-home-icon" aria-hidden="true">{TAB_ICONS.dashboard}</span>
+              <span className="nav-home-icon"><NavIcon name={TAB_ICONS.dashboard} /></span>
               <span>میزکار</span>
             </button>
             {NAV_GROUPS.map((group) => {
@@ -277,7 +278,7 @@ export default function App() {
                     }
                   }}
                 >
-                  <span className="nav-trigger-icon" aria-hidden="true">{group.icon}</span>
+                  <span className="nav-trigger-icon"><NavIcon name={group.icon} /></span>
                   <span>{group.label}</span>
                 </button>
               )
@@ -321,7 +322,7 @@ export default function App() {
                           setPinnedGroup(true)
                         }}
                       >
-                        <span className="nav-menu-item-icon" aria-hidden="true">{TAB_ICONS[id]}</span>
+                        <span className="nav-menu-item-icon"><NavIcon name={TAB_ICONS[id]} /></span>
                         <span className="nav-menu-item-text">
                           <span className="nav-menu-item-title">{item.label}</span>
                           <span className="nav-menu-item-description">{NAV_DESCRIPTIONS[id] ?? 'مدیریت و مشاهده اطلاعات'}</span>
