@@ -641,7 +641,7 @@ export default function Reports() {
         </p>
         <form id="manual-journal-form" onSubmit={submitJournal} className="stack">
           <div className="row">
-            <JalaliDateInput value={jvDate} onChange={setJvDate} label="تاریخ سند" />
+            <JalaliDateInput value={jvDate} onChange={setJvDate} label="" placeholder="تاریخ سند" />
             <input
               className="grow"
               aria-label="شرح سند اصلاحی"

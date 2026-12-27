@@ -83,6 +83,12 @@ const NAV_DESCRIPTIONS: Partial<Record<Tab, string>> = {
   settings: 'تنظیمات فروشگاه و برنامه',
 }
 
+const WEEKDAY_NAMES = ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه']
+
+function weekdayName(date: Date): string {
+  return WEEKDAY_NAMES[date.getDay()] ?? ''
+}
+
 function tabFromHash(): Tab {
   const id = window.location.hash.slice(1)
   return TABS.some((item) => item.id === id) ? (id as Tab) : 'dashboard'
@@ -205,8 +211,16 @@ export default function App() {
             )}
           </div>
           <div className="topbar-actions">
-            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'شب' : 'روز'} aria-pressed={theme === 'dark'}>
-              {theme === 'light' ? 'شب ☾' : 'روز ☼'}
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={toggleTheme}
+              title={theme === 'light' ? 'روز است؛ برای شب کلیک کنید' : 'شب است؛ برای روز کلیک کنید'}
+              aria-label={`${weekdayName(now)} — تغییر به ${theme === 'light' ? 'شب' : 'روز'}`}
+              aria-pressed={theme === 'dark'}
+            >
+              <span className="theme-toggle-day">{weekdayName(now)}</span>
+              <span className="theme-toggle-icon" aria-hidden="true">{theme === 'light' ? '☼' : '☾'}</span>
             </button>
             <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
