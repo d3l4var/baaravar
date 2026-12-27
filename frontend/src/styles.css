@@ -1842,3 +1842,549 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 :root[data-theme="dark"] .today-date { background:#d9eee5; color:#173f35; border-color:#8ebba8; }
 :root[data-theme="dark"] .today-time { background:#263c3a; color:#f2fbf6; border-color:#58736b; }
 .today-time { font-family:Vazirmatn,'Segoe UI',Tahoma,sans-serif; }
+
+/* ─────────────────────────────────────────────────────────────
+   Baaravar Visual Identity v3 — semantic, domain-aware color system
+   Palette intent: calm work surfaces, precise financial signals,
+   restrained domain accents. No workflow or accounting behavior changes.
+   ───────────────────────────────────────────────────────────── */
+:root {
+  --brand: #087f78;
+  --on-brand: #ffffff;
+  --brand-soft: #dff3ef;
+  --bg: #f2f5f7;
+  --panel: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-inset: #edf2f5;
+  --ink: #172a33;
+  --muted: #5c7079;
+  --line: #d6e0e5;
+  --ok: #18794e;
+  --warn: #a96808;
+  --bad: #b93838;
+  --focus-ring: #167d86;
+  --shadow-soft: 0 8px 24px rgba(20, 48, 58, .07);
+
+  /* Domain accents: identity only; never substitute for status semantics. */
+  --domain-dashboard: #167d86;
+  --domain-sales: #087f9b;
+  --domain-purchases: #a96808;
+  --domain-inventory: #6658a6;
+  --domain-finance: #187a65;
+  --domain-analysis: #6552a3;
+  --domain-management: #526675;
+  --domain-invoices: #39758f;
+  --domain-contacts: #397c75;
+  --domain-expenses: #a96808;
+  --domain-cheques: #9a6b28;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #10191e;
+  --panel: #18252b;
+  --surface-raised: #1d2c33;
+  --surface-inset: #121e23;
+  --ink: #eaf2f3;
+  --muted: #a4b5ba;
+  --line: #34474e;
+  --brand: #72c9bd;
+  --on-brand: #102522;
+  --brand-soft: #21443f;
+  --ok: #79d2a5;
+  --warn: #e7bd75;
+  --bad: #f08f8a;
+  --focus-ring: #e7bd75;
+  --shadow-soft: 0 12px 30px rgba(0, 0, 0, .22);
+
+  --domain-dashboard: #70c5c8;
+  --domain-sales: #66c6e1;
+  --domain-purchases: #e5b66b;
+  --domain-inventory: #b4a4ef;
+  --domain-finance: #75cba9;
+  --domain-analysis: #b5a1ed;
+  --domain-management: #a8bbc6;
+  --domain-invoices: #83c2dc;
+  --domain-contacts: #8bcbbd;
+  --domain-expenses: #e5b66b;
+  --domain-cheques: #d9b77d;
+}
+html, body, .app { background: var(--bg); color: var(--ink); }
+.topbar {
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border-color: var(--line);
+  box-shadow: 0 5px 22px rgba(12, 35, 44, .07);
+}
+:root[data-theme="dark"] .topbar {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .2);
+}
+.brand-name {
+  color: var(--on-brand);
+  background: linear-gradient(145deg, var(--brand), color-mix(in srgb, var(--brand) 72%, #2475a0));
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--brand) 22%, transparent);
+}
+.content { color: var(--ink); }
+.panel, .card {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow-soft);
+}
+.panel h2, .panel h3 { color: var(--ink); }
+th { color: var(--muted); }
+td { color: var(--ink); }
+.total-row td { background: var(--surface-inset); }
+button, input, select, textarea, .file-btn {
+  color: var(--ink);
+  border-color: var(--line);
+}
+button:not(.primary):not(.ghost):not(.nav-menu-item):hover {
+  border-color: color-mix(in srgb, var(--brand) 48%, var(--line));
+  background: var(--surface-inset);
+}
+button.primary {
+  color: var(--on-brand);
+  background: var(--brand);
+  border-color: var(--brand);
+}
+button.primary:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--brand) 20%, transparent);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--brand);
+  outline-color: var(--focus-ring);
+}
+.tab { color: var(--muted); }
+.tab:hover { color: var(--ink); background: var(--surface-inset); }
+.tab.active {
+  color: var(--on-brand);
+  background: var(--brand);
+  border-color: var(--brand);
+}
+:root[data-theme="dark"] .tab.active { color: var(--on-brand); }
+
+/* Main navigation: domain grouping and active-state clarity. */
+.app-nav { align-items: stretch; gap: 9px; }
+.app-nav > .tab,
+.app-nav > .nav-group > summary {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 17px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: 0 3px 10px rgba(15, 40, 50, .04);
+}
+.app-nav > .tab { min-width: 148px; }
+.app-nav > .nav-group { position: relative; min-width: 148px; }
+.app-nav > .nav-group > summary { list-style: none; cursor: pointer; }
+.app-nav > .nav-group > summary::-webkit-details-marker { display: none; }
+.app-nav > .nav-group > summary::after {
+  content: '';
+  order: -1;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--nav-accent, var(--brand)) 16%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nav-accent, var(--brand)) 34%, transparent);
+}
+.app-nav > .nav-group > summary .nav-chevron { color: var(--nav-accent, var(--brand)); }
+.app-nav > .nav-group.active > summary,
+.app-nav > .nav-group[open] > summary {
+  border-color: color-mix(in srgb, var(--nav-accent, var(--brand)) 58%, var(--line));
+  box-shadow: inset 0 -3px 0 var(--nav-accent, var(--brand)), 0 5px 14px rgba(15, 40, 50, .06);
+}
+.app-nav > .tab.active {
+  border-color: var(--domain-dashboard);
+  background: color-mix(in srgb, var(--domain-dashboard) 13%, var(--panel));
+  color: var(--domain-dashboard);
+  box-shadow: inset 0 -3px 0 var(--domain-dashboard);
+}
+.app-nav > .nav-group:nth-of-type(1) { --nav-accent: var(--domain-sales); }
+.app-nav > .nav-group:nth-of-type(2) { --nav-accent: var(--domain-inventory); }
+.app-nav > .nav-group:nth-of-type(3) { --nav-accent: var(--domain-finance); }
+.app-nav > .nav-group:nth-of-type(4) { --nav-accent: var(--domain-analysis); }
+.app-nav > .nav-group:nth-of-type(5) { --nav-accent: var(--domain-management); }
+.nav-menu {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 32px rgba(12, 35, 44, .16);
+}
+.nav-menu-item { color: var(--ink); }
+.nav-menu-item:hover { background: var(--surface-inset); }
+.nav-menu-item.active {
+  color: var(--nav-accent, var(--brand));
+  background: color-mix(in srgb, var(--nav-accent, var(--brand)) 12%, var(--panel));
+  font-weight: 800;
+}
+
+/* Page accents support orientation without coloring entire work surfaces. */
+.dashboard-page { --page-accent: var(--domain-dashboard); }
+.sales-page { --page-accent: var(--domain-sales); }
+.invoices-page { --page-accent: var(--domain-invoices); }
+.purchases-page { --page-accent: var(--domain-purchases); }
+.products-page, .stocktake-page { --page-accent: var(--domain-inventory); }
+.cash-page, .contacts-page { --page-accent: var(--domain-finance); }
+.expenses-page, .cheques-page { --page-accent: var(--domain-expenses); }
+.reports-page { --page-accent: var(--domain-analysis); }
+.settings-page { --page-accent: var(--domain-management); }
+.dashboard-page > .panel:first-of-type,
+.sales-page > .pos-scan-panel,
+.purchases-page > .purchase-entry-panel,
+.products-page > .product-create,
+.cash-page > .cash-entry-panel,
+.reports-page > .report-pnl,
+.settings-page > .panel:first-of-type {
+  border-top: 3px solid var(--page-accent, var(--brand));
+}
+.page-help-title { color: var(--page-accent, var(--brand)); }
+.page-help { border-inline-start: 3px solid var(--page-accent, var(--brand)); }
+.pcard.active, .chip.active {
+  border-color: var(--page-accent, var(--brand));
+  box-shadow: inset 0 0 0 1px var(--page-accent, var(--brand));
+}
+:root[data-theme="dark"] .pcard.active,
+:root[data-theme="dark"] .chip.active {
+  background: color-mix(in srgb, var(--page-accent, var(--brand)) 18%, var(--panel));
+}
+.alert.error, .badge.bad { background: color-mix(in srgb, var(--bad) 13%, var(--panel)); color: var(--bad); }
+.alert.ok, .badge.ok { background: color-mix(in srgb, var(--ok) 13%, var(--panel)); color: var(--ok); }
+.alert.warn, .badge.warn { background: color-mix(in srgb, var(--warn) 15%, var(--panel)); color: var(--warn); }
+.bad, .warn { font-weight: 650; }
+.card.ok .card-value { color: var(--ok); }
+.card.bad .card-value { color: var(--bad); }
+.invoice-head { border-color: var(--line); }
+.modal, .suggest, .numpad { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.suggest li button, .numpad button { color: var(--ink); }
+.suggest li button:hover, .numpad button:hover { background: var(--surface-inset); }
+tr.clickable:hover { background: color-mix(in srgb, var(--brand) 7%, var(--panel)); }
+tr.selected { background: color-mix(in srgb, var(--domain-sales) 13%, var(--panel)); }
+:root[data-theme="dark"] .total-row td,
+:root[data-theme="dark"] .detail-grid>div,
+:root[data-theme="dark"] .suggest-inline,
+:root[data-theme="dark"] .quick-customer,
+:root[data-theme="dark"] .dropzone { background: var(--surface-inset); color: var(--ink); }
+:root[data-theme="dark"] .modal,
+:root[data-theme="dark"] .suggest,
+:root[data-theme="dark"] .numpad,
+:root[data-theme="dark"] table.inner { background: var(--panel); color: var(--ink); }
+@media (max-width: 1180px) {
+  .app-nav > .tab, .app-nav > .nav-group { min-width: 130px; }
+  .app-nav > .tab, .app-nav > .nav-group > summary { min-height: 52px; padding-inline: 13px; }
+}
+@media (max-width: 700px) {
+  .app-nav { gap: 7px; }
+  .app-nav > .tab, .app-nav > .nav-group { min-width: calc(50% - 5px); flex: 1 1 calc(50% - 5px); }
+}
+
+
+/* Navigation pictograms: compact, consistent icon wells on the right in RTL. */
+.app-nav > .tab {
+  justify-content: space-between;
+  gap: 12px;
+}
+.app-nav > .tab::before {
+  content: '⌂';
+  order: -1;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  color: var(--domain-dashboard);
+  background: color-mix(in srgb, var(--domain-dashboard) 16%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--domain-dashboard) 34%, transparent);
+  font-size: 19px;
+  line-height: 1;
+}
+.app-nav > .nav-group:nth-of-type(1) > summary::after { content: '⇄'; display: inline-flex; align-items: center; justify-content: center; color: var(--nav-accent); font-size: 18px; }
+.app-nav > .nav-group:nth-of-type(2) > summary::after { content: '▦'; display: inline-flex; align-items: center; justify-content: center; color: var(--nav-accent); font-size: 17px; }
+.app-nav > .nav-group:nth-of-type(3) > summary::after { content: 'ر'; display: inline-flex; align-items: center; justify-content: center; color: var(--nav-accent); font-size: 17px; font-weight: 800; }
+.app-nav > .nav-group:nth-of-type(4) > summary::after { content: '↗'; display: inline-flex; align-items: center; justify-content: center; color: var(--nav-accent); font-size: 19px; }
+.app-nav > .nav-group:nth-of-type(5) > summary::after { content: '⚙'; display: inline-flex; align-items: center; justify-content: center; color: var(--nav-accent); font-size: 17px; }
+.app-nav > .tab::before { font-family: 'Segoe UI Symbol', 'Noto Sans Symbols', sans-serif; }
+
+
+/* A11y correction: pictograms are decorative masks, never generated text.
+   This keeps accessible names identical to the real navigation labels. */
+.app-nav > .tab::before,
+.app-nav > .nav-group > summary::after {
+  content: "";
+  display: block;
+  background-color: var(--nav-accent, var(--domain-dashboard));
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 19px 19px;
+  mask-size: 19px 19px;
+  font-size: 0;
+  line-height: 0;
+}
+.app-nav > .tab::before {
+  --nav-accent: var(--domain-dashboard);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z'/%3E%3C/svg%3E");
+  background: color-mix(in srgb, var(--domain-dashboard) 16%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--domain-dashboard) 34%, transparent);
+}
+.app-nav > .nav-group > summary::after {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 9px;
+  background-color: var(--nav-accent);
+  background: color-mix(in srgb, var(--nav-accent) 16%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nav-accent) 34%, transparent);
+}
+.app-nav > .nav-group:nth-of-type(1) > summary::after {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 3l4 4-4 4M3 7h18M7 21l-4-4 4-4m14 4H3'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 3l4 4-4 4M3 7h18M7 21l-4-4 4-4m14 4H3'/%3E%3C/svg%3E");
+}
+.app-nav > .nav-group:nth-of-type(2) > summary::after {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3 9 5-9 5-9-5 9-5zM3 8v9l9 5 9-5V8M12 13v9'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3 9 5-9 5-9-5 9-5zM3 8v9l9 5 9-5V8M12 13v9'/%3E%3C/svg%3E");
+}
+.app-nav > .nav-group:nth-of-type(3) > summary::after {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='5' width='20' height='14' rx='2'/%3E%3Cpath d='M2 10h20m-5 4h2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='5' width='20' height='14' rx='2'/%3E%3Cpath d='M2 10h20m-5 4h2'/%3E%3C/svg%3E");
+}
+.app-nav > .nav-group:nth-of-type(4) > summary::after {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18M8 15l4-4 3 3 5-7'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18M8 15l4-4 3 3 5-7'/%3E%3C/svg%3E");
+}
+.app-nav > .nav-group:nth-of-type(5) > summary::after {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'/%3E%3Cpath d='m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'/%3E%3Cpath d='m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2z'/%3E%3C/svg%3E");
+}
+.app-nav > .tab:focus-visible,
+.app-nav > .nav-group > summary:focus-visible,
+.nav-menu-item:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus-ring) 68%, transparent);
+  outline-offset: 3px;
+}
+
+
+/* Data-dense retail workflows: improve hierarchy without changing layout or data. */
+.content { max-width: 1240px; }
+.stack { gap: 18px; }
+.panel {
+  position: relative;
+  border-radius: 15px;
+  padding: 18px;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.15px;
+}
+.panel h2::before {
+  content: "";
+  width: 4px;
+  height: 18px;
+  flex: 0 0 4px;
+  border-radius: 99px;
+  background: var(--page-accent, var(--brand));
+}
+.panel h3 { font-size: 14px; font-weight: 750; }
+.card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 15px;
+  padding: 17px 18px;
+  box-shadow: var(--shadow-soft);
+}
+.card::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 3px;
+  background: var(--page-accent, var(--brand));
+  opacity: .8;
+}
+.dashboard-kpis .card:nth-child(1)::before { background: var(--domain-sales); }
+.dashboard-kpis .card:nth-child(2)::before { background: var(--domain-management); }
+.dashboard-kpis .card:nth-child(3)::before { background: var(--ok); }
+.dashboard-kpis .card:nth-child(4)::before { background: var(--domain-analysis); }
+.dashboard-kpis .card-title { font-size: 12px; font-weight: 650; }
+.dashboard-kpis .card-value {
+  margin-top: 5px;
+  font-size: clamp(17px, 2vw, 22px);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.25px;
+}
+.dashboard-kpis .card.highlight {
+  border-color: color-mix(in srgb, var(--ok) 34%, var(--line));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 8%, var(--panel)), var(--panel) 70%);
+}
+.dashboard-kpis .card.highlight .card-value { color: var(--ok); }
+table { font-variant-numeric: tabular-nums; }
+thead th {
+  background: var(--surface-inset);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+tbody tr:last-child td { border-bottom-color: transparent; }
+tbody tr:not(.total-row):hover td {
+  background: color-mix(in srgb, var(--brand) 4%, var(--panel));
+}
+.total-row td {
+  border-top: 1px solid var(--line);
+  font-weight: 800;
+}
+.badge { font-weight: 750; line-height: 1.7; }
+.alert { border: 1px solid transparent; }
+.alert.error { border-color: color-mix(in srgb, var(--bad) 28%, transparent); }
+.alert.ok { border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
+.alert.warn { border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.pos-grand-total, .purchase-grand-total {
+  color: var(--brand);
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+.invoice-head { border-bottom-color: var(--line); }
+.pcard, .suggest-item {
+  color: var(--ink);
+  background: var(--surface-raised);
+  border-color: var(--line);
+}
+.pcard-img {
+  background: color-mix(in srgb, var(--domain-inventory) 13%, var(--panel));
+  color: var(--domain-inventory);
+}
+:root[data-theme="dark"] .pcard,
+:root[data-theme="dark"] .suggest-item,
+:root[data-theme="dark"] .chip {
+  background: var(--surface-raised);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme="dark"] .card.highlight {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 15%, var(--panel)), var(--panel) 75%);
+}
+:root[data-theme="dark"] thead th { background: var(--surface-inset); }
+:root[data-theme="dark"] .invoice-head { border-bottom-color: var(--line); }
+@media (max-width: 760px) {
+  .content { padding: 14px; }
+  .panel { padding: 14px; }
+  .dashboard-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-kpis .card { min-width: 0; padding: 13px; }
+  .dashboard-kpis .card-value { overflow-wrap: anywhere; }
+  .row { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel { transition: none; }
+}
+
+
+/* Domain-specific refinements: distinguish workflows without recoloring data states. */
+/* Dashboard KPI order: revenue, COGS, gross profit, general-ledger balance. */
+.dashboard-kpis .card:nth-child(1)::before { background: var(--domain-sales); }
+.dashboard-kpis .card:nth-child(2)::before { background: var(--domain-purchases); }
+.dashboard-kpis .card:nth-child(3)::before { background: var(--ok); }
+.dashboard-kpis .card:nth-child(4)::before { background: var(--domain-finance); }
+.dashboard-kpis .card:nth-child(4).bad::before { background: var(--bad); }
+.dashboard-kpis .card:nth-child(4) .card-value { color: var(--ok); }
+.dashboard-kpis .card:nth-child(4).bad .card-value { color: var(--bad); }
+
+/* Sales and purchasing are high-frequency cashier workflows: keep the scan
+   action visually dominant and the grand total easy to locate. */
+.sales-page .pos-scan-panel {
+  border-top: 3px solid var(--domain-sales);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--domain-sales) 4%, var(--panel)), var(--panel) 76px);
+}
+.sales-page .pos-scan-panel input:focus {
+  outline: 2px solid color-mix(in srgb, var(--domain-sales) 22%, transparent);
+  border-color: var(--domain-sales);
+}
+.sales-page .pos-settlement .pos-grand-total {
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--domain-sales) 32%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--domain-sales) 8%, var(--panel));
+  color: var(--domain-sales);
+}
+.purchases-page .purchase-entry-panel {
+  border-top: 3px solid var(--domain-purchases);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--domain-purchases) 5%, var(--panel)), var(--panel) 76px);
+}
+.purchases-page .purchase-entry-panel input:focus {
+  outline: 2px solid color-mix(in srgb, var(--domain-purchases) 22%, transparent);
+  border-color: var(--domain-purchases);
+}
+.purchases-page .purchase-settlement .purchase-grand-total {
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--domain-purchases) 34%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--domain-purchases) 9%, var(--panel));
+  color: var(--domain-purchases);
+}
+
+/* Inventory screens: stock and product identity remain distinct from price. */
+.products-page .products-stock-overview { border-top: 2px solid var(--domain-inventory); }
+.products-page .products-catalogue .pcard {
+  text-align: start;
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.products-page .products-catalogue .pcard:hover {
+  border-color: color-mix(in srgb, var(--domain-inventory) 48%, var(--line));
+  transform: translateY(-1px);
+}
+.products-page .products-catalogue .pcard-price {
+  color: var(--domain-finance);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.products-page .product-dossier { border-top: 3px solid var(--domain-inventory); }
+.products-page .product-dossier .detail-grid strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Financial reporting: use domain color for report structure, and semantic
+   green/red only for actual financial outcomes or balance status. */
+.reports-page .report-pnl,
+.reports-page .report-balance-sheet,
+.reports-page .report-trial-balance { border-top: 2px solid var(--domain-analysis); }
+.reports-page .report-pnl .total-row td {
+  background: color-mix(in srgb, var(--domain-finance) 7%, var(--panel));
+}
+.reports-page .report-pnl .total-row:last-child td {
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+}
+.reports-page .report-balance-sheet > .row > .grow:first-child h3 { color: var(--domain-finance); }
+.reports-page .report-balance-sheet > .row > .grow:last-child h3 { color: var(--domain-purchases); }
+.reports-page .report-trial-balance .total-row td {
+  background: color-mix(in srgb, var(--domain-analysis) 8%, var(--panel));
+}
+.reports-page .report-balance-sheet .badge.ok,
+.reports-page .report-trial-balance .badge.ok {
+  background: color-mix(in srgb, var(--ok) 14%, var(--panel));
+  color: var(--ok);
+}
+.reports-page .report-balance-sheet .badge.bad,
+.reports-page .report-trial-balance .badge.bad {
+  background: color-mix(in srgb, var(--bad) 14%, var(--panel));
+  color: var(--bad);
+}
+@media (max-width: 760px) {
+  .sales-page .pos-settlement .pos-grand-total,
+  .purchases-page .purchase-settlement .purchase-grand-total {
+    width: 100%;
+    text-align: center;
+  }
+}
