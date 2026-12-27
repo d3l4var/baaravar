@@ -2471,3 +2471,10 @@ tbody tr:not(.total-row):hover td {
 .reports-page table.inner th, .reports-page table.inner td { text-align: center; vertical-align: middle; }
 .reports-page table.inner select, .reports-page table.inner input { width: 100%; }
 .section-heading .section-actions { gap: 8px; align-items: center; }
+
+
+/* صندوق و بانک: ورودی تاریخ در ردیف‌های فرم هم‌عرض سلکتورها و ورودی‌های هم‌ردیف */
+.cash-page .form-grid .form-row > label.inline-label > .date-field { width: 100%; flex: 1 1 auto; align-items: stretch; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field .date-control { flex: 1 1 auto; position: relative; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field .date-control input.date-text { flex: 1 1 auto; width: 100%; min-width: 0; font-size: .9rem; padding: 0 10px 0 44px; }
+.cash-page .form-grid .form-row > label.inline-label > .date-field .date-picker { position: absolute; inset-inline-end: 2px; top: 2px; width: 40px; height: 40px; min-height: 40px; }

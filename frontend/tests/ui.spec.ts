@@ -1477,6 +1477,12 @@ test('ورودی تاریخ صندوق و مغایرت‌گیری هم‌ردی�
   const labelHeights = await moveRow.locator('.inline-label').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)))
   expect(labelHeights.length).toBeGreaterThanOrEqual(2)
   expect(Math.max(...labelHeights) - Math.min(...labelHeights)).toBeLessThanOrEqual(1)
+  // ورودی تاریخ هم‌عرض سلکتورها و ورودی‌های هم‌ردیف است
+  const controlWidths = await moveRow
+    .locator('label.inline-label > select, label.inline-label > input, label.inline-label .date-control input.date-text')
+    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)))
+  expect(controlWidths.length).toBe(4)
+  expect(Math.max(...controlWidths) - Math.min(...controlWidths)).toBeLessThanOrEqual(1)
   // فشرده‌سازی فقط در صفحهٔ صندوق و بانک اعمال می‌شود
   await navigateTo(page, 'هزینه‌ها')
   const expenseDateField = page.locator('.date-field').first()
