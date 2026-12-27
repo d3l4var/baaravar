@@ -2,7 +2,9 @@ import { createContext } from 'react'
 
 export interface HelpContent {
   title: string
-  steps: string[]
+  can: string[]
+  affectedBy: string[]
+  affects: string[]
   note?: string
 }
 

@@ -2436,5 +2436,29 @@ tbody tr:not(.total-row):hover td {
 /* ورودی تاریخ: عرض فشرده و هم‌ردیف با ورودی‌ها/سلکتورهای اطراف */
 .cash-page .date-field { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; flex: 0 0 auto; max-width: 100%; }
 .cash-page .date-field .date-control { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
-.cash-page .date-control input.date-text { flex: 0 0 132px; width: 132px; min-width: 0; }
-.cash-page .date-field .date-label { white-space: nowrap; font-size: .8rem; color: var(--muted); }
+.cash-page .date-control input.date-text { flex: 0 0 96px; width: 96px; min-width: 0; font-size: 12px; padding: 0 6px; }
+.cash-page .date-picker { flex: 0 0 36px; width: 36px; min-width: 36px; }
+.cash-page .date-field .date-label { white-space: nowrap; font-size: .8rem; color: var(--muted); line-height: 1.2; }
+.cash-page .inline-label { font-size: .8rem; line-height: 1.2; }
+
+
+/* راهنمای مرکزی: بلور ۱۰٪ فضای بخش و نمایش راهنما در مرکز */
+.help-overlay {
+  position: fixed; inset: 0; z-index: 150;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.help-modal {
+  width: min(680px, 94vw); max-height: 86vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; box-shadow: var(--shadow-soft);
+  padding: 22px 24px; text-align: start;
+}
+.help-modal .page-help-title { font-size: 1.1rem; margin-bottom: 10px; color: var(--brand); }
+.help-section { margin-top: 12px; }
+.help-section h3 { font-size: .9rem; margin: 0 0 6px; color: var(--ink); }
+.help-modal .page-help-steps { margin: 0; padding-inline-start: 18px; line-height: 1.9; font-size: .88rem; }
+.header-help { display: none; }

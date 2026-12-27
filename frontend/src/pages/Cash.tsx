@@ -124,8 +124,6 @@ export default function Cash() {
           setFromId((prev) => prev || list[0].id)
           setToId((prev) => prev || list[1].id)
         }
-        const bank = list.find((a: CashAccount) => a.type === 'bank')
-        setRecAccountId((prev) => prev || bank?.id || list[0]?.id || '')
       })
       .catch((e: Error) => setError(e.message))
   }
@@ -330,12 +328,22 @@ export default function Cash() {
     <div className="stack cash-page">
       <PageHelp
         title="صندوق و بانک"
-        steps={[
-      "ماندهٔ هر صندوق/بانک و کل موجودی نقدی در بالای صفحه نمایش داده می‌شود.",
-      "«دریافت» و «پرداخت» وجه را با تخصیص به فاکتور یا به‌صورت پیش‌دریافت ثبت می‌کنند.",
-      "«انتقال و تسویه کارت‌خوان» پول را بین صندوق و بانک جابه‌جا می‌کند.",
-      "در «مغایرت‌گیری بانکی» ردیف‌های صورت‌حساب بانک را وارد کنید تا اقلام تطبیق‌خورده و اختلاف مشخص شود.",
-      "حساب‌های صندوق/بانک را می‌توانید اضافه، ویرایش یا غیرفعال کنید.",
+        can={[
+          "حساب صندوق/بانک/کارت‌خوان را مدیریت کنید و مانده و گردش هر حساب را ببینید.",
+          "دریافت و پرداخت را با تخصیص به فاکتور یا پیش‌دریافت/پیش‌پرداخت ثبت کنید.",
+          "بین حساب‌ها انتقال دهید، کارت‌خوان را تسویه کنید و مانده را تعدیل کنید.",
+          "در «مغایرت‌گیری بانکی» ردیف‌های صورت‌حساب را وارد کنید تا اختلاف مشخص شود.",
+        ]}
+        affectedBy={[
+          "فروش و خرید: دریافت و پرداخت فاکتورها مانده را تغییر می‌دهد.",
+          "هزینه‌ها: پرداخت هزینه از صندوق/بانک کم می‌شود.",
+          "چک‌ها: وصول/تسویه چک مانده بانک را تغییر می‌دهد.",
+          "انبارگردانی و تنظیمات: حساب‌های فعال و واحد نمایش اثر دارند.",
+        ]}
+        affects={[
+          "دریافت/پرداخت، انتقال، تسویه و تعدیل سند حسابداری و گردش حساب می‌سازد.",
+          "ماندهٔ صندوق در داشبورد، ترازنامه و جریان نقدی دیده می‌شود.",
+          "مغایرت‌گیری فقط‌خواندنی است و سندی نمی‌سازد.",
         ]}
         note="حساب دارای مانده یا سابقه تراکنش حذف نمی‌شود؛ فقط غیرفعال می‌شود."
       />
@@ -738,23 +746,21 @@ export default function Cash() {
         </p>
         <form id="bank-reconciliation-form" onSubmit={submitReconcile} className="stack">
           <div className="row">
-            <label className="inline-label">
-              حساب
-              <select
-                aria-label="حساب مغایرت‌گیری"
-                value={recAccountId}
-                onChange={(e) => setRecAccountId(e.target.value)}
-              >
-                {accounts
-                  .filter((a) => a.isActive)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <JalaliDateInput value={recDate} onChange={setRecDate} label="تاریخ صورت‌حساب" />
+            <select
+              aria-label="حساب مغایرت‌گیری"
+              value={recAccountId}
+              onChange={(e) => setRecAccountId(e.target.value)}
+            >
+              <option value="" disabled>حساب</option>
+              {accounts
+                .filter((a) => a.isActive)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+            </select>
+            <JalaliDateInput value={recDate} onChange={setRecDate} label="" placeholder="تاریخ صورت‌حساب" />
             <label className="check-chip">
               <input
                 type="checkbox"

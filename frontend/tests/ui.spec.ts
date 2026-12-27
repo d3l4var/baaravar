@@ -21,12 +21,19 @@ async function navigateTo(page: import('@playwright/test').Page, label: string) 
   if (!destination) throw new Error(`Unknown navigation destination: ${label}`)
 
   if (!destination.group) {
+    const openPanel = page.locator('.nav-expanded-panel')
+    if (await openPanel.isVisible().catch(() => false)) await page.keyboard.press('Escape')
     await page.locator('nav.app-nav').getByRole('button', { name: destination.item, exact: true }).click()
     return
   }
 
-  await page.locator('nav.app-nav').getByRole('button', { name: new RegExp(destination.group) }).click()
-  await page.locator('.nav-expanded-panel').getByRole('button', { name: new RegExp(destination.item) }).click()
+  const panel = page.locator('.nav-expanded-panel')
+  const item = panel.getByRole('button', { name: new RegExp(destination.item) })
+  if (!(await item.isVisible().catch(() => false))) {
+    if (await panel.isVisible().catch(() => false)) await page.keyboard.press('Escape')
+    await page.locator('nav.app-nav').getByRole('button', { name: new RegExp(destination.group) }).click()
+  }
+  await item.click()
 }
 
 async function openProductsTab(page: import('@playwright/test').Page, label: string) {
@@ -99,6 +106,29 @@ test('کلیک گروه، مقصد اصلی را باز و تمام عرض نا�
   await expect(panel.getByRole('button', { name: /خرید/ })).toBeVisible()
   await panel.getByRole('button', { name: /خرید/ }).click()
   await expect(page).toHaveURL(/#purchases$/)
+  // انتخاب مقصد گروه را نمی‌بندد و آیتم فعال جابه‌جا می‌شود
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('button', { name: /خرید/ })).toHaveClass(/active/)
+  await expect(panel.getByRole('button', { name: /فروش/ })).not.toHaveClass(/active/)
+  await expect(page.locator('nav.app-nav .nav-trigger.active')).toContainText('عملیات')
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+})
+
+test('جابجایی بین بخش‌ها در گروه باز، گروه را نمی‌بندد', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.locator('nav.app-nav')
+  await nav.getByRole('button', { name: /عملیات/ }).click()
+  const panel = nav.locator('.nav-expanded-panel')
+  await expect(panel).toBeVisible()
+  for (const item of ['خرید', 'فاکتورها', 'فروش']) {
+    await panel.getByRole('button', { name: new RegExp(item) }).click()
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('button', { name: new RegExp(item) })).toHaveClass(/active/)
+    await expect(nav.locator('.nav-trigger.active')).toContainText('عملیات')
+  }
+  // کلیک بیرون همچنان می‌بندد
+  await page.locator('main').click({ position: { x: 5, y: 5 } })
   await expect(panel).toHaveCount(0)
 })
 
@@ -1013,23 +1043,39 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
   await expect(list.locator('tbody tr').first()).toContainText('قطعی')
 })
 
-test('حباب راهنما در سربرگ سمت راست تاریخ با فاصلهٔ تاریخ از ساعت است', async ({ page }) => {
+test('جای راهنما و کلید شب/روز عوض شده و هر دو با فاصلهٔ تاریخ/ساعت کنار هم‌نشین‌اند', async ({ page }) => {
   await page.goto('/')
+  const brand = page.locator('.brand')
   const actions = page.locator('.topbar-actions')
-  const bubble = actions.locator('.help-bubble')
+  const bubble = brand.locator('.help-bubble')
+  const toggle = actions.locator('.theme-toggle')
   const today = actions.locator('.today')
   await expect(bubble).toBeVisible()
+  await expect(toggle).toBeVisible()
   await expect(today).toBeVisible()
-  const gap = await page.evaluate(() => getComputedStyle(document.querySelector('.topbar-actions')!).gap)
-  const todayGap = await page.evaluate(() => getComputedStyle(document.querySelector('.today')!).gap)
-  expect(gap).toBe(todayGap)
+  // راهنما کنار برند، کلید شب/روز کنار تاریخ
+  await expect(actions.locator('.help-bubble')).toHaveCount(0)
+  await expect(brand.locator('.theme-toggle')).toHaveCount(0)
+  const gaps = await page.evaluate(() => ({
+    brand: getComputedStyle(document.querySelector('.brand')!).gap,
+    actions: getComputedStyle(document.querySelector('.topbar-actions')!).gap,
+    today: getComputedStyle(document.querySelector('.today')!).gap,
+  }))
+  expect(gaps.brand).toBe(gaps.today)
+  expect(gaps.actions).toBe(gaps.today)
+  const nameBox = await page.locator('.brand-name').boundingBox()
   const bubbleBox = await bubble.boundingBox()
+  const toggleBox = await toggle.boundingBox()
   const todayBox = await today.boundingBox()
+  expect(nameBox).not.toBeNull()
   expect(bubbleBox).not.toBeNull()
+  expect(toggleBox).not.toBeNull()
   expect(todayBox).not.toBeNull()
-  // در چیدمان راست‌به‌چپ، حباب باید سمت راست تاریخ باشد (x بزرگ‌تر)
-  expect(bubbleBox!.x).toBeGreaterThan(todayBox!.x)
-  expect(Math.abs(bubbleBox!.x - (todayBox!.x + todayBox!.width))).toBeLessThanOrEqual(12)
+  // در RTL برند سمت راست است و حباب بلافاصله سمت چپ آن با فاصلهٔ ۷px
+  expect(Math.abs(nameBox!.x - (bubbleBox!.x + bubbleBox!.width))).toBeLessThanOrEqual(10)
+  // کلید شب/روز سمت راست تاریخ با فاصلهٔ ۷px
+  expect(Math.abs(toggleBox!.x - (todayBox!.x + todayBox!.width))).toBeLessThanOrEqual(10)
+  expect(toggleBox!.x).toBeGreaterThan(todayBox!.x)
 })
 
 test('بخش هشدار کاهش موجودی: عنوان و کلید به‌روزرسانی در سرصفحه و پاپ‌آپ کوتاه', async ({ page }) => {
@@ -1085,16 +1131,38 @@ test('راهنمای درون‌بخشی هر بخش با کلید حبابی', 
 
   await page.locator('.help-bubble').first().click()
   await expect(page.locator('.page-help')).toContainText('راهنمای داشبورد')
+  // Escape راهنما را می‌بندد
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.page-help')).toHaveCount(0)
 
   // هر زبانه راهنمای خودش را دارد
   await navigateTo(page, 'فروش')
   await expect(page.locator('.page-help')).toHaveCount(0)
   await page.locator('.help-bubble').first().click()
   await expect(page.locator('.page-help')).toContainText('راهنمای فروش')
-  await expect(page.locator('.page-help')).toContainText('F2')
+  await expect(page.locator('.page-help')).toContainText('F9')
 
-  // حباب دوباره راهنما را می‌بندد
-  await page.locator('.help-bubble').first().click()
+  // راهنما وسط بخش با بلور ۱۰٪ و سه بخش توضیحی نمایش داده می‌شود
+  await expect(page.locator('.help-overlay')).toBeVisible()
+  const overlayStyle = await page.locator('.help-overlay').evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { backdrop: cs.backdropFilter || cs.webkitBackdropFilter, position: cs.position }
+  })
+  expect(overlayStyle.backdrop).toContain('blur(10px)')
+  expect(overlayStyle.position).toBe('fixed')
+  const modal = page.locator('.page-help.help-modal')
+  await expect(modal).toContainText('در این بخش می‌توانید')
+  await expect(modal).toContainText('تأثیر سایر بخش‌ها بر این بخش')
+  await expect(modal).toContainText('تأثیر این بخش بر سایر بخش‌ها')
+  const modalBox = await modal.boundingBox()
+  const viewport = page.viewportSize()
+  expect(modalBox).not.toBeNull()
+  expect(viewport).not.toBeNull()
+  expect(Math.abs((modalBox!.x + modalBox!.width / 2) - viewport!.width / 2)).toBeLessThanOrEqual(4)
+  expect(Math.abs((modalBox!.y + modalBox!.height / 2) - viewport!.height / 2)).toBeLessThanOrEqual(4)
+
+  // دکمهٔ بستن راهنما را می‌بندد
+  await page.getByRole('button', { name: 'بستن راهنما' }).click()
   await expect(page.locator('.page-help')).toHaveCount(0)
 })
 
@@ -1382,12 +1450,22 @@ test('ورودی تاریخ صندوق و مغایرت‌گیری هم‌ردی�
   expect(dateBox).not.toBeNull()
   expect(selectBox).not.toBeNull()
   expect(fieldBox).not.toBeNull()
-  expect(dateBox!.width).toBeLessThanOrEqual(160)
-  expect(fieldBox!.width).toBeLessThanOrEqual(280)
+  expect(dateBox!.width).toBeLessThanOrEqual(100)
+  expect(fieldBox!.width).toBeLessThanOrEqual(240)
   expect(Math.abs(dateBox!.height - selectBox!.height)).toBeLessThanOrEqual(1)
   expect(Math.abs(dateBox!.y - selectBox!.y)).toBeLessThanOrEqual(2)
   const overflow = await row.evaluate((el) => el.scrollWidth - el.clientWidth)
   expect(overflow).toBeLessThanOrEqual(1)
+  // متن «حساب» و «تاریخ صورت‌حساب» داخل خود سلکتور و ورودی قرار دارند
+  await expect(select).toHaveValue('')
+  await expect(select.locator('option').first()).toHaveText('حساب')
+  await expect(dateInput).toHaveAttribute('placeholder', 'تاریخ صورت‌حساب')
+  await expect(row.locator('.inline-label')).toHaveCount(0)
+  // لیبل‌های حاوی ورودی تاریخ در صندوق هم‌ارتفاع با لیبل‌های اطراف‌اند
+  const moveRow = page.locator('#cash-move-form .form-row').first()
+  const labelHeights = await moveRow.locator('.inline-label').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)))
+  expect(labelHeights.length).toBeGreaterThanOrEqual(2)
+  expect(Math.max(...labelHeights) - Math.min(...labelHeights)).toBeLessThanOrEqual(1)
   // فشرده‌سازی فقط در صفحهٔ صندوق و بانک اعمال می‌شود
   await navigateTo(page, 'هزینه‌ها')
   const expenseDateField = page.locator('.date-field').first()
@@ -1577,7 +1655,7 @@ test('برند بدون زیرعنوان است و کلید شب/روز با ف�
   const header = page.locator('header.topbar')
   await expect(header).not.toContainText('حسابداری و مدیریت فروشگاه')
   const brand = page.locator('.brand')
-  const toggle = brand.getByRole('button', { name: 'روز', exact: true })
+  const toggle = page.locator('.topbar-actions').getByRole('button', { name: 'روز', exact: true })
   await expect(toggle).toBeVisible()
   const gaps = await page.evaluate(() => ({
     brand: getComputedStyle(document.querySelector('.brand')!).gap,
@@ -1585,11 +1663,11 @@ test('برند بدون زیرعنوان است و کلید شب/روز با ف�
   }))
   expect(gaps.brand).toBe(gaps.today)
   const brandName = page.locator('.brand-name')
-  const toggleBox = await toggle.boundingBox()
+  const bubbleBox = await brand.locator('.help-bubble').boundingBox()
   const nameBox = await brandName.boundingBox()
-  expect(toggleBox).not.toBeNull()
+  expect(bubbleBox).not.toBeNull()
   expect(nameBox).not.toBeNull()
-  expect(Math.abs(nameBox!.x - (toggleBox!.x + toggleBox!.width))).toBeLessThanOrEqual(12)
+  expect(Math.abs(nameBox!.x - (bubbleBox!.x + bubbleBox!.width))).toBeLessThanOrEqual(12)
   for (const theme of ['dark', 'light']) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
     const styles = await page.evaluate(() => {
@@ -1935,6 +2013,7 @@ test('مغایرت‌گیری صورت‌حساب بانک', async ({ page }) =>
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'مغایرت‌گیری بانکی' })
   await expect(panel).toBeVisible()
+  await panel.getByLabel('حساب مغایرت‌گیری').selectOption({ index: 1 })
   await panel.getByLabel('ردیف‌های صورت‌حساب').fill('2026-06-15,12345,واریز آزمون')
   await panel.getByRole('button', { name: 'تطبیق صورت‌حساب' }).click()
   await expect(panel).toContainText('مانده دفتری:')
