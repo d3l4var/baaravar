@@ -568,55 +568,86 @@ export default function Purchases() {
             </table>
 
             <div className="totals purchase-settlement">
-              <div>جمع خالص اقلام: <strong>{rial(goodsTotal)}</strong></div>
-              <NumberPadInput
-                label="تخفیف کل فاکتور (ریال)"
-                value={invoiceDiscount}
-                onChange={setInvoiceDiscount}
-                max={goodsTotal}
-                placeholder="100,000,000 ریال"
-              />
-              <div>مبلغ کالا پس از تخفیف کل: <strong>{rial(goodsTotal - invoiceDiscount)}</strong></div>
-              {taxTotal > 0 && <div>مالیات: <strong>{rial(taxTotal)}</strong></div>}
-              <div>هزینه جانبی: <strong>{rial(Math.max(landedCost, 0))}</strong></div>
-              <div className="purchase-grand-total">
-                مبلغ کل: <strong>{rial(total)}</strong>
+              <div className="settlement-card settlement-summary">
+                <div className="settlement-row">
+                  <span>جمع خالص اقلام</span>
+                  <strong>{rial(goodsTotal)}</strong>
+                </div>
+                <div className="settlement-row settlement-input-row">
+                  <NumberPadInput
+                    label="تخفیف کل فاکتور (ریال)"
+                    value={invoiceDiscount}
+                    onChange={setInvoiceDiscount}
+                    max={goodsTotal}
+                    placeholder="100,000,000 ریال"
+                  />
+                </div>
+                <div className="settlement-row">
+                  <span>مبلغ کالا پس از تخفیف کل</span>
+                  <strong>{rial(goodsTotal - invoiceDiscount)}</strong>
+                </div>
+                {taxTotal > 0 && (
+                  <div className="settlement-row">
+                    <span>مالیات</span>
+                    <strong>{rial(taxTotal)}</strong>
+                  </div>
+                )}
+                <div className="settlement-row settlement-input-row">
+                  <NumberPadInput
+                    label="هزینه جانبی (حمل/بیمه)"
+                    value={landedCost}
+                    onChange={setLandedCost}
+                    max={999999999999}
+                    placeholder="100,000,000 ریال"
+                  />
+                </div>
+                <div className="settlement-row purchase-grand-total">
+                  <span>مبلغ کل</span>
+                  <strong>{rial(total)}</strong>
+                </div>
               </div>
-              <JalaliDateInput value={date} onChange={setDate} />
-              <NumberPadInput
-                label="پرداختی نقدی (ریال)"
-                value={paid}
-                onChange={setPaid}
-                max={999999999999}
-                placeholder="100,000,000 ریال"
-              />
-              {paid > 0 && (
-                <label>
-                  حساب پرداخت:{' '}
-                  <select
-                    value={cashAccountId}
-                    onChange={(e) => setCashAccountId(e.target.value)}
-                    disabled={busy}
-                  >
-                    {cashAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <NumberPadInput
-                label="هزینه جانبی (حمل/بیمه)"
-                value={landedCost}
-                onChange={setLandedCost}
-                max={999999999999}
-                placeholder="100,000,000 ریال"
-              />
-              <div className="muted purchase-credit-balance">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
-              <button title="فاکتور خرید را قطعی می‌کند: انبار، بدهی تأمین‌کننده و سند حسابداری" className="primary" disabled={busy} onClick={finish}>
-                {busy ? 'در حال ثبت…' : 'ثبت خرید'}
-              </button>
+
+              <div className="settlement-card settlement-payment">
+                <h3>پرداخت</h3>
+                <div className="settlement-fields">
+                  <NumberPadInput
+                    label="پرداختی نقدی (ریال)"
+                    value={paid}
+                    onChange={setPaid}
+                    max={999999999999}
+                    placeholder="100,000,000 ریال"
+                  />
+                  {paid > 0 && (
+                    <label className="settlement-field">
+                      <span>حساب پرداخت:</span>
+                      <select
+                        value={cashAccountId}
+                        onChange={(e) => setCashAccountId(e.target.value)}
+                        disabled={busy}
+                      >
+                        {cashAccounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <div className="muted purchase-credit-balance">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
+                </div>
+              </div>
+
+              <div className="settlement-card settlement-actions">
+                <JalaliDateInput value={date} onChange={setDate} />
+                <button
+                  title="فاکتور خرید را قطعی می‌کند: انبار، بدهی تأمین‌کننده و سند حسابداری"
+                  className="primary"
+                  disabled={busy}
+                  onClick={finish}
+                >
+                  {busy ? 'در حال ثبت…' : 'ثبت خرید'}
+                </button>
+              </div>
             </div>
           </>
         )}

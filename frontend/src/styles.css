@@ -1450,53 +1450,76 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
   outline-offset: -1px;
 }
 .sales-page .pos-basket-panel .qty { min-height: 44px; }
-.sales-page .pos-settlement {
+.sales-page .pos-settlement,
+.purchases-page .purchase-settlement {
   display: grid;
-  grid-template-columns: repeat(4,minmax(150px,1fr));
-  align-items: end;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
   margin-top: 18px;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--surface-inset);
 }
-.sales-page .pos-settlement > * { min-width: 0; }
-.sales-page .pos-settlement .pos-grand-total {
-  grid-column: span 2;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb,var(--brand) 38%,var(--line));
-  border-radius: 10px;
-  background: var(--brand-soft);
-  color: var(--ink);
-  font-weight: 700;
+.sales-page .pos-settlement > *,
+.purchases-page .purchase-settlement > * { min-width: 0; }
+.sales-page .pos-settlement .settlement-summary { grid-row: span 3; }
+.purchases-page .purchase-settlement .settlement-summary { grid-row: span 2; }
+.settlement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
 }
-.sales-page .pos-settlement .pos-grand-total strong {
-  display: block;
-  margin-top: 4px;
-  color: var(--brand);
-  font-size: clamp(20px,2vw,27px);
-  font-variant-numeric: tabular-nums;
+.settlement-card > h3 {
+  margin: 0;
+  font-size: .8rem;
+  font-weight: 750;
+  color: var(--muted);
 }
-.sales-page .pos-settlement .pos-credit-balance {
+.settlement-summary { gap: 4px; }
+.settlement-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 8px;
+  border-radius: 9px;
+}
+.settlement-row > span { color: var(--muted); font-size: .86rem; }
+.settlement-row > strong { font-size: .95rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.settlement-row.settlement-input-row { display: block; padding: 2px 0; }
+.settlement-row.settlement-input-row .numpad-field { width: 100%; }
+.settlement-fields { display: flex; flex-direction: column; gap: 10px; }
+.settlement-field { display: flex; align-items: center; gap: 8px; font-size: .84rem; color: var(--muted); }
+.settlement-field > span { white-space: nowrap; }
+.settlement-field > select { flex: 1 1 auto; min-width: 0; color: var(--ink); }
+.settlement-customer-row { display: flex; align-items: center; gap: 8px; }
+.settlement-customer-row .settlement-field { flex: 1 1 auto; min-width: 0; }
+.settlement-note { font-size: .82rem; }
+.settlement-actions { justify-content: space-between; }
+.settlement-actions button.primary { width: 100%; min-height: 50px; font-weight: 800; }
+.sales-page .pos-settlement .pos-credit-balance,
+.purchases-page .purchase-settlement .purchase-credit-balance {
   padding: 8px 10px;
   border-inline-start: 2px solid var(--warn);
+  border-radius: 6px;
   background: color-mix(in srgb,var(--warn) 7%,transparent);
-}
-.sales-page .pos-settlement button.primary {
-  min-height: 48px;
-  font-weight: 800;
 }
 .sales-page .pos-last-sale {
   border-style: dashed;
   box-shadow: none;
 }
 @media (max-width: 1180px) {
-  .sales-page .pos-settlement { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-@media (max-width: 700px) {
-  .sales-page .pos-settlement { grid-template-columns: 1fr; }
-  .sales-page .pos-settlement .pos-grand-total { grid-column: auto; }
+  .sales-page .pos-settlement,
+  .purchases-page .purchase-settlement { grid-template-columns: minmax(0, 1fr); }
+  .sales-page .pos-settlement .settlement-summary,
+  .purchases-page .purchase-settlement .settlement-summary { grid-row: auto; }
 }
 
 
@@ -1612,52 +1635,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
   width: 100%;
   max-width: none;
 }
-.purchases-page .purchase-settlement {
-  display: grid;
-  grid-template-columns: repeat(4,minmax(150px,1fr));
-  align-items: end;
-  gap: 12px;
-  margin-top: 18px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--surface-inset);
-}
-.purchases-page .purchase-settlement > * { min-width: 0; }
-.purchases-page .purchase-settlement .purchase-grand-total {
-  grid-column: span 2;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb,var(--brand) 38%,var(--line));
-  border-radius: 10px;
-  background: var(--brand-soft);
-  font-weight: 700;
-}
-.purchases-page .purchase-settlement .purchase-grand-total strong {
-  display: block;
-  margin-top: 4px;
-  color: var(--brand);
-  font-size: clamp(20px,2vw,27px);
-  font-variant-numeric: tabular-nums;
-}
-.purchases-page .purchase-settlement .purchase-credit-balance {
-  padding: 8px 10px;
-  border-inline-start: 2px solid var(--warn);
-  background: color-mix(in srgb,var(--warn) 7%,transparent);
-}
-.purchases-page .purchase-settlement button.primary {
-  min-height: 48px;
-  font-weight: 800;
-}
 .purchases-page .purchase-last-document {
   border-style: dashed;
   box-shadow: none;
-}
-@media (max-width: 1180px) {
-  .purchases-page .purchase-settlement { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-@media (max-width: 700px) {
-  .purchases-page .purchase-settlement { grid-template-columns: 1fr; }
-  .purchases-page .purchase-settlement .purchase-grand-total { grid-column: auto; }
 }
 
 
@@ -2334,11 +2314,18 @@ tbody tr:not(.total-row):hover td {
   border-color: var(--domain-sales);
 }
 .sales-page .pos-settlement .pos-grand-total {
-  padding: 12px 15px;
+  margin-top: 6px;
+  padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--domain-sales) 32%, var(--line));
   border-radius: 12px;
   background: color-mix(in srgb, var(--domain-sales) 8%, var(--panel));
   color: var(--domain-sales);
+  font-weight: 750;
+}
+.sales-page .pos-settlement .pos-grand-total strong {
+  color: var(--domain-sales);
+  font-size: clamp(20px, 2vw, 27px);
+  font-weight: 850;
 }
 .purchases-page .purchase-entry-panel {
   border-top: 3px solid var(--domain-purchases);
@@ -2349,11 +2336,18 @@ tbody tr:not(.total-row):hover td {
   border-color: var(--domain-purchases);
 }
 .purchases-page .purchase-settlement .purchase-grand-total {
-  padding: 12px 15px;
+  margin-top: 6px;
+  padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--domain-purchases) 34%, var(--line));
   border-radius: 12px;
   background: color-mix(in srgb, var(--domain-purchases) 9%, var(--panel));
   color: var(--domain-purchases);
+  font-weight: 750;
+}
+.purchases-page .purchase-settlement .purchase-grand-total strong {
+  color: var(--domain-purchases);
+  font-size: clamp(20px, 2vw, 27px);
+  font-weight: 850;
 }
 
 /* Inventory screens: stock and product identity remain distinct from price. */
@@ -2406,7 +2400,6 @@ tbody tr:not(.total-row):hover td {
   .sales-page .pos-settlement .pos-grand-total,
   .purchases-page .purchase-settlement .purchase-grand-total {
     width: 100%;
-    text-align: center;
   }
 }
 

@@ -667,111 +667,139 @@ export default function Sales() {
             </table>
 
             <div className="totals pos-settlement">
-              <div>
-                مبلغ کالا پس از تخفیف سطری: <strong>{rial(netTotal)}</strong>
-              </div>
-              <NumberPadInput
-                label="تخفیف کل فاکتور (ریال)"
-                value={invoiceDiscount}
-                onChange={setInvoiceDiscount}
-                max={netTotal}
-                placeholder="100,000,000 ریال"
-              />
-              <div>
-                مبلغ کالا پس از تخفیف کل: <strong>{rial(netTotal - invoiceDiscount)}</strong>
-              </div>
-              {taxTotal > 0 && (
-                <div title={`نرخ ${(taxCfg.rateBP / 100).toFixed(2)}٪`}>
-                  مالیات: <strong>{rial(taxTotal)}</strong>
+              <div className="settlement-card settlement-summary">
+                <div className="settlement-row">
+                  <span>مبلغ کالا پس از تخفیف سطری</span>
+                  <strong>{rial(netTotal)}</strong>
                 </div>
-              )}
-              <div className="pos-grand-total">
-                مبلغ کل: <strong>{rial(total)}</strong>
+                <div className="settlement-row settlement-input-row">
+                  <NumberPadInput
+                    label="تخفیف کل فاکتور (ریال)"
+                    value={invoiceDiscount}
+                    onChange={setInvoiceDiscount}
+                    max={netTotal}
+                    placeholder="100,000,000 ریال"
+                  />
+                </div>
+                <div className="settlement-row">
+                  <span>مبلغ کالا پس از تخفیف کل</span>
+                  <strong>{rial(netTotal - invoiceDiscount)}</strong>
+                </div>
+                {taxTotal > 0 && (
+                  <div className="settlement-row" title={`نرخ ${(taxCfg.rateBP / 100).toFixed(2)}٪`}>
+                    <span>مالیات ({(taxCfg.rateBP / 100).toFixed(2)}٪)</span>
+                    <strong>{rial(taxTotal)}</strong>
+                  </div>
+                )}
+                <div className="settlement-row pos-grand-total">
+                  <span>مبلغ کل</span>
+                  <strong>{rial(total)}</strong>
+                </div>
               </div>
-              <JalaliDateInput value={date} onChange={setDate} />
-              <NumberPadInput
-                label="دریافتی (ریال)"
-                value={effectivePaid}
-                onChange={setPaid}
-                max={maxPaid}
-                placeholder="100,000,000 ریال"
-              />
-              {effectivePaid > 0 && (
-                <label>
-                  حساب دریافت:{' '}
-                  <select
-                    value={cashAccountId}
-                    onChange={(e) => setCashAccountId(e.target.value)}
-                    disabled={busy || pendingSale !== null || !pendingLoaded}
-                  >
-                    {cashAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label>
-                مشتری:{' '}
-                <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                  <option value="">— بدون مشتری (فقط نقدی) —</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                      {c.mobile ? ` — ${c.mobile}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="ghost"
-                title="ثبت سریع مشتری با نام و شماره همراه"
-                onClick={() => setQuickOpen((v) => !v)}
-              >
-                مشتری جدید
-              </button>
-              {quickOpen && (
-                <div className="quick-customer">
-                  <input
-                    placeholder="نام مشتری"
-                    value={quickName}
-                    onChange={(e) => setQuickName(e.target.value)}
+
+              <div className="settlement-card settlement-payment">
+                <h3>دریافت وجه</h3>
+                <div className="settlement-fields">
+                  <NumberPadInput
+                    label="دریافتی (ریال)"
+                    value={effectivePaid}
+                    onChange={setPaid}
+                    max={maxPaid}
+                    placeholder="100,000,000 ریال"
                   />
-                  <input
-                    placeholder="شماره همراه"
-                    inputMode="tel"
-                    value={quickMobile}
-                    onChange={(e) => setQuickMobile(e.target.value)}
-                  />
+                  {effectivePaid > 0 && (
+                    <label className="settlement-field">
+                      <span>حساب دریافت:</span>
+                      <select
+                        value={cashAccountId}
+                        onChange={(e) => setCashAccountId(e.target.value)}
+                        disabled={busy || pendingSale !== null || !pendingLoaded}
+                      >
+                        {cashAccounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name} — {account.type === 'cash' ? 'نقدی' : account.type === 'pos' ? 'کارت‌خوان' : 'بانکی'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <div className="muted pos-credit-balance">
+                    مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
+                    {paid === null && ' — پیش‌فرض: نقدی کامل'}
+                  </div>
+                  {customerId && priorDebt > 0 && (
+                    <div className="muted settlement-note" title="طلب فروشگاه از این مشتری پیش از این فاکتور">
+                      بدهی قبلی مشتری: <strong>{rial(priorDebt)}</strong>
+                    </div>
+                  )}
+                  {priorSettle > 0 && (
+                    <div className="muted settlement-note" title="بخشی از دریافتی که صرف تسویه بدهی قبلی می‌شود">
+                      تسویه بدهی قبلی: <strong>{rial(priorSettle)}</strong>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="settlement-card settlement-customer">
+                <h3>مشتری</h3>
+                <div className="settlement-customer-row">
+                  <label className="settlement-field">
+                    <span>مشتری:</span>
+                    <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                      <option value="">— بدون مشتری (فقط نقدی) —</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.mobile ? ` — ${c.mobile}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button
                     type="button"
-                    className="primary"
-                    disabled={quickBusy}
-                    onClick={() => void createQuickCustomer()}
+                    className="ghost"
+                    title="ثبت سریع مشتری با نام و شماره همراه"
+                    onClick={() => setQuickOpen((v) => !v)}
                   >
-                    {quickBusy ? 'در حال ثبت…' : 'ثبت و انتخاب'}
+                    مشتری جدید
                   </button>
                 </div>
-              )}
-              {customerId && priorDebt > 0 && (
-                <div className="muted" title="طلب فروشگاه از این مشتری پیش از این فاکتور">
-                  بدهی قبلی مشتری: <strong>{rial(priorDebt)}</strong>
-                </div>
-              )}
-              {priorSettle > 0 && (
-                <div className="muted" title="بخشی از دریافتی که صرف تسویه بدهی قبلی می‌شود">
-                  تسویه بدهی قبلی: <strong>{rial(priorSettle)}</strong>
-                </div>
-              )}
-              <div className="muted pos-credit-balance">
-                مانده (نسیه): {rial(Math.max(total - effectivePaid, 0))}
-                {paid === null && ' — پیش‌فرض: نقدی کامل'}
+                {quickOpen && (
+                  <div className="quick-customer">
+                    <input
+                      placeholder="نام مشتری"
+                      value={quickName}
+                      onChange={(e) => setQuickName(e.target.value)}
+                    />
+                    <input
+                      placeholder="شماره همراه"
+                      inputMode="tel"
+                      value={quickMobile}
+                      onChange={(e) => setQuickMobile(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={quickBusy}
+                      onClick={() => void createQuickCustomer()}
+                    >
+                      {quickBusy ? 'در حال ثبت…' : 'ثبت و انتخاب'}
+                    </button>
+                  </div>
+                )}
               </div>
-              <button title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)" className="primary" disabled={busy || quickBusy || !pendingLoaded} onClick={finish}>
-                {busy ? 'در حال ثبت…' : pendingSale ? 'تکمیل همان فاکتور (F9)' : 'ثبت فاکتور'}
-              </button>
+
+              <div className="settlement-card settlement-actions">
+                <JalaliDateInput value={date} onChange={setDate} />
+                <button
+                  title="فاکتور را قطعی ثبت می‌کند (میان‌بر F9)"
+                  className="primary"
+                  disabled={busy || quickBusy || !pendingLoaded}
+                  onClick={finish}
+                >
+                  {busy ? 'در حال ثبت…' : pendingSale ? 'تکمیل همان فاکتور (F9)' : 'ثبت فاکتور'}
+                </button>
+              </div>
             </div>
           </>
         )}
