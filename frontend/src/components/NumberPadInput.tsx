@@ -16,6 +16,8 @@ interface Props {
   className?: string
   /** نمایش جداکنندهٔ هزارگان در ورودی */
   grouped?: boolean
+  /** پنهان‌کردن کلید صفحه‌کلید عددی (صفحه‌کلید با فوکوس باز می‌شود) */
+  hideToggle?: boolean
 }
 
 const GROUP = (n: number) => n.toLocaleString('en-US')
@@ -33,6 +35,7 @@ export default function NumberPadInput({
   label,
   className,
   grouped = true,
+  hideToggle = false,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(() => (value ? String(value) : ''))
@@ -107,19 +110,21 @@ export default function NumberPadInput({
           }}
           onBlur={scheduleClose}
         />
-        <button
-          type="button"
-          className="numpad-toggle"
-          title="صفحه‌کلید عددی"
-          aria-label="صفحه‌کلید عددی"
-          onMouseDown={(e) => {
-            e.preventDefault()
-            cancelClose()
-          }}
-          onClick={() => setOpen((v) => !v)}
-        >
-          ⌨
-        </button>
+        {!hideToggle && (
+          <button
+            type="button"
+            className="numpad-toggle"
+            title="صفحه‌کلید عددی"
+            aria-label="صفحه‌کلید عددی"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              cancelClose()
+            }}
+            onClick={() => setOpen((v) => !v)}
+          >
+            ⌨
+          </button>
+        )}
       </div>
       {open && (
         <div

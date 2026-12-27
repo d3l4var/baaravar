@@ -2428,3 +2428,25 @@ test('بخش تسویهٔ فروش و خرید کارت‌بندی مرتب دا
   expect(purPayment).not.toBeNull()
   expect(purSummary!.x).toBeGreaterThan(purPayment!.x + 40)
 })
+
+test('اقلام فاکتور فروش: کلید نیم‌پد حذف شده و چیدمان فشرده است', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'فروش')
+  const barcode = page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید')
+  await barcode.fill('6260102345674')
+  await page.getByRole('button', { name: 'افزودن' }).click()
+
+  const basket = page.locator('.pos-basket-panel')
+  const itemsTable = basket.locator('table')
+  await expect(itemsTable.locator('tbody tr')).toHaveCount(1)
+  await expect(itemsTable.locator('.numpad-toggle')).toHaveCount(0)
+  await expect(itemsTable.locator('.numpad-input')).toHaveCount(1)
+  await expect(itemsTable.locator('.price-save-btn')).toHaveText('ثبت قیمت')
+
+  const rowBox = await itemsTable.locator('tbody tr').first().boundingBox()
+  expect(rowBox).not.toBeNull()
+  expect(rowBox!.height).toBeLessThanOrEqual(52)
+  const inputBox = await itemsTable.locator('.numpad-input').first().boundingBox()
+  expect(inputBox).not.toBeNull()
+  expect(Math.round(inputBox!.height)).toBeLessThanOrEqual(36)
+})

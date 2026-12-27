@@ -1449,15 +1449,24 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
   outline: 1px solid color-mix(in srgb,var(--brand) 35%,transparent);
   outline-offset: -1px;
 }
-.sales-page .pos-basket-panel .qty { min-height: 44px; }
+.sales-page .pos-basket-panel { gap: 8px; }
+.sales-page .pos-basket-panel table th,
+.sales-page .pos-basket-panel table td { padding: 5px 8px; }
+.sales-page .pos-basket-panel table input.qty { width: 64px; min-height: 34px; height: 34px; padding: 0 6px; }
+.sales-page .pos-basket-panel .numpad-field { min-width: 0; }
+.sales-page .pos-basket-panel .numpad-row { gap: 4px; }
+.sales-page .pos-basket-panel table input.numpad-input { width: 132px; height: 34px; min-height: 34px; padding: 0 8px; font-size: .85rem; }
+.sales-page .pos-basket-panel .price-cell { display: flex; align-items: center; gap: 6px; }
+.sales-page .pos-basket-panel table td button { min-height: 34px; height: 34px; padding: 0 8px; font-size: .78rem; }
+.sales-page .pos-basket-panel .price-save-btn { min-height: 34px; height: 34px; padding: 0 8px; font-size: .75rem; white-space: nowrap; }
 .sales-page .pos-settlement,
 .purchases-page .purchase-settlement {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   align-items: start;
-  gap: 14px;
-  margin-top: 18px;
-  padding: 16px;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--surface-inset);
@@ -1469,9 +1478,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .settlement-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  padding: 12px;
+  padding: 10px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
@@ -1488,7 +1497,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 8px;
+  padding: 5px 8px;
   border-radius: 9px;
 }
 .settlement-row > span { color: var(--muted); font-size: .86rem; }
@@ -1503,7 +1512,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .settlement-customer-row .settlement-field { flex: 1 1 auto; min-width: 0; }
 .settlement-note { font-size: .82rem; }
 .settlement-actions { justify-content: space-between; }
-.settlement-actions button.primary { width: 100%; min-height: 50px; font-weight: 800; }
+.settlement-actions button.primary { width: 100%; min-height: 46px; font-weight: 800; }
 .sales-page .pos-settlement .pos-credit-balance,
 .purchases-page .purchase-settlement .purchase-credit-balance {
   padding: 8px 10px;
