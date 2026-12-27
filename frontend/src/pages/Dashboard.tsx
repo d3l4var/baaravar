@@ -19,7 +19,7 @@ export default function Dashboard() {
   const [alerts, setAlerts] = useState<LowStockAlert[]>([])
   const [cheques, setCheques] = useState<Cheque[]>([])
   const [expiring, setExpiring] = useState<ExpiringRow[]>([])
-  const [alertMsg, setAlertMsg] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
   const [alertBusy, setAlertBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [z, setZ] = useState<ZReport | null>(null)
@@ -120,22 +120,23 @@ export default function Dashboard() {
       </section>
 
       <section className="panel dashboard-stock">
-        <h2>هشدار کاهش موجودی</h2>
-        <div className="row no-print">
+        <div className="section-heading">
+          <h2>هشدار کاهش موجودی</h2>
           <button title="اعلان‌های کمبود موجودی را با موجودی فعلی همگام می‌کند"
             className="ghost"
             disabled={alertBusy}
             onClick={async () => {
               setAlertBusy(true)
-              setAlertMsg(null)
               try {
                 const res = await api.syncAlerts()
-                setAlertMsg(
-                  `هشدارها به‌روز شد — جدید: ${res.created}، به‌روز: ${res.updated}، حل‌شده: ${res.resolved}`,
-                )
+                const msg = `هشدارها به‌روز شد — جدید: ${res.created}، به‌روز: ${res.updated}، حل‌شده: ${res.resolved}`
+                setToast(msg)
+                window.setTimeout(() => setToast(null), 1500)
                 setAlerts(await api.alerts())
               } catch (e) {
-                setAlertMsg((e as Error).message)
+                const msg = (e as Error).message
+                setToast(msg)
+                window.setTimeout(() => setToast(null), 1500)
               } finally {
                 setAlertBusy(false)
               }
@@ -143,7 +144,6 @@ export default function Dashboard() {
           >
             {alertBusy ? 'در حال به‌روزرسانی…' : 'به‌روزرسانی اعلان‌ها'}
           </button>
-          {alertMsg && <span className="muted">{alertMsg}</span>}
         </div>
         {low.length === 0 ? (
           <p className="muted">هیچ کالایی زیر حداقل موجودی نیست.</p>
@@ -275,7 +275,9 @@ export default function Dashboard() {
                             await api.dismissAlert(a.id)
                             setAlerts((prev) => prev.filter((x) => x.id !== a.id))
                           } catch (e) {
-                            setAlertMsg((e as Error).message)
+                            const msg = (e as Error).message
+                            setToast(msg)
+                            window.setTimeout(() => setToast(null), 1500)
                           }
                         }}
                       >
@@ -289,6 +291,7 @@ export default function Dashboard() {
           </>
         )}
       </section>
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   )
 }

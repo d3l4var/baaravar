@@ -538,7 +538,7 @@ export default function Sales() {
               }
             }}
           />
-          <button type="submit" disabled={busy || pendingSale !== null || !pendingLoaded}>افزودن</button>
+          <button type="submit" className="primary" disabled={busy || pendingSale !== null || !pendingLoaded}>افزودن</button>
         </form>
         {suggOpen && sugg.length > 0 && (
           <div className="suggest-inline" role="listbox" aria-label="پیشنهاد کالا">

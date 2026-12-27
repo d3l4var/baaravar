@@ -868,7 +868,7 @@ test('همگام‌سازی اعلان‌های کمبود موجودی', async 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'هشدار کاهش موجودی' })
   await panel.getByRole('button', { name: 'به‌روزرسانی اعلان‌ها' }).click()
 
-  await expect(panel.locator('.muted', { hasText: 'هشدارها به‌روز شد' })).toBeVisible({
+  await expect(page.locator('.toast', { hasText: 'هشدارها به‌روز شد' })).toBeVisible({
     timeout: 10000,
   })
 })
@@ -1011,6 +1011,69 @@ test('انبارگردانی: شمارش، مغایرت و قطعی‌سازی',
   // در فهرست، وضعیت قطعی است
   const list = page.locator('section.panel:not(.page-help)', { hasText: 'سندهای شمارش' })
   await expect(list.locator('tbody tr').first()).toContainText('قطعی')
+})
+
+test('حباب راهنما در سربرگ سمت راست تاریخ با فاصلهٔ تاریخ از ساعت است', async ({ page }) => {
+  await page.goto('/')
+  const actions = page.locator('.topbar-actions')
+  const bubble = actions.locator('.help-bubble')
+  const today = actions.locator('.today')
+  await expect(bubble).toBeVisible()
+  await expect(today).toBeVisible()
+  const gap = await page.evaluate(() => getComputedStyle(document.querySelector('.topbar-actions')!).gap)
+  const todayGap = await page.evaluate(() => getComputedStyle(document.querySelector('.today')!).gap)
+  expect(gap).toBe(todayGap)
+  const bubbleBox = await bubble.boundingBox()
+  const todayBox = await today.boundingBox()
+  expect(bubbleBox).not.toBeNull()
+  expect(todayBox).not.toBeNull()
+  // در چیدمان راست‌به‌چپ، حباب باید سمت راست تاریخ باشد (x بزرگ‌تر)
+  expect(bubbleBox!.x).toBeGreaterThan(todayBox!.x)
+  expect(Math.abs(bubbleBox!.x - (todayBox!.x + todayBox!.width))).toBeLessThanOrEqual(12)
+})
+
+test('بخش هشدار کاهش موجودی: عنوان و کلید به‌روزرسانی در سرصفحه و پاپ‌آپ کوتاه', async ({ page }) => {
+  await page.goto('/')
+  const section = page.locator('section.dashboard-stock')
+  const heading = section.locator('.section-heading').first()
+  await expect(heading.getByRole('heading', { name: 'هشدار کاهش موجودی' })).toBeVisible()
+  const sync = heading.getByRole('button', { name: 'به‌روزرسانی اعلان‌ها' })
+  await expect(sync).toBeVisible()
+  // کلید باید در بالاترین قسمت سکشن و همراه عنوان باشد
+  const headingBox = await heading.boundingBox()
+  const sectionBox = await section.boundingBox()
+  expect(headingBox).not.toBeNull()
+  expect(sectionBox).not.toBeNull()
+  expect(headingBox!.y - sectionBox!.y).toBeLessThan(40)
+  await sync.click()
+  const toast = page.locator('.toast')
+  await expect(toast).toBeVisible()
+  await expect(toast).toContainText('هشدارها به‌روز شد')
+  await expect(toast).toContainText('جدید:')
+  await page.waitForTimeout(1700)
+  await expect(toast).toHaveCount(0)
+})
+
+test('کلید افزودن در فروش و خرید رنگ‌بندی اصلی برنامه را دارد', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'فروش')
+  const salesAdd = page.locator('form').getByRole('button', { name: 'افزودن', exact: true })
+  await expect(salesAdd).toHaveClass(/primary/)
+  await navigateTo(page, 'خرید')
+  const purchasesAdd = page.locator('form').getByRole('button', { name: 'افزودن', exact: true })
+  await expect(purchasesAdd).toHaveClass(/primary/)
+})
+
+test('تب‌ها و چیپ‌های کالا و انبار وسط‌چین هستند', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'کالاها و انبار')
+  const tabs = page.locator('.products-tabs')
+  await expect(tabs).toBeVisible()
+  const tabJustify = await tabs.evaluate((el) => getComputedStyle(el).justifyContent)
+  expect(tabJustify).toBe('center')
+  const chips = page.locator('.products-page .chips')
+  const chipsJustify = await chips.evaluate((el) => getComputedStyle(el).justifyContent)
+  expect(chipsJustify).toBe('center')
 })
 
 test('راهنمای درون‌بخشی هر بخش با کلید حبابی', async ({ page }) => {
