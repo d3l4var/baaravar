@@ -36,6 +36,7 @@ export default function Reports() {
   const [cashFlow, setCashFlow] = useState<CashFlowReport | null>(null)
   const [suggestions, setSuggestions] = useState<PurchaseSuggestion[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [reportTab, setReportTab] = useState('financial')
 
   // سند اصلاحی دستی (P0-0057)
   const [jvDate, setJvDate] = useState(todayISO())
@@ -138,6 +139,14 @@ export default function Reports() {
       .catch(() => setAccounts([]))
   }, [])
 
+  const reportTabs = [
+    { id: 'financial', label: 'سود و زیان و ترازنامه' },
+    { id: 'balances', label: 'تراز و جریان نقدی' },
+    { id: 'sales', label: 'فروش و تحلیل' },
+    { id: 'ledger', label: 'دفتر و سفارش‌ها' },
+    { id: 'journal', label: 'سند اصلاحی' },
+  ]
+
   if (error) return <div className="alert error">{error}</div>
   if (!pnl || !tb) return <div className="muted">در حال بارگذاری…</div>
 
@@ -159,6 +168,25 @@ export default function Reports() {
           "سند اصلاحی در تراز آزمایشی، ترازنامه و سود و زیان منعکس می‌شود.",
         ]}
       />
+      <div className="settings-tabs reports-tabs" role="tablist" aria-label="دسته‌بندی گزارش‌ها">
+        {reportTabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`reports-tab-${item.id}`}
+            aria-selected={reportTab === item.id}
+            aria-controls="reports-tab-panel"
+            className={reportTab === item.id ? 'settings-tab active' : 'settings-tab'}
+            onClick={() => setReportTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <div id="reports-tab-panel" role="tabpanel" aria-labelledby={`reports-tab-${reportTab}`} className="stack">
+        {reportTab === 'financial' && (
+          <>
       <section className="panel report-pnl">
         <h2>صورت سود و زیان</h2>
         <table>
@@ -246,6 +274,10 @@ export default function Reports() {
         </section>
       )}
 
+          </>
+        )}
+        {reportTab === 'balances' && (
+          <>
       <section className="panel report-trial-balance">
         <h2>
           تراز آزمایشی{' '}
@@ -282,6 +314,59 @@ export default function Reports() {
         </table>
       </section>
 
+      <section className="panel report-cashflow">
+        <h2>صورت جریان نقدی</h2>
+        {cashFlow ? (
+          <>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>بخش</th>
+                  <th>شرح</th>
+                  <th>مبلغ (ریال)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cashFlow.lines.map((l, i) => (
+                  <tr key={`${l.section}-${l.label}-${i}`}>
+                    <td>
+                      {l.section === 'operating'
+                        ? 'عملیاتی'
+                        : l.section === 'investing'
+                          ? 'سرمایه‌گذاری'
+                          : 'تأمین مالی'}
+                    </td>
+                    <td>{l.label}</td>
+                    <td>{rial(l.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="totals">
+              <div>
+                جریان خالص عملیاتی: <strong>{rial(cashFlow.operating)}</strong>
+              </div>
+              <div>
+                جریان خالص تأمین مالی: <strong>{rial(cashFlow.financing)}</strong>
+              </div>
+              <div>
+                تغییر خالص نقد: <strong>{rial(cashFlow.netChange)}</strong>
+              </div>
+              <div className="muted">
+                نقد ابتدای دوره: {rial(cashFlow.openingCash)} — نقد پایان دوره:{' '}
+                {rial(cashFlow.closingCash)}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="muted">در حال بارگذاری…</div>
+        )}
+      </section>
+
+          </>
+        )}
+        {reportTab === 'sales' && (
+          <>
       <section className="panel report-net-sales">
         <h2>فروش خالص به تفکیک کالا</h2>
         {byProduct.length === 0 ? (
@@ -407,99 +492,36 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel">
-        <div className="row no-print" style={{ justifyContent: 'space-between' }}>
-          <h2>لیست سفارش تأمین‌کننده</h2>
-          <button className="ghost no-print" onClick={() => window.print()}>
-            چاپ
-          </button>
-        </div>
-        {suggestions.length === 0 ? (
-          <p className="muted">هیچ کالایی زیر حداقل موجودی نیست.</p>
+      <section className="panel report-daily-sales">
+        <h2>فروش روزانه</h2>
+        {daily.length === 0 ? (
+          <p className="muted">فروشی ثبت نشده است.</p>
         ) : (
-          <div className="print-area">
-            <table>
-              <thead>
-                <tr>
-                  <th>کد</th>
-                  <th>نام</th>
-                  <th>موجودی</th>
-                  <th>حداقل</th>
-                  <th>پیشنهاد سفارش</th>
-                  <th>آخرین قیمت خرید</th>
-                  <th>تأمین‌کننده</th>
+          <table>
+            <thead>
+              <tr>
+                <th>تاریخ</th>
+                <th>تعداد سند</th>
+                <th>مبلغ فروش</th>
+              </tr>
+            </thead>
+            <tbody>
+              {daily.map((d) => (
+                <tr key={d.date}>
+                  <td title={d.date}>{gregorianToJalali(d.date)}</td>
+                  <td>{d.count}</td>
+                  <td>{rial(d.total)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {suggestions.map((r) => (
-                  <tr key={r.productId}>
-                    <td>{r.sku}</td>
-                    <td>{r.name}</td>
-                    <td>{r.onHand}</td>
-                    <td>{r.minStock}</td>
-                    <td>{r.suggestedQty}</td>
-                    <td>{r.lastPrice > 0 ? rial(r.lastPrice) : '—'}</td>
-                    <td>
-                      {r.supplierName || '—'}
-                      {r.supplierPhone ? ` (${r.supplierPhone})` : ''}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         )}
       </section>
 
-      <section className="panel report-cashflow">
-        <h2>صورت جریان نقدی</h2>
-        {cashFlow ? (
-          <>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>بخش</th>
-                  <th>شرح</th>
-                  <th>مبلغ (ریال)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cashFlow.lines.map((l, i) => (
-                  <tr key={`${l.section}-${l.label}-${i}`}>
-                    <td>
-                      {l.section === 'operating'
-                        ? 'عملیاتی'
-                        : l.section === 'investing'
-                          ? 'سرمایه‌گذاری'
-                          : 'تأمین مالی'}
-                    </td>
-                    <td>{l.label}</td>
-                    <td>{rial(l.amount)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="totals">
-              <div>
-                جریان خالص عملیاتی: <strong>{rial(cashFlow.operating)}</strong>
-              </div>
-              <div>
-                جریان خالص تأمین مالی: <strong>{rial(cashFlow.financing)}</strong>
-              </div>
-              <div>
-                تغییر خالص نقد: <strong>{rial(cashFlow.netChange)}</strong>
-              </div>
-              <div className="muted">
-                نقد ابتدای دوره: {rial(cashFlow.openingCash)} — نقد پایان دوره:{' '}
-                {rial(cashFlow.closingCash)}
-              </div>
-            </div>
           </>
-        ) : (
-          <div className="muted">در حال بارگذاری…</div>
         )}
-      </section>
-
+        {reportTab === 'ledger' && (
+          <>
       <section className="panel report-ledger">
         <h2>دفتر کل حساب</h2>
         <div className="row">
@@ -563,34 +585,56 @@ export default function Reports() {
         )}
       </section>
 
-      <section className="panel report-daily-sales">
-        <h2>فروش روزانه</h2>
-        {daily.length === 0 ? (
-          <p className="muted">فروشی ثبت نشده است.</p>
+      <section className="panel">
+        <div className="row no-print" style={{ justifyContent: 'space-between' }}>
+          <h2>لیست سفارش تأمین‌کننده</h2>
+          <button className="ghost no-print" onClick={() => window.print()}>
+            چاپ
+          </button>
+        </div>
+        {suggestions.length === 0 ? (
+          <p className="muted">هیچ کالایی زیر حداقل موجودی نیست.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>تاریخ</th>
-                <th>تعداد سند</th>
-                <th>مبلغ فروش</th>
-              </tr>
-            </thead>
-            <tbody>
-              {daily.map((d) => (
-                <tr key={d.date}>
-                  <td title={d.date}>{gregorianToJalali(d.date)}</td>
-                  <td>{d.count}</td>
-                  <td>{rial(d.total)}</td>
+          <div className="print-area">
+            <table>
+              <thead>
+                <tr>
+                  <th>کد</th>
+                  <th>نام</th>
+                  <th>موجودی</th>
+                  <th>حداقل</th>
+                  <th>پیشنهاد سفارش</th>
+                  <th>آخرین قیمت خرید</th>
+                  <th>تأمین‌کننده</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {suggestions.map((r) => (
+                  <tr key={r.productId}>
+                    <td>{r.sku}</td>
+                    <td>{r.name}</td>
+                    <td>{r.onHand}</td>
+                    <td>{r.minStock}</td>
+                    <td>{r.suggestedQty}</td>
+                    <td>{r.lastPrice > 0 ? rial(r.lastPrice) : '—'}</td>
+                    <td>
+                      {r.supplierName || '—'}
+                      {r.supplierPhone ? ` (${r.supplierPhone})` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
+          </>
+        )}
+        {reportTab === 'journal' && (
+          <>
       <section className="panel">
-        <div className="section-heading"><h2>سند اصلاحی دستی</h2><button className="primary" type="submit" form="manual-journal-form" disabled={jvBusy}>{jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}</button></div>
+        <div className="section-heading"><h2>سند اصلاحی دستی</h2><div className="row section-actions"><button type="button" className="ghost" onClick={() => setJvLines((ls) => [...ls, { accountCode: '', debit: 0, credit: 0 }])}>افزودن خط</button><button className="primary" type="submit" form="manual-journal-form" disabled={jvBusy}>{jvBusy ? 'در حال ثبت…' : 'ثبت سند اصلاحی'}</button></div></div>
         <p className="muted">
           برای اصلاحات و ثبت‌های دستی؛ سند باید متوازن باشد و در دورهٔ باز ثبت می‌شود.
           پس از ثبت، سند تغییرناپذیر است.
@@ -674,13 +718,6 @@ export default function Reports() {
             </tbody>
           </table>
           <div className="row">
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => setJvLines((ls) => [...ls, { accountCode: '', debit: 0, credit: 0 }])}
-            >
-              افزودن خط
-            </button>
             <span className="muted">
               جمع بدهکار: {rial(jvDebitTotal)} — جمع بستانکار: {rial(jvCreditTotal)}
               {jvDebitTotal !== jvCreditTotal ? ' (نامتوازن)' : ''}
@@ -690,6 +727,9 @@ export default function Reports() {
           {jvMessage && <div className="alert ok">{jvMessage}</div>}
         </form>
       </section>
+          </>
+        )}
+      </div>
     </div>
   )
 }

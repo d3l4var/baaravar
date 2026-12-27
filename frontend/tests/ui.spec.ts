@@ -40,6 +40,10 @@ async function openProductsTab(page: import('@playwright/test').Page, label: str
   await page.getByRole('tab', { name: label }).click()
 }
 
+async function openReportsTab(page: import('@playwright/test').Page, label: string) {
+  await page.getByRole('tab', { name: label }).click()
+}
+
 // آزمون دود رابط کاربری: رندر واقعی React، ناوبری، و مسیرهای اصلی.
 // داده‌های نمایشی با scripts/demo ساخته می‌شوند.
 
@@ -475,7 +479,9 @@ test('صفحه گزارش‌ها سود و زیان و فروش روزانه ر�
   await navigateTo(page, 'گزارش‌ها')
 
   await expect(page.getByRole('heading', { name: 'صورت سود و زیان' })).toBeVisible()
+  await openReportsTab(page, 'تراز و جریان نقدی')
   await expect(page.getByRole('heading', { name: 'تراز آزمایشی' })).toBeVisible()
+  await openReportsTab(page, 'فروش و تحلیل')
   await expect(page.getByRole('heading', { name: 'فروش روزانه' })).toBeVisible()
 
   // تاریخ فروش روزانه شمسی است
@@ -535,6 +541,7 @@ test('انتخاب واحد غیرپایه در فروش', async ({ page }) => {
 test('گزارش فروش خالص به تفکیک کالا', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'فروش و تحلیل')
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'فروش خالص به تفکیک کالا' })
   await expect(panel).toBeVisible()
@@ -650,6 +657,7 @@ test('دسته‌بندی کالا و فیلتر فهرست', async ({ page }) =
 test('دفتر کل حساب با مانده تجمعی', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'دفتر و سفارش‌ها')
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'دفتر کل حساب' })
   await expect(panel).toBeVisible()
@@ -840,6 +848,7 @@ test('هشدار کمبود موجودی ستون تأمین‌کننده دار
 test('گزارش سود به تفکیک دسته و مقایسه ماهانه', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'فروش و تحلیل')
 
   const cat = page.locator('section.panel:not(.page-help)', { hasText: 'سود به تفکیک دسته' })
   await expect(cat).toBeVisible()
@@ -854,6 +863,7 @@ test('گزارش سود به تفکیک دسته و مقایسه ماهانه', 
 test('نمودارهای گزارش‌ها رندر می‌شوند', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'فروش و تحلیل')
 
   const catPanel = page.locator('section.panel:not(.page-help)', { hasText: 'سود به تفکیک دسته' })
   const barSvg = catPanel.locator('svg[aria-label="نمودار میله‌ای"]')
@@ -945,6 +955,7 @@ test('ایمپورت دسته‌ای کالا از CSV', async ({ page }) => {
 test('لیست سفارش تأمین‌کننده در گزارش‌ها', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'دفتر و سفارش‌ها')
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'لیست سفارش تأمین‌کننده' })
   await expect(panel).toBeVisible()
@@ -1968,6 +1979,7 @@ test('نمایش مبالغ به تومان با تنظیم واحد نمایش'
 test('ثبت سند اصلاحی دستی متوازن از گزارش‌ها', async ({ page }) => {
   await page.goto('/')
   await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'سند اصلاحی')
 
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'سند اصلاحی دستی' })
   await expect(panel).toBeVisible()
@@ -2093,11 +2105,12 @@ test('اقدام اصلی سکشن‌ها کنار عنوان سکشن قرار 
     { tab: 'صندوق و بانک', heading: 'مغایرت‌گیری بانکی', action: 'تطبیق صورت‌حساب' },
     { tab: 'هزینه‌ها', heading: 'ثبت هزینه', action: 'ثبت هزینه' },
     { tab: 'چک‌ها', heading: 'ثبت چک', action: 'ثبت چک' },
-    { tab: 'گزارش‌ها', heading: 'سند اصلاحی دستی', action: 'ثبت سند اصلاحی' },
+    { tab: 'گزارش‌ها', reportsTab: 'سند اصلاحی', heading: 'سند اصلاحی دستی', action: 'ثبت سند اصلاحی' },
   ]
   for (const item of checks) {
     await navigateTo(page, item.tab)
     if ('productsTab' in item && item.productsTab) await openProductsTab(page, item.productsTab)
+    if ('reportsTab' in item && item.reportsTab) await openReportsTab(page, item.reportsTab)
     const heading = page.locator('.section-heading').filter({ has: page.getByRole('heading', { name: item.heading, exact: true }) }).first()
     await expect(heading).toBeVisible()
     await expect(heading.getByRole('button', { name: item.action })).toBeVisible()
@@ -2137,4 +2150,63 @@ test('جدول‌های مستقیم داخل سکشن از عرض سکشن تج
       }
     }
   }
+})
+
+test('تب‌های گزارش‌ها و تنظیمات وسط‌چین هستند و تب‌های گزارش‌ها محتوا را جابه‌جا می‌کنند', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'گزارش‌ها')
+  const reportTabs = page.locator('.reports-tabs')
+  await expect(reportTabs).toBeVisible()
+  expect(await reportTabs.evaluate((el) => getComputedStyle(el).justifyContent)).toBe('center')
+  await expect(reportTabs.getByRole('tab')).toHaveCount(5)
+  await expect(reportTabs.getByRole('tab', { name: 'سود و زیان و ترازنامه' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('heading', { name: 'صورت سود و زیان' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'دفتر کل حساب' })).toHaveCount(0)
+  await openReportsTab(page, 'دفتر و سفارش‌ها')
+  await expect(page.getByRole('heading', { name: 'دفتر کل حساب' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'صورت سود و زیان' })).toHaveCount(0)
+  await expect(page.locator('#reports-tab-panel')).toHaveAttribute('role', 'tabpanel')
+
+  await navigateTo(page, 'تنظیمات')
+  const settingsTabs = page.locator('.settings-tabs')
+  await expect(settingsTabs).toBeVisible()
+  expect(await settingsTabs.evaluate((el) => getComputedStyle(el).justifyContent)).toBe('center')
+})
+
+test('سند اصلاحی دستی: افزودن خط سمت راست ثبت و جدول وسط‌چین است', async ({ page }) => {
+  await page.goto('/')
+  await navigateTo(page, 'گزارش‌ها')
+  await openReportsTab(page, 'سند اصلاحی')
+  const panel = page.locator('section.panel:not(.page-help)', { hasText: 'سند اصلاحی دستی' })
+  const heading = panel.locator('.section-heading')
+  const addLine = heading.getByRole('button', { name: 'افزودن خط' })
+  const submit = heading.getByRole('button', { name: 'ثبت سند اصلاحی' })
+  await expect(addLine).toBeVisible()
+  await expect(submit).toBeVisible()
+  const addBox = await addLine.boundingBox()
+  const submitBox = await submit.boundingBox()
+  expect(addBox).not.toBeNull()
+  expect(submitBox).not.toBeNull()
+  // در چیدمان راست‌به‌چپ، افزودن خط باید سمت راست ثبت سند باشد
+  expect(addBox!.x).toBeGreaterThan(submitBox!.x)
+  expect(Math.abs(addBox!.y - submitBox!.y)).toBeLessThanOrEqual(2)
+  const rowsBefore = await panel.locator('table.inner tbody tr').count()
+  await addLine.click()
+  await expect(panel.locator('table.inner tbody tr')).toHaveCount(rowsBefore + 1)
+  const styles = await panel.locator('table.inner').evaluate((table) => {
+    const cs = getComputedStyle(table)
+    const th = table.querySelector('th')
+    const td = table.querySelector('td')
+    return {
+      marginLeft: cs.marginLeft,
+      marginRight: cs.marginRight,
+      thAlign: th ? getComputedStyle(th).textAlign : '',
+      tdAlign: td ? getComputedStyle(td).textAlign : '',
+      width: table.getBoundingClientRect().width,
+      panelWidth: table.parentElement!.getBoundingClientRect().width,
+    }
+  })
+  expect(styles.thAlign).toBe('center')
+  expect(styles.tdAlign).toBe('center')
+  expect(Math.abs(styles.width - styles.panelWidth)).toBeLessThanOrEqual(2)
 })
