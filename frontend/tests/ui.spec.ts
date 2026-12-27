@@ -1514,6 +1514,12 @@ test('طرف حساب‌ها: گروه‌بندی، ویرایش و حذف', asy
   const panel = page.locator('section.panel:not(.page-help)', { hasText: 'ویرایش طرف حساب' })
   await expect(panel).toBeVisible()
 
+  // کلیدهای ذخیره و حذف در نوار بالای سکشن کنار «بستن» هستند:
+  // ترتیب DOM برای ردیف راست‌به‌چپ: بستن، حذف طرف حساب، ذخیره تغییرات (جایگاه قبلی بستن)
+  const header = panel.locator(':scope > .row').first()
+  await expect(header.getByRole('button')).toHaveText(['بستن', 'حذف طرف حساب', 'ذخیره تغییرات'])
+  await expect(panel.locator('form#contact-edit-form').getByRole('button')).toHaveCount(0)
+
   // ویرایش نام
   await panel.getByPlaceholder('نام').fill(`${name} ویرایش`)
   await panel.getByRole('button', { name: 'ذخیره تغییرات' }).click()

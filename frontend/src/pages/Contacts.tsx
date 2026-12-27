@@ -346,11 +346,26 @@ export default function Contacts() {
         <section className="panel" title="ویرایش یا حذف طرف حساب">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <h2>ویرایش طرف حساب — {selected.name}</h2>
-            <button className="ghost" onClick={() => setSelected(null)}>
-              بستن
-            </button>
+            <div className="row">
+              <button type="button" className="ghost" onClick={() => setSelected(null)}>
+                بستن
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={editBusy}
+                title="طرف حساب غیرفعال می‌شود؛ اسناد گذشته دست‌نخورده می‌مانند"
+                onClick={() => setConfirmDelete(true)}
+              >
+                حذف طرف حساب
+              </button>
+              <button className="primary" type="submit" form="contact-edit-form" disabled={editBusy}>
+                {editBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
+              </button>
+            </div>
           </div>
           <form
+            id="contact-edit-form"
             className="stack"
             onSubmit={(e) => {
               e.preventDefault()
@@ -410,18 +425,6 @@ export default function Contacts() {
                   </label>
                 )
               })}
-              <button className="primary" type="submit" disabled={editBusy}>
-                {editBusy ? 'در حال ذخیره…' : 'ذخیره تغییرات'}
-              </button>
-              <button
-                type="button"
-                className="ghost"
-                disabled={editBusy}
-                title="طرف حساب غیرفعال می‌شود؛ اسناد گذشته دست‌نخورده می‌مانند"
-                onClick={() => setConfirmDelete(true)}
-              >
-                حذف طرف حساب
-              </button>
             </div>
           </form>
         </section>
