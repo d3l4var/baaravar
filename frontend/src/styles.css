@@ -1511,8 +1511,18 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity:1; }
 .settlement-customer-row { display: flex; align-items: center; gap: 8px; }
 .settlement-customer-row .settlement-field { flex: 1 1 auto; min-width: 0; }
 .settlement-note { font-size: .82rem; }
-.settlement-actions { justify-content: space-between; }
-.settlement-actions button.primary { width: 100%; min-height: 46px; font-weight: 800; }
+.settlement-actions {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.settlement-actions .date-field { flex: 1 1 auto; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
+.settlement-actions .date-control { flex: 1 1 auto; min-width: 0; }
+.settlement-actions .date-control input.date-text { height: 40px; min-height: 40px; }
+.settlement-actions .date-picker { width: 40px; min-width: 40px; height: 40px; min-height: 40px; }
+.settlement-actions button.primary { flex: 0 0 auto; width: auto; min-height: 40px; padding: 0 18px; font-weight: 800; }
 .sales-page .pos-settlement .pos-credit-balance,
 .purchases-page .purchase-settlement .purchase-credit-balance {
   padding: 8px 10px;

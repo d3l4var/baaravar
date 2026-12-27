@@ -2413,6 +2413,11 @@ test('بخش تسویهٔ فروش و خرید کارت‌بندی مرتب دا
   expect(posPayment).not.toBeNull()
   // در چیدمان راست‌به‌چپ، خلاصهٔ مبالغ ستون راست و پرداخت ستون چپ است
   expect(posSummary!.x).toBeGreaterThan(posPayment!.x + 40)
+  // کارت ثبت فشرده است: تاریخ و دکمه در یک ردیف و ارتفاع کل کم
+  const posActions = await pos.locator('.settlement-actions').boundingBox()
+  expect(posActions).not.toBeNull()
+  expect(posActions!.height).toBeLessThanOrEqual(64)
+  expect(Math.round(posActions!.height)).toBeLessThan(posSummary!.height)
 
   await navigateTo(page, 'خرید')
   await page.getByPlaceholder('بارکد را اسکن کنید یا نام/کد کالا را بنویسید').fill('6260102345674')
@@ -2427,6 +2432,9 @@ test('بخش تسویهٔ فروش و خرید کارت‌بندی مرتب دا
   expect(purSummary).not.toBeNull()
   expect(purPayment).not.toBeNull()
   expect(purSummary!.x).toBeGreaterThan(purPayment!.x + 40)
+  const purActions = await pur.locator('.settlement-actions').boundingBox()
+  expect(purActions).not.toBeNull()
+  expect(purActions!.height).toBeLessThanOrEqual(64)
 })
 
 test('اقلام فاکتور فروش: کلید نیم‌پد حذف شده و چیدمان فشرده است', async ({ page }) => {
