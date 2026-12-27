@@ -173,6 +173,14 @@ export default function App() {
     setHelpOpen(false)
   }, [help?.title])
   useEffect(() => {
+    if (!helpOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHelpOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [helpOpen])
+  useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 30000)
     return () => window.clearInterval(t)
   }, [])
@@ -184,35 +192,22 @@ export default function App() {
         <div className="topbar-top">
           <div className="brand">
             <span className="brand-name">بارآور</span>
+            {help && (
+              <button
+                type="button"
+                className={helpOpen ? 'help-bubble active' : 'help-bubble'}
+                onClick={() => setHelpOpen((v) => !v)}
+                title={helpOpen ? 'پنهان‌کردن راهنمای این بخش' : 'نمایش راهنمای این بخش'}
+                aria-expanded={helpOpen}
+              >
+                راهنما
+              </button>
+            )}
+          </div>
+          <div className="topbar-actions">
             <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === 'light' ? 'شب' : 'روز'} aria-pressed={theme === 'dark'}>
               {theme === 'light' ? 'شب ☾' : 'روز ☼'}
             </button>
-          </div>
-          <div className="topbar-actions">
-            {help && (
-              <div className="help-wrap header-help">
-                <button
-                  type="button"
-                  className={helpOpen ? 'help-bubble active' : 'help-bubble'}
-                  onClick={() => setHelpOpen((v) => !v)}
-                  title={helpOpen ? 'پنهان‌کردن راهنمای این بخش' : 'نمایش راهنمای این بخش'}
-                  aria-expanded={helpOpen}
-                >
-                  راهنما
-                </button>
-                {helpOpen && (
-                  <section className="panel page-help" aria-label={`راهنمای ${help.title}`}>
-                    <h2 className="page-help-title">راهنمای {help.title}</h2>
-                    <ol className="page-help-steps">
-                      {help.steps.map((step) => (
-                        <li key={step}>{step}</li>
-                      ))}
-                    </ol>
-                    {help.note && <p className="muted page-help-note">{help.note}</p>}
-                  </section>
-                )}
-              </div>
-            )}
             <div className="today" title="تاریخ و ساعت">
             <span className="today-date">{todayJalali()}</span>
             <span className="today-time">
@@ -309,8 +304,7 @@ export default function App() {
                         aria-current={tab === id ? 'page' : undefined}
                         onClick={() => {
                           setTab(id)
-                          setOpenGroup(null)
-                          setPinnedGroup(false)
+                          setPinnedGroup(true)
                         }}
                       >
                         <span className="nav-menu-item-icon" aria-hidden="true">{TAB_ICONS[id]}</span>
@@ -373,6 +367,41 @@ export default function App() {
         {tab === 'reports' && <Reports />}
         </ErrorBoundary>
       </main>
+      {help && helpOpen && (
+        <div className="help-overlay" role="presentation" onClick={() => setHelpOpen(false)}>
+          <section
+            className="panel page-help help-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`راهنمای ${help.title}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="page-help-title">راهنمای {help.title}</h2>
+            <div className="help-section">
+              <h3>در این بخش می‌توانید</h3>
+              <ul className="page-help-steps">
+                {help.can.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+            <div className="help-section">
+              <h3>تأثیر سایر بخش‌ها بر این بخش</h3>
+              <ul className="page-help-steps">
+                {help.affectedBy.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+            <div className="help-section">
+              <h3>تأثیر این بخش بر سایر بخش‌ها</h3>
+              <ul className="page-help-steps">
+                {help.affects.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+            {help.note && <p className="muted page-help-note">{help.note}</p>}
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="primary" onClick={() => setHelpOpen(false)}>بستن راهنما</button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
     </HelpContext.Provider>
   )

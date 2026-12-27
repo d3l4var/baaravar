@@ -3,23 +3,29 @@ import { HelpContext } from '../HelpContext'
 
 interface Props {
   title: string
-  steps: string[]
-  /** نکتهٔ تکمیلی که در پایین راهنما نمایش داده می‌شود */
+  /** کارهایی که کاربر می‌تواند در این بخش انجام دهد */
+  can: string[]
+  /** تأثیر سایر بخش‌ها بر این بخش */
+  affectedBy: string[]
+  /** تأثیر این بخش بر سایر بخش‌ها */
+  affects: string[]
+  /** نکتهٔ تکمیلی */
   note?: string
 }
 
 /**
- * راهنمای درون‌بخشی: محتوای راهنمای هر صفحه را به سربرگ (کنار تاریخ) ثبت می‌کند.
- * حباب «راهنما» در سربرگ نمایش داده می‌شود و وضعیت باز/بسته با تغییر صفحه بسته می‌شود.
+ * راهنمای درون‌بخشی: محتوای راهنمای هر صفحه را به سربرگ ثبت می‌کند.
+ * با زدن کلید «راهنما» فضای بخش ۱۰٪ بلور می‌شود و راهنما در مرکز نمایش داده می‌شود.
  */
-export default function PageHelp({ title, steps, note }: Props) {
+export default function PageHelp({ title, can, affectedBy, affects, note }: Props) {
   const { setHelp } = useContext(HelpContext)
-  const stepsKey = JSON.stringify(steps)
+  const key = JSON.stringify({ can, affectedBy, affects })
 
   useEffect(() => {
-    setHelp({ title, steps: JSON.parse(stepsKey) as string[], note })
+    const parsed = JSON.parse(key) as { can: string[]; affectedBy: string[]; affects: string[] }
+    setHelp({ title, can: parsed.can, affectedBy: parsed.affectedBy, affects: parsed.affects, note })
     return () => setHelp(null)
-  }, [title, stepsKey, note, setHelp])
+  }, [title, key, note, setHelp])
 
   return null
 }
