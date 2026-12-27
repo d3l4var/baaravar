@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
 
+/** سقف پیش‌فرض مبلغ: ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال */
+export const AMOUNT_MAX = 999999999999
+/** متن راهنمای پیش‌فرض ورودی مبلغ */
+export const AMOUNT_PLACEHOLDER = '100,000,000 ریال'
+
 interface Props {
   value: number
   onChange: (v: number) => void
@@ -13,13 +18,14 @@ interface Props {
 
 /**
  * ورودی مبلغ ساده و خوانا: فقط رقم می‌پذیرد و با جداکنندهٔ هزارگان نمایش
- * می‌دهد (بدون صفحه‌کلید داخلی و بدون چرخ‌های +/-).
+ * می‌دهد (بدون صفحه‌کلید داخلی و بدون چرخ‌های +/-). ظرفیت پیش‌فرض مبلغ
+ * ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال است.
  */
 export default function AmountInput({
   value,
   onChange,
-  max,
-  placeholder,
+  max = AMOUNT_MAX,
+  placeholder = AMOUNT_PLACEHOLDER,
   className,
   grouped = true,
   ariaLabel,
@@ -33,7 +39,7 @@ export default function AmountInput({
   function commit(raw: string) {
     const digits = raw.replace(/[^\d]/g, '')
     let n = digits === '' ? 0 : Number(digits)
-    if (max !== undefined && n > max) n = max
+    if (n > max) n = max
     onChange(n)
     setText(n === 0 ? '' : String(n))
   }

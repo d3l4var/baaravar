@@ -499,8 +499,8 @@ export default function Products() {
               <AmountInput
                 value={price}
                 onChange={setPrice}
-                max={999999999}
-                placeholder="قیمت فروش (ریال)"
+                max={999999999999}
+                placeholder="100,000,000 ریال"
                 ariaLabel="قیمت فروش"
               />
             </label>
@@ -619,8 +619,8 @@ export default function Products() {
                 <AmountInput
                   value={adjCost}
                   onChange={setAdjCost}
-                  max={999999999}
-                  placeholder="بهای واحد (ریال)"
+                  max={999999999999}
+                  placeholder="100,000,000 ریال"
                   ariaLabel="بهای واحد"
                 />
               </label>
@@ -863,8 +863,8 @@ export default function Products() {
                 <AmountInput
                   value={editPrice}
                   onChange={setEditPrice}
-                  max={999999999}
-                  placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+                  max={999999999999}
+                  placeholder="100,000,000 ریال"
                   ariaLabel="قیمت فروش"
                 />
               </label>

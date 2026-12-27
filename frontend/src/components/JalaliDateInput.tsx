@@ -15,6 +15,8 @@ interface Props {
 const MONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند']
 const WEEKDAYS = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج']
 const pad2 = (n: number) => String(n).padStart(2, '0')
+const POPOVER_WIDTH = 272
+const POPOVER_HEIGHT = 348
 
 function parseJalali(text: string): { jy: number; jm: number; jd: number } | null {
   const parts = toLatinDigits(text).split('/').map(Number)
@@ -41,12 +43,18 @@ function firstWeekdayOffset(jy: number, jm: number): number {
  * ورودی تاریخ شمسی با انتخابگر تقویم شمسی. کاربر «۱۴۰۵/۰۹/۱۳» می‌بیند و می‌نویسد؛
  * مقدار ذخیره‌شده همیشه میلادی است (ADR-005). ورودی نامعتبر با قاب قرمز و متن
  * راهنمای «تاریخ نامعتبر است» داخل خود ورودی مشخص می‌شود.
+ *
+ * - کلیک/تپ روی ورودی خالی، تاریخ امروز را به‌صورت پیش‌فرض در ورودی می‌گذارد.
+ * - تقویم به‌صورت لایهٔ شناور (position: fixed) کنار دکمه باز می‌شود تا باز شدنش
+ *   چیدمان یا ارتفاع صفحه را تغییر ندهد و باعث اسکرول بخش نشود.
  */
 export default function JalaliDateInput({ value, onChange, label, className, placeholder }: Props) {
   const [text, setText] = useState(() => (value ? gregorianToJalali(value) : ''))
   const [invalid, setInvalid] = useState(false)
   const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const rootRef = useRef<HTMLSpanElement>(null)
+  const pickerRef = useRef<HTMLButtonElement>(null)
 
   const today = useMemo(() => parseJalali(todayJalali()) ?? { jy: 1405, jm: 1, jd: 1 }, [])
   const selected = parseJalali(text) ?? parseJalali(value ? gregorianToJalali(value) : '')
@@ -69,11 +77,17 @@ export default function JalaliDateInput({ value, onChange, label, className, pla
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
     }
+    // با اسکرول یا تغییر اندازه، لایهٔ شناور بسته می‌شود تا جدا از دکمه نماند
+    const onViewportChange = () => setOpen(false)
     document.addEventListener('pointerdown', onOutside)
     document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onViewportChange, true)
+    window.addEventListener('resize', onViewportChange)
     return () => {
       document.removeEventListener('pointerdown', onOutside)
       document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onViewportChange, true)
+      window.removeEventListener('resize', onViewportChange)
     }
   }, [open])
 
@@ -88,9 +102,37 @@ export default function JalaliDateInput({ value, onChange, label, className, pla
     onChange(iso)
   }
 
+  /** کلیک/تپ روی ورودی خالی، تاریخ امروز را پیش‌فرض پر می‌کند */
+  function fillTodayIfEmpty() {
+    if (text.trim() !== '') return
+    const iso = jalaliToGregorian(todayJalali())
+    if (!iso) return
+    setInvalid(false)
+    setText(gregorianToJalali(iso))
+    onChange(iso)
+  }
+
   function openPicker() {
     const base = selected ?? today
     setView({ jy: base.jy, jm: base.jm })
+    if (!open) {
+      const button = pickerRef.current
+      if (button) {
+        const rect = button.getBoundingClientRect()
+        const viewportW = window.innerWidth
+        const viewportH = window.innerHeight
+        const width = Math.min(POPOVER_WIDTH, viewportW - 16)
+        let left = rect.left
+        if (left + width > viewportW - 8) left = viewportW - width - 8
+        if (left < 8) left = 8
+        let top = rect.bottom + 6
+        if (top + POPOVER_HEIGHT > viewportH - 8) {
+          const above = rect.top - POPOVER_HEIGHT - 6
+          top = above >= 8 ? above : Math.max(8, viewportH - POPOVER_HEIGHT - 8)
+        }
+        setPos({ top, left })
+      }
+    }
     setOpen((v) => !v)
   }
 
@@ -132,6 +174,8 @@ export default function JalaliDateInput({ value, onChange, label, className, pla
           placeholder={invalid ? 'تاریخ نامعتبر است' : (placeholder ?? '۱۴۰۵/۰۹/۱۳')}
           value={text}
           aria-invalid={invalid}
+          onClick={fillTodayIfEmpty}
+          onFocus={fillTodayIfEmpty}
           onChange={(e) => {
             setText(e.target.value)
             if (invalid) setInvalid(false)
@@ -145,6 +189,7 @@ export default function JalaliDateInput({ value, onChange, label, className, pla
           }}
         />
         <button
+          ref={pickerRef}
           type="button"
           className="date-picker"
           aria-label="انتخاب تاریخ"
@@ -154,7 +199,12 @@ export default function JalaliDateInput({ value, onChange, label, className, pla
           🗓
         </button>
         {open && (
-          <div className="date-popover" role="dialog" aria-label="تقویم شمسی">
+          <div
+            className="date-popover"
+            role="dialog"
+            aria-label="تقویم شمسی"
+            style={pos ? { top: pos.top, left: pos.left } : undefined}
+          >
             <div className="date-popover-head">
               <button type="button" className="date-nav" aria-label="ماه قبل" onClick={() => shiftMonth(-1)}>‹</button>
               <strong className="date-popover-title">

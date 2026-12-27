@@ -547,8 +547,8 @@ export default function Purchases() {
                       <NumberPadInput
                         value={l.unitPrice}
                         onChange={(v) => setPrice(l.productId, v)}
-                        max={999999999}
-                        placeholder="قیمت خرید"
+                        max={999999999999}
+                        placeholder="100,000,000 ریال"
                         grouped
                       />
                     </td>
@@ -574,7 +574,7 @@ export default function Purchases() {
                 value={invoiceDiscount}
                 onChange={setInvoiceDiscount}
                 max={goodsTotal}
-                placeholder="۰ تا جمع خالص کالا"
+                placeholder="100,000,000 ریال"
               />
               <div>مبلغ کالا پس از تخفیف کل: <strong>{rial(goodsTotal - invoiceDiscount)}</strong></div>
               {taxTotal > 0 && <div>مالیات: <strong>{rial(taxTotal)}</strong></div>}
@@ -587,8 +587,8 @@ export default function Purchases() {
                 label="پرداختی نقدی (ریال)"
                 value={paid}
                 onChange={setPaid}
-                max={999999999}
-                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+                max={999999999999}
+                placeholder="100,000,000 ریال"
               />
               {paid > 0 && (
                 <label>
@@ -610,8 +610,8 @@ export default function Purchases() {
                 label="هزینه جانبی (حمل/بیمه)"
                 value={landedCost}
                 onChange={setLandedCost}
-                max={999999999}
-                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹"
+                max={999999999999}
+                placeholder="100,000,000 ریال"
               />
               <div className="muted purchase-credit-balance">بدهی (نسیه): {rial(Math.max(total - paid, 0))}</div>
               <button title="فاکتور خرید را قطعی می‌کند: انبار، بدهی تأمین‌کننده و سند حسابداری" className="primary" disabled={busy} onClick={finish}>

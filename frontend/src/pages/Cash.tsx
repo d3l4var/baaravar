@@ -387,7 +387,7 @@ export default function Cash() {
                   value={adjActual}
                   onChange={setAdjActual}
                   max={999999999999}
-                  placeholder="مانده شمارش‌شده"
+                  placeholder="100,000,000 ریال"
                   ariaLabel="مانده واقعی"
                 />
               </label>
@@ -635,7 +635,7 @@ export default function Cash() {
                 value={amount}
                 onChange={setAmount}
                 max={999999999999}
-                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹"
+                placeholder="100,000,000 ریال"
                 ariaLabel="مبلغ"
               />
             </label>
@@ -713,7 +713,7 @@ export default function Cash() {
                 value={moveAmount}
                 onChange={setMoveAmount}
                 max={999999999999}
-                placeholder="۰ تا ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹"
+                placeholder="100,000,000 ریال"
                 ariaLabel="مبلغ انتقال"
               />
             </label>
@@ -724,7 +724,7 @@ export default function Cash() {
                   value={fee}
                   onChange={setFee}
                   max={999999999999}
-                  placeholder="۰"
+                  placeholder="100,000,000 ریال"
                   ariaLabel="کارمزد"
                 />
               </label>
@@ -774,7 +774,7 @@ export default function Cash() {
                 value={recClosing}
                 onChange={setRecClosing}
                 max={999999999999}
-                placeholder="مانده پایان صورت‌حساب"
+                placeholder="100,000,000 ریال"
                 ariaLabel="مانده پایان صورت‌حساب"
               />
             )}

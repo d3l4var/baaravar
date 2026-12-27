@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
+/** سقف پیش‌فرض مبلغ: ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال */
+export const AMOUNT_MAX = 999999999999
+/** متن راهنمای پیش‌فرض ورودی مبلغ */
+export const AMOUNT_PLACEHOLDER = '100,000,000 ریال'
+const MAX_DIGITS = 12
+
 interface Props {
   value: number
   onChange: (v: number) => void
-  /** حداکثر مقدار مجاز (پیش‌فرض: بدون سقف) */
+  /** حداکثر مقدار مجاز (پیش‌فرض: ۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال) */
   max?: number
   placeholder?: string
   label?: string
@@ -17,12 +23,13 @@ const GROUP = (n: number) => n.toLocaleString('en-US')
 /**
  * ورودی عددی با صفحه‌کلید داخلی. چرخ‌های +/- مرورگر حذف شده‌اند و کاربر با
  * صفحه‌کلید لمسی عدد را وارد می‌کند؛ مقدار نمایشی با جداکنندهٔ هزارگان است.
+ * ظرفیت پیش‌فرض ۱۲ رقم (۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ ریال) است.
  */
 export default function NumberPadInput({
   value,
   onChange,
-  max,
-  placeholder,
+  max = AMOUNT_MAX,
+  placeholder = AMOUNT_PLACEHOLDER,
   label,
   className,
   grouped = true,
@@ -60,9 +67,9 @@ export default function NumberPadInput({
   }, [open])
 
   function commit(raw: string) {
-    const digits = raw.replace(/[^\d]/g, '')
+    const digits = raw.replace(/[^\d]/g, '').slice(0, MAX_DIGITS)
     let n = digits === '' ? 0 : Number(digits)
-    if (max !== undefined && n > max) n = max
+    if (n > max) n = max
     onChange(n)
     setText(n === 0 ? '' : String(n))
   }
@@ -76,7 +83,7 @@ export default function NumberPadInput({
       commit('')
       return
     }
-    if (text.length >= 12) return
+    if (text.length >= MAX_DIGITS) return
     commit(text + key)
   }
 

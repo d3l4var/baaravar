@@ -308,7 +308,7 @@ export default function Invoices() {
             />
             نمایش پیش‌نویس‌ها
           </label>
-          <button type="submit" disabled={loading}>
+          <button type="submit" className="primary" disabled={loading}>
             {loading ? 'در حال جست‌وجو…' : 'جست‌وجو'}
           </button>
         </form>

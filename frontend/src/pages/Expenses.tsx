@@ -125,8 +125,8 @@ export default function Expenses() {
               <AmountInput
                 value={amount}
                 onChange={setAmount}
-                max={999999999}
-                placeholder="مبلغ (ریال)"
+                max={999999999999}
+                placeholder="100,000,000 ریال"
                 ariaLabel="مبلغ هزینه"
               />
             </label>
