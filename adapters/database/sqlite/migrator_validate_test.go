@@ -1,4 +1,4 @@
-package healthcheck
+package sqlite_test
 
 import (
 	"context"
@@ -242,7 +242,7 @@ func TestValidateDoesNotMutateDatabase(t *testing.T) {
 	}
 }
 
-// روی دیتابیس بدون جدول schema_migrations هم نباید کجدار و مغرور سلامت بگوید.
+// روی دیتابیس بدون جدول schema_migrations هم نباید سلامت بگوید.
 func TestValidateFailsOnDatabaseWithoutMigrationLedger(t *testing.T) {
 	conn, _ := openTestDB(t)
 	db, err := conn.Connect()
