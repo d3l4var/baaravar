@@ -184,7 +184,11 @@ func handleHealthCheck() {
 	}
 	defer db.Close()
 
-	report := healthcheck.Run(context.Background(), db, time.Now())
+	migDir := migrationsDir
+	if abs, err := filepath.Abs(migrationsDir); err == nil {
+		migDir = abs
+	}
+	report := healthcheck.Run(context.Background(), db, migDir, time.Now())
 
 	if hasFlag("--json") {
 		enc := json.NewEncoder(os.Stdout)
