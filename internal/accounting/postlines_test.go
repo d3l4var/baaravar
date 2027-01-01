@@ -167,7 +167,9 @@ func TestACC011PostLinesValidation(t *testing.T) {
 		{"unknown account", func(r *accounting.PostLinesRequest) { r.Lines[1].AccountCode = "9999" }, domainerrors.CodeAccountNotFound},
 		{"unbalanced", func(r *accounting.PostLinesRequest) { r.Lines[1].Credit = 900 }, domainerrors.CodeUnbalancedJournal},
 		{"unknown period", func(r *accounting.PostLinesRequest) { r.PeriodID = "fp-missing" }, domainerrors.CodeNotFound},
-		{"date outside period", func(r *accounting.PostLinesRequest) { r.FinancialDate = "2027-06-15" }, domainerrors.CodePeriodClosed},
+		// تاریخی که هیچ دورهٔ seeded آن را پوشش نمی‌دهد؛ ثابت نگه‌داشتن این
+		// تاریخ روی مرز سال شمسی/میلادی می‌شکند (بمب زمانی ۲۰۲۷-۰۱-۰۱).
+		{"date outside period", func(r *accounting.PostLinesRequest) { r.FinancialDate = "2099-06-15" }, domainerrors.CodePeriodClosed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,7 +217,6 @@ func TestACC012PostValidationAndRuleSelection(t *testing.T) {
 	// ورودی ناقص
 	if _, err := postRule(t, db, engine, accounting.PostRequest{
 		EventType: "sale.posted", FinancialDate: testsupport.FinancialDate,
-		Amounts: accounting.Amounts{Subtotal: 1000, Total: 1000},
 	}); !domainerrors.Is(err, domainerrors.CodeValidationFailed) {
 		t.Fatalf("empty event id: got %v", err)
 	}
