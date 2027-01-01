@@ -6,6 +6,7 @@ package testsupport
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,6 +48,34 @@ func OpenDB(t testing.TB) *sql.DB {
 		PeriodID, "دوره مالی تست", OpenDate, CloseDate, time.Now().UTC().UnixMilli(),
 	); err != nil {
 		t.Fatalf("cannot seed fiscal period: %v", err)
+	}
+
+	// Some cheque lifecycle operations intentionally use the system date
+	// when posting their settlement journal. Keep the test database valid
+	// across calendar-year boundaries without changing the fixed financial
+	// date used by the deterministic sales/purchase fixtures.
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	var coveringOpenPeriods int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM fiscal_periods
+		  WHERE status = 'open' AND start_date <= ? AND end_date >= ?`,
+		today, today,
+	).Scan(&coveringOpenPeriods); err != nil {
+		t.Fatalf("cannot check current test fiscal period: %v", err)
+	}
+	if coveringOpenPeriods == 0 {
+		year := now.Year()
+		startDate := fmt.Sprintf("%04d-01-01", year)
+		endDate := fmt.Sprintf("%04d-12-31", year)
+		if _, err := db.Exec(
+			`INSERT INTO fiscal_periods (id, name, start_date, end_date, status, is_current, created_at)
+			 VALUES (?, ?, ?, ?, 'open', 0, ?)`,
+			fmt.Sprintf("fp-test-current-%d", year), "دوره مالی جاری تست",
+			startDate, endDate, now.UTC().UnixMilli(),
+		); err != nil {
+			t.Fatalf("cannot seed current test fiscal period: %v", err)
+		}
 	}
 	return db
 }
