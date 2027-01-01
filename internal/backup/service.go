@@ -10,12 +10,15 @@ package backup
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -249,11 +252,26 @@ func (s *Service) CreateSafety(ctx context.Context, dbPath string) (string, erro
 // Replace فایل پشتیبان را جایگزین فایل پایگاه‌داده می‌کند.
 // هیچ اتصال بازی نباید به پایگاه‌داده جاری وجود داشته باشد (فایل‌های WAL
 // قدیمی حذف می‌شوند و قفل باز مانده باعث SQLITE_BUSY می‌شود).
+// سخت‌سازی P0-03: مسیرهای ورودی نباید Symlink باشند، فایل موقت با نام
+// تصادفی و ایجاد انحصاری ساخته می‌شود و پس از Rename پوشهٔ مقصد fsync
+// می‌شود تا تغییر نام در برابر قطع برق پایدار بماند.
 func Replace(backupPath, dbPath string) (Info, error) {
 	if backupPath == "" || dbPath == "" {
 		return Info{}, domainerrors.New(domainerrors.CodeValidationFailed,
 			"مسیر پشتیبان و پایگاه‌داده الزامی است")
 	}
+	// مسیرهای ورودی نباید پیوند نمادین باشند (P0-03)؛ Lstat پیوند را دنبال
+	// نمی‌کند و دست‌کاری مسیر پیش از هر خواندن/نوشتن رد می‌شود.
+	for _, p := range []struct{ label, path string }{
+		{"پشتیبان", backupPath},
+		{"پایگاه‌داده", dbPath},
+	} {
+		if st, err := os.Lstat(p.path); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			return Info{}, domainerrors.NewWithDetail(domainerrors.CodeValidationFailed,
+				"مسیر "+p.label+" نباید پیوند نمادین باشد", p.path)
+		}
+	}
+
 	info, err := inspectFile(backupPath)
 	if err != nil {
 		return Info{}, err
@@ -272,14 +290,16 @@ func Replace(backupPath, dbPath string) (Info, error) {
 
 	// کپی جریانی به فایل موقت و سپس Rename اتمیک؛ اگر برق/فرآیند وسط کار
 	// قطع شود، فایل اصلی دست‌نخورده می‌ماند و حافظه هم اشغال نمی‌شود.
-	tmpPath := dbPath + ".restore.tmp"
+	// نام تصادفی + O_EXCL: پیش‌کاشتن مسیر ثابت یا تداخل دو بازیابی هم‌زمان
+	// ممکن نیست؛ فایل موقت همیشه تازه ساخته می‌شود.
+	tmpPath := dbPath + ".restore." + randomHex(8) + ".tmp"
 	if err := copyFileStreaming(backupPath, tmpPath); err != nil {
-		_ = os.Remove(tmpPath)
+		removeRestoreTemp(tmpPath)
 		return Info{}, err
 	}
 	copiedInfo, err := inspectFile(tmpPath)
 	if err != nil || !copiedInfo.IntegrityOK {
-		_ = os.Remove(tmpPath)
+		removeRestoreTemp(tmpPath)
 		if err != nil {
 			return Info{}, fmt.Errorf("copied restore image failed validation: %w", err)
 		}
@@ -287,14 +307,52 @@ func Replace(backupPath, dbPath string) (Info, error) {
 			"نسخهٔ موقت بازیابی سالم نیست", tmpPath)
 	}
 	if err := os.Rename(tmpPath, dbPath); err != nil {
-		_ = os.Remove(tmpPath)
+		removeRestoreTemp(tmpPath)
 		return Info{}, fmt.Errorf("cannot replace database file: %w", err)
+	}
+	// بازرسی نسخهٔ موقت فایل‌های جانبی .tmp-wal/.tmp-shm ساخته است (SQLite
+	// در حالت WAL حتی با mode=ro آن‌ها را می‌سازد)؛ پس از Rename یتیم می‌مانند
+	// و باید پاک شوند — کشف‌شده با آزمون ماتریس خرابی P0-03.
+	removeRestoreTemp(tmpPath)
+	// دوام Rename در برابر قطع برق: پوشهٔ حاوی فایل sync می‌شود (P0-03).
+	// ویندوز sync پوشه را پشتیبانی نمی‌کند؛ همان‌جا بی‌اثر گذاشته می‌شود
+	// (قید مستند permissions/sync در سند اجرای P0).
+	if err := syncDir(filepath.Dir(dbPath)); err != nil && runtime.GOOS != "windows" {
+		return Info{}, fmt.Errorf("cannot fsync database directory after restore: %w", err)
 	}
 	// فایل‌های جانبی WAL/SHM متعلق به پایگاه‌داده قبلی‌اند
 	for _, suffix := range []string{"-wal", "-shm"} {
 		_ = os.Remove(dbPath + suffix)
 	}
 	return info, nil
+}
+
+// removeRestoreTemp فایل موقت بازیابی و فایل‌های جانبی‌اش را پاک می‌کند.
+func removeRestoreTemp(tmpPath string) {
+	_ = os.Remove(tmpPath)
+	_ = os.Remove(tmpPath + "-wal")
+	_ = os.Remove(tmpPath + "-shm")
+}
+
+// randomHex رشتهٔ تصادفی hex برای نام فایل موقت بازیابی می‌سازد.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand عملاً شکست نمی‌خورد؛ در حالت نادر، زمان کافی است چون
+		// مسیر بلافاصله با O_EXCL ساخته می‌شود و تداخل مقدور نیست.
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// syncDir پوشه را fsync می‌کند تا تغییر نام روی دیسک پایدار شود.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // copyFileStreaming فایل را بدون بارگذاری کامل در حافظه کپی و sync می‌کند.
@@ -305,7 +363,8 @@ func copyFileStreaming(srcPath, dstPath string) error {
 	}
 	defer src.Close()
 
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	// O_EXCL: فایل موقت باید تازه ساخته شود؛ نشست روی مسیر موجود رد می‌شود.
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("cannot create temporary database file: %w", err)
 	}
