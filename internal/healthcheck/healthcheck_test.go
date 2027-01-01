@@ -3,6 +3,7 @@ package healthcheck
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +95,24 @@ func TestNoOpenPeriodForTodayFails(t *testing.T) {
 	}
 	if c := checkByID(t, rep, "fiscal_period"); c.Status != StatusFail {
 		t.Fatalf("fiscal_period=%s", c.Status)
+	}
+}
+
+func TestPeriodLookupDatabaseErrorIsNotReportedAsMissingPeriod(t *testing.T) {
+	db := testsupport.OpenDB(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("بستن دیتابیس آزمایشی ناموفق بود: %v", err)
+	}
+
+	c := periodCheck(context.Background(), db, testDate)
+	if c.Status != StatusFail {
+		t.Fatalf("خطای دیتابیس باید شکست باشد: status=%s", c.Status)
+	}
+	if !strings.Contains(c.Error, "خواندن دورهٔ مالی") {
+		t.Fatalf("خطای دیتابیس باید از نبود دوره تفکیک شود: %q", c.Error)
+	}
+	if strings.Contains(c.Error, "هیچ دورهٔ مالی تعریف نشده") {
+		t.Fatalf("خطای دیتابیس نباید به‌اشتباه نبود دوره گزارش شود: %q", c.Error)
 	}
 }
 
