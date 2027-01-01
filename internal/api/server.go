@@ -214,7 +214,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/sales", s.handleListSales)
 	mux.HandleFunc("GET /api/sales/{id}", s.handleSaleDetail)
 	mux.HandleFunc("POST /api/sales/drafts", s.handleCreateSaleDraft)
-	mux.HandleFunc("POST /api/sales/{id}/post", s.handlePostSale)
+	mux.Handle("POST /api/sales/{id}/post", s.requireKeyNext(s.handlePostSale))
 	mux.HandleFunc("POST /api/sales/{id}/items", s.handleAddSaleItem)
 	mux.HandleFunc("DELETE /api/sales/{id}/items/{itemId}", s.handleRemoveSaleItem)
 	mux.HandleFunc("POST /api/sales/{id}/returns", s.handleSaleReturn)
@@ -223,7 +223,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/purchases", s.handleListPurchases)
 	mux.HandleFunc("GET /api/purchases/{id}", s.handlePurchaseDetail)
 	mux.HandleFunc("POST /api/purchases/drafts", s.handleCreatePurchaseDraft)
-	mux.HandleFunc("POST /api/purchases/{id}/post", s.handlePostPurchase)
+	mux.Handle("POST /api/purchases/{id}/post", s.requireKeyNext(s.handlePostPurchase))
 	mux.HandleFunc("POST /api/purchases/{id}/returns", s.handlePurchaseReturn)
 	mux.HandleFunc("DELETE /api/purchases/{id}", s.handleDeletePurchaseDraft)
 
@@ -253,14 +253,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/cheques", s.handleListCheques)
 	mux.HandleFunc("POST /api/cheques", s.handleCreateCheque)
 	mux.HandleFunc("GET /api/cheques/upcoming", s.handleUpcomingCheques)
-	mux.HandleFunc("POST /api/cheques/{id}/collect", s.handleCollectCheque)
-	mux.HandleFunc("POST /api/cheques/{id}/bounce", s.handleBounceCheque)
-	mux.HandleFunc("POST /api/cheques/{id}/settle", s.handleSettleCheque)
+	mux.Handle("POST /api/cheques/{id}/collect", s.requireKeyNext(s.handleCollectCheque))
+	mux.Handle("POST /api/cheques/{id}/bounce", s.requireKeyNext(s.handleBounceCheque))
+	mux.Handle("POST /api/cheques/{id}/settle", s.requireKeyNext(s.handleSettleCheque))
 	mux.HandleFunc("GET /api/stocktakes", s.handleListStocktakes)
 	mux.HandleFunc("POST /api/stocktakes", s.handleCreateStocktake)
 	mux.HandleFunc("GET /api/stocktakes/{id}", s.handleStocktakeDetail)
 	mux.HandleFunc("PUT /api/stocktakes/{id}/items", s.handleSetCount)
-	mux.HandleFunc("POST /api/stocktakes/{id}/post", s.handlePostStocktake)
+	mux.Handle("POST /api/stocktakes/{id}/post", s.requireKeyNext(s.handlePostStocktake))
 	mux.HandleFunc("POST /api/stock-adjustments", s.handleCreateAdjustment)
 	mux.HandleFunc("POST /api/stock-transfers", s.handleStockTransfer)
 	mux.HandleFunc("POST /api/journal-entries", s.handleCreateJournalEntry)
@@ -276,8 +276,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSetting)
 
 	mux.HandleFunc("GET /api/periods", s.handlePeriods)
-	mux.HandleFunc("POST /api/periods/{id}/close", s.handleClosePeriod)
-	mux.HandleFunc("POST /api/periods/{id}/reopen", s.handleReopenPeriod)
+	mux.Handle("POST /api/periods/{id}/close", s.requireKeyNext(s.handleClosePeriod))
+	mux.Handle("POST /api/periods/{id}/reopen", s.requireKeyNext(s.handleReopenPeriod))
 
 	// سطح شریک (مسیر A): احراز هویت مستقل با اعتبارنامهٔ شریک؛
 	// میان‌افزار توکن محلی فقط مسیرهای /api/ را می‌گیرد (قرارداد §7).
