@@ -92,7 +92,15 @@ func (s *Service) Create(ctx context.Context, dir, name string) (Info, error) {
 
 	info, err := inspectFile(path)
 	if err != nil {
+		// فایل نیم‌ساخته نباید به‌عنوان پشتیبان قابل استفاده باقی بماند
+		_ = os.Remove(path)
 		return Info{}, err
+	}
+	// پشتیبان ناسالم موفق تلقی نمی‌شود؛ inspectFile ممکن است بدون خطای SQL
+	// فقط IntegrityOK=false برگرداند (خروجی integrity_check غیر از «ok»).
+	if !info.IntegrityOK {
+		_ = os.Remove(path)
+		return Info{}, fmt.Errorf("backup integrity check failed for %s: file is not a healthy SQLite database", path)
 	}
 	if err := writeMetadata(path, info); err != nil {
 		return Info{}, err
