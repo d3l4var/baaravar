@@ -113,7 +113,7 @@ func TestAPI094ChequeCollectReplay(t *testing.T) {
 	}
 	chequeID, _ := body["id"].(string)
 	if chequeID == "" {
-		t.Fatalf("cheque create: missing id (%v)", body)
+		t.Fatalf("cheque create: missing chequeId (%v)", body)
 	}
 
 	collectHeaders := map[string]string{"Idempotency-Key": idemKey("api", "cheque-collect", "1")}
@@ -141,8 +141,8 @@ func TestAPI094ChequeCollectReplay(t *testing.T) {
 	}
 }
 
-// API-095: بستن دورهٔ مالی با کلید ایدمپوتنسی — تکرار همان پاسخ را بازپخش
-// می‌کند و سند اختتامیهٔ تکراری نمی‌سازد.
+// API-095: بستن و بازگشایی دورهٔ مالی با کلید ایدمپوتنسی — تکرار همان پاسخ
+// را بازپخش می‌کند و سند اختتامیهٔ تکراری نمی‌سازد.
 func TestAPI095PeriodCloseReplay(t *testing.T) {
 	f := newFixture(t)
 	// فروش نقدی تا مانده سود و زیانی برای بستن دوره وجود داشته باشد
