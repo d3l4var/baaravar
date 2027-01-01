@@ -1,22 +1,13 @@
-// Package healthcheck — گزارش ساخت‌یافتهٔ سلامت پایگاه‌دادهٔ بارآور (P0-01)
-//
-// قرارداد کد خروج:
-//
-//	تمام بررسی‌ها موفق         → ExitCode ۰
-//	فقط هشدار غیرمسدودکننده     → ExitCode ۰ (هشدار در گزارش ثبت می‌شود)
-//	مغایرت مالی بحرانی          → ExitCode ۱
-//	خطای اجرای هر بررسی         → ExitCode ۱ (خطای اجرا هرگز «سالم» تفسیر نمی‌شود)
-//
-// هیچ بررسی نباید برنامه را متوقف کند؛ همهٔ خطاها در همان بررسی ثبت می‌شوند
-// تا خروجی JSON برای CI و ابزارهای عملیاتی کامل بماند.
 package healthcheck
 
 import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/cheques"
 	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
@@ -60,9 +51,10 @@ func (r Report) ExitCode() int {
 	return 0
 }
 
-// Run همهٔ بررسی‌های سلامت را روی دیتابیس اجرا می‌کند. now مبنای بررسی
-// دورهٔ مالی است (تست‌ها تاریخ ثابت می‌دهند؛ CLI از زمان فعلی استفاده می‌کند).
-func Run(ctx context.Context, db *sql.DB, now time.Time) Report {
+// Run همهٔ بررسی‌های سلامت را روی دیتابیس اجرا می‌کند. migrationsDir منبع
+// معتبر فایل‌های Migration برای اعتبارسنجی فقط‌خواندنی است و now مبنای بررسی
+// دورهٔ مالی (تست‌ها تاریخ ثابت می‌دهند؛ CLI از زمان فعلی استفاده می‌کند).
+func Run(ctx context.Context, db *sql.DB, migrationsDir string, now time.Time) Report {
 	report := Report{Checks: make([]Check, 0, 10)}
 
 	add := func(c Check) {
@@ -77,18 +69,8 @@ func Run(ctx context.Context, db *sql.DB, now time.Time) Report {
 		report.Checks = append(report.Checks, c)
 	}
 
-	// ۱) Migrationها — دیتابیس بدون شِما اصلاً قابل اعتماد نیست
-	var migCount int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); err != nil {
-		add(Check{ID: "schema_migrations", Title: "Migrationها", Status: StatusFail,
-			Error: fmt.Sprintf("خواندن وضعیت Migration ناموفق بود: %v", err)})
-	} else if migCount == 0 {
-		add(Check{ID: "schema_migrations", Title: "Migrationها", Status: StatusFail,
-			Error: "هیچ Migration اجرا نشده است"})
-	} else {
-		add(Check{ID: "schema_migrations", Title: "Migrationها", Status: StatusOK,
-			Detail: fmt.Sprintf("%d فایل اجرا شده", migCount)})
-	}
+	// ۱) Migrationها — اعتبارسنجی فقط‌خواندنی فایل‌ها در برابر لجر اجرا
+	add(migrationCheck(ctx, db, migrationsDir))
 
 	// ۲) کلیدهای خارجی — هشدار غیرمسدودکننده
 	var fk int
@@ -164,6 +146,42 @@ SELECT COUNT(*)
 	return report
 }
 
+// migrationCheck اعتبارسنجی فقط‌خواندنی Migrationها را از Migrator.Validate
+// مصرف می‌کند: فایل حذف‌شده، checksum تغییرکرده، نام عوض‌شده، نسخهٔ تکراری و
+// تاریخچهٔ غیر یکنوا شکست بحرانی‌اند. مایگریشن اجرانشده مشکل صحت داده نیست
+// اما شِما به‌روز نیست؛ تا اجرای baravar migrate up اعتماد به شِما مجاز نیست.
+func migrationCheck(ctx context.Context, db *sql.DB, migrationsDir string) Check {
+	const id, title = "schema_migrations", "Migrationها"
+	v := sqlite.NewMigrator(db, migrationsDir).Validate(ctx)
+	if v.Healthy && len(v.Pending) == 0 {
+		return Check{ID: id, Title: title, Status: StatusOK,
+			Detail: fmt.Sprintf("%d فایل اجرا شده و با منبع مایگریشن هم‌خوان است", len(v.Applied))}
+	}
+
+	var b strings.Builder
+	for _, s := range v.Missing {
+		fmt.Fprintf(&b, "مایگریشن اجراشدهٔ %04d (%s) فایل ندارد؛ ", s.Version, s.Name)
+	}
+	for _, s := range v.Renamed {
+		fmt.Fprintf(&b, "نام مایگریشن %04d تغییر کرده است (لجر: %s)؛ ", s.Version, s.Name)
+	}
+	for _, s := range v.Modified {
+		fmt.Fprintf(&b, "محتوای مایگریشن اجراشدهٔ %04d (%s) پس از اجرا تغییر کرده است؛ ", s.Version, s.Name)
+	}
+	for _, d := range v.Duplicates {
+		fmt.Fprintf(&b, "%s؛ ", d)
+	}
+	for _, e := range v.Errors {
+		fmt.Fprintf(&b, "%s؛ ", e)
+	}
+	if len(v.Pending) > 0 {
+		fmt.Fprintf(&b, "%d مایگریشن اجرا نشده است (از %04d به بعد) — ابتدا baravar migrate up را اجرا کنید؛ ",
+			len(v.Pending), v.Pending[len(v.Pending)-1].Version)
+	}
+	return Check{ID: id, Title: title, Status: StatusFail,
+		Error: strings.TrimSuffix(b.String(), "؛ ")}
+}
+
 // mismatchCheck یک بررسی شمارشی را اجرا می‌کند: خطای اجرا = fail؛
 // مغایرت در بررسی بحرانی = fail و در بررسی غیربحرانی = warn.
 func mismatchCheck(ctx context.Context, id, title string, critical bool, fn func() (int, error)) Check {
@@ -217,10 +235,16 @@ func stockValueCheck(ctx context.Context, db *sql.DB) Check {
 		stockValue += value
 	}
 
+	// تعریف کانونی ناوردا R-02 با testsupport.AssertInvariants هم‌راستاست:
+	// فقط اسناد posted و reversed در ماندهٔ ۱۳۰۱ شمرده می‌شوند؛ خطوط سند
+	// پیش‌نویس نباید مغایرت کاذب ارزش انبار بسازند.
 	var ledgerValue int64
 	if err := db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0)
-		   FROM journal_lines WHERE account_code = '1301'`).Scan(&ledgerValue); err != nil {
+		`SELECT COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0)
+		   FROM journal_lines jl
+		   JOIN journal_entries je ON je.id = jl.journal_entry_id
+		  WHERE jl.account_code = '1301'
+		    AND je.status IN ('posted', 'reversed')`).Scan(&ledgerValue); err != nil {
 		return fail("خواندن مانده حساب ۱۳۰۱ ناموفق بود: %v", err)
 	}
 	if stockValue == ledgerValue {
