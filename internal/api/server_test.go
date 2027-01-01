@@ -123,7 +123,7 @@ func TestSaleDraftAndPostViaAPI(t *testing.T) {
 		t.Fatalf("saleId missing: %v", body)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, srv.URL+"/api/sales/"+saleID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on post, got %d (%v)", resp.StatusCode, body)
 	}
@@ -157,7 +157,7 @@ func TestAPIErrorMapping(t *testing.T) {
 		t.Fatalf("expected 400 for empty items, got %d (%v)", resp.StatusCode, body)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/sales/does-not-exist/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, srv.URL+"/api/sales/does-not-exist/post", nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown sale, got %d (%v)", resp.StatusCode, body)
 	}
@@ -238,7 +238,7 @@ func TestFullCycleViaAPI(t *testing.T) {
 		t.Fatalf("purchase draft: expected 201, got %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: expected 200, got %d (%v)", resp.StatusCode, body)
 	}
@@ -255,7 +255,7 @@ func TestFullCycleViaAPI(t *testing.T) {
 		t.Fatalf("sale draft: expected 201, got %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: expected 200, got %d (%v)", resp.StatusCode, body)
 	}
@@ -356,7 +356,7 @@ func TestContactsEndpoints(t *testing.T) {
 		t.Fatalf("sale draft: expected 201, got %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: expected 200, got %d (%v)", resp.StatusCode, body)
 	}
 
@@ -550,7 +550,7 @@ func TestListSalesEndpoint(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -614,7 +614,7 @@ func TestSaleDetailAndDailySales(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -741,7 +741,7 @@ func TestPurchaseListAndDetail(t *testing.T) {
 		t.Fatalf("purchase draft: %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1005,7 +1005,7 @@ func TestPurchaseReturnEndpoint(t *testing.T) {
 		t.Fatalf("purchase draft: %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1106,7 +1106,7 @@ func TestProductUnitsAndNonBaseSale(t *testing.T) {
 		t.Fatalf("purchase: %d (%v)", resp.StatusCode, body)
 	}
 	purchaseID, _ := body["purchaseId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/purchases/"+purchaseID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("purchase post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1122,7 +1122,7 @@ func TestProductUnitsAndNonBaseSale(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 	if body["total"].(float64) != 300000 || body["cost"].(float64) != 180000 {
@@ -1156,7 +1156,7 @@ func TestProductSalesReport(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	if resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("sale post: %d (%v)", resp.StatusCode, body)
 	}
 
@@ -1323,7 +1323,7 @@ func TestBalanceSheetAndCardex(t *testing.T) {
 		t.Fatalf("seed sale draft: %d (%v)", resp.StatusCode, sale)
 	}
 	saleID, _ := sale["saleId"].(string)
-	resp, posted := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, posted := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post sale: %d (%v)", resp.StatusCode, posted)
 	}
@@ -1617,7 +1617,7 @@ func TestProfitByCategoryAndMonthlySales(t *testing.T) {
 		t.Fatalf("sale draft: %d (%v)", resp.StatusCode, sale)
 	}
 	saleID, _ := sale["saleId"].(string)
-	if resp, body := doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
+	if resp, body := doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("post sale: %d (%v)", resp.StatusCode, body)
 	}
 
