@@ -6,7 +6,7 @@ package main
 
 import (
 	"context"
-	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -20,11 +20,9 @@ import (
 	"github.com/d3l4var/baaravar/adapters/database/sqlite"
 	"github.com/d3l4var/baaravar/internal/api"
 	"github.com/d3l4var/baaravar/internal/backup"
-	"github.com/d3l4var/baaravar/internal/cash"
-	"github.com/d3l4var/baaravar/internal/cheques"
 	"github.com/d3l4var/baaravar/internal/closing"
-	"github.com/d3l4var/baaravar/internal/costing"
 	"github.com/d3l4var/baaravar/internal/fiscal"
+	"github.com/d3l4var/baaravar/internal/healthcheck"
 	"github.com/d3l4var/baaravar/internal/identity"
 	"github.com/d3l4var/baaravar/internal/partner"
 	"github.com/d3l4var/baaravar/internal/products"
@@ -138,6 +136,11 @@ func handleMigrate() {
 		} else {
 			fmt.Println("وضعیت شناسهٔ نصب: تأیید شد")
 		}
+		// پس از Migration، دورهٔ مالی سال جاری تضمین می‌شود تا نصب تازه بدون
+		// serve هم برای health-check و اولین ثبت سند آماده باشد.
+		if _, err := fiscal.EnsureYearPeriod(context.Background(), db, time.Now().Format("2006-01-02")); err != nil {
+			fmt.Fprintf(os.Stderr, "هشدار: ساخت دورهٔ مالی سال جاری ناموفق بود: %v\n", err)
+		}
 
 	case "status":
 		statuses, err := migrator.Status()
@@ -169,162 +172,79 @@ func handleMigrate() {
 	}
 }
 
-// checkStockLedgerInvariant ارزش انبار همه کالاها را با مانده حساب ۱۳۰۱ می‌سنجد.
-func checkStockLedgerInvariant(db *sql.DB) {
-	ctx := context.Background()
-	rows, err := db.QueryContext(ctx, `SELECT id, cost_method FROM products WHERE is_active = 1`)
-	if err != nil {
-		fmt.Printf("  ✗ خواندن کالاها برای بررسی ارزش انبار: %v\n", err)
-		return
-	}
-	type prod struct{ id, method string }
-	var list []prod
-	for rows.Next() {
-		var p prod
-		if err := rows.Scan(&p.id, &p.method); err != nil {
-			rows.Close()
-			fmt.Printf("  ✗ خواندن کالا: %v\n", err)
-			return
-		}
-		list = append(list, p)
-	}
-	rows.Close()
-
-	engine := costing.NewWithProvider(db, products.NewCostMethodProvider(db))
-	var stockValue int64
-	for _, p := range list {
-		_, value, err := engine.StockValue(ctx, p.id)
-		if err != nil {
-			fmt.Printf("  ✗ محاسبه ارزش کالا %s: %v\n", p.id, err)
-			return
-		}
-		stockValue += value
-	}
-
-	var ledgerValue int64
-	if err := db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0)
-		   FROM journal_lines WHERE account_code = '1301'`).Scan(&ledgerValue); err != nil {
-		fmt.Printf("  ✗ خواندن مانده حساب ۱۳۰۱: %v\n", err)
-		return
-	}
-	if stockValue == ledgerValue {
-		fmt.Printf("  ✓ ارزش انبار با مانده حساب ۱۳۰۱ برابر است (%d ریال)\n", stockValue)
-		return
-	}
-	fmt.Printf("  ✗ اختلاف ارزش انبار (%d) با حساب ۱۳۰۱ (%d) — %d ریال\n",
-		stockValue, ledgerValue, stockValue-ledgerValue)
-}
-
-// handleHealthCheck بررسی سلامت سیستم
+// handleHealthCheck بررسی سلامت سیستم با قرارداد کد خروج ساخت‌یافته (P0-01):
+// مغایرت مالی بحرانی یا خطای اجرای بررسی → کد خروج ۱؛ هشدار تنها → صفر.
+// پرچم --json خروجی ماشین‌خوان برای CI و ابزارهای عملیاتی تولید می‌کند.
 func handleHealthCheck() {
-	fmt.Println("بررسی سلامت سیستم...")
-	fmt.Println("================================")
-
-	// اتصال به دیتابیس
 	connector := sqlite.NewConnector(dbPath)
 	db, err := connector.Connect()
 	if err != nil {
-		fmt.Printf("  ❌ اتصال دیتابیس: %v\n", err)
+		fmt.Fprintf(os.Stderr, "❌ اتصال دیتابیس: %v\n", err)
 		os.Exit(1)
 	}
 	defer db.Close()
-	fmt.Println("  ✓ اتصال دیتابیس برقرار است")
 
-	// بررسی نسخه SQLite
-	var ver string
-	if err := db.QueryRow("SELECT sqlite_version()").Scan(&ver); err == nil {
-		fmt.Printf("  ✓ نسخه SQLite: %s\n", ver)
+	migDir := migrationsDir
+	if abs, err := filepath.Abs(migrationsDir); err == nil {
+		migDir = abs
+	}
+	report := healthcheck.Run(context.Background(), db, migDir, time.Now())
+
+	if hasFlag("--json") {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(os.Stderr, "خطا در تولید JSON: %v\n", err)
+			os.Exit(1)
+		}
+	} else {
+		renderHealthReport(report)
 	}
 
-	// بررسی PRAGMA ها
-	var mode string
-	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err == nil {
-		fmt.Printf("  ✓ حالت ژورنال: %s\n", mode)
+	code := report.ExitCode()
+	_ = db.Close()
+	if code != 0 {
+		fmt.Fprintf(os.Stderr, "بررسی سلامت ناموفق بود: %d مغایرت بحرانی — کد خروج %d\n",
+			report.Failed, code)
 	}
+	os.Exit(code)
+}
 
-	var fkEnabled int
-	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fkEnabled); err == nil {
-		if fkEnabled == 1 {
-			fmt.Println("  ✓ کلید خارجی: فعال")
-		} else {
-			fmt.Println("  ⚠ کلید خارجی: غیرفعال")
+// hasFlag پرچم سادهٔ بدون مقدار را در آرگومان‌های زیردستور جست‌وجو می‌کند.
+func hasFlag(name string) bool {
+	for _, a := range os.Args[2:] {
+		if a == name {
+			return true
 		}
 	}
+	return false
+}
 
-	// بررسی تعداد Migrationهای اجراشده
-	var migCount int
-	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&migCount); err == nil {
-		fmt.Printf("  ✓ Migrationهای اجراشده: %d\n", migCount)
-	} else {
-		fmt.Println("  ⚠ جدول schema_migrations وجود ندارد — Migration اجرا نشده")
-	}
-
-	// ارزش‌گذاری‌های معلق: مانع بستن دوره هستند و باید دیده شوند
-	var pendingShortfalls, pendingValuations int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_shortfalls WHERE status IN ('pending', 'partial')`).
-		Scan(&pendingShortfalls); err == nil {
-		if err := db.QueryRow(`SELECT COUNT(*) FROM valuation_pending WHERE status = 'pending'`).
-			Scan(&pendingValuations); err == nil {
-			if pendingShortfalls == 0 && pendingValuations == 0 {
-				fmt.Println("  ✓ ارزش‌گذاری معلق: ندارد")
-			} else {
-				fmt.Printf("  ⚠ کسری معلق: %d — ارزش‌گذاری معلق: %d\n", pendingShortfalls, pendingValuations)
-			}
-		}
-	}
-
-	// Projection مانده صندوق‌ها باید با تراکنش‌های ثبت‌شده بخواند
-	if cashMismatch, err := cash.CheckBalanceConsistency(context.Background(), db); err != nil {
-		fmt.Printf("  ⚠ بررسی مانده زیرسیستم صندوق ناموفق بود: %v\n", err)
-	} else if cashMismatch == 0 {
-		fmt.Println("  ✓ مانده صندوق‌ها با گردش تراکنش‌ها هم‌خوان است")
-	} else {
-		fmt.Printf("  ⚠ مغایرت مانده صندوق با تراکنش‌ها: %d حساب\n", cashMismatch)
-	}
-	if ledgerMismatch, err := cash.CheckLedgerReconciliation(context.Background(), db); err != nil {
-		fmt.Printf("  ⚠ بررسی تطبیق صندوق با دفتر کل ناموفق بود: %v\n", err)
-	} else if ledgerMismatch == 0 {
-		fmt.Println("  ✓ مانده صندوق/بانک با حساب‌های متناظر دفتر کل تطبیق دارد")
-	} else {
-		fmt.Printf("  ✗ مغایرت صندوق/بانک با دفتر کل: %d کد حساب\n", ledgerMismatch)
-	}
-	if chequeMismatch, err := cheques.CheckAllocationConsistency(context.Background(), db); err != nil {
-		fmt.Printf("  ⚠ بررسی تخصیص چک‌ها ناموفق بود: %v\n", err)
-	} else if chequeMismatch == 0 {
-		fmt.Println("  ✓ تخصیص چک‌ها با مطالبات و پیش‌پرداخت‌ها هم‌خوان است")
-	} else {
-		fmt.Printf("  ✗ مغایرت تخصیص چک‌ها: %d سند\n", chequeMismatch)
-	}
-
-	// بررسی تغییرناپذیری اصلی: ارزش انبار باید با مانده حساب ۱۳۰۱ برابر باشد (R-02)
-	checkStockLedgerInvariant(db)
-
-	// بررسی سلامت Triggerها
-	if migCount > 0 {
-		var triggerCount int
-		if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggerCount); err == nil {
-			fmt.Printf("  ✓ Triggerهای فعال: %d\n", triggerCount)
-		}
-
-		// بررسی توازن اسناد حسابداری
-		var unbalanced int
-		if err := db.QueryRow(`
-			SELECT COUNT(*) FROM journal_entries je
-			WHERE je.status = 'posted'
-			AND (SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE journal_entry_id = je.id)
-			  <> (SELECT COALESCE(SUM(credit),0) FROM journal_lines WHERE journal_entry_id = je.id)
-		`).Scan(&unbalanced); err == nil {
-			if unbalanced == 0 {
-				fmt.Println("  ✓ تمام اسناد حسابداری متوازن هستند")
-			} else {
-				fmt.Printf("  ❌ تعداد سند نامتوازن: %d\n", unbalanced)
-			}
-		}
-	}
-
+// renderHealthReport خروجی متنی قابل خواندن برای اپراتور فروشگاه
+func renderHealthReport(r healthcheck.Report) {
+	fmt.Println("بررسی سلامت سیستم...")
 	fmt.Println("================================")
-	fmt.Println("بررسی سلامت تکمیل شد")
+	for _, c := range r.Checks {
+		switch c.Status {
+		case healthcheck.StatusOK:
+			fmt.Printf("  ✓ %s: %s\n", c.Title, c.Detail)
+		case healthcheck.StatusWarn:
+			fmt.Printf("  ⚠ %s: %s\n", c.Title, c.Detail)
+		default:
+			if c.Error != "" {
+				fmt.Printf("  ✗ %s: %s\n", c.Title, c.Error)
+			} else {
+				fmt.Printf("  ✗ %s: %s\n", c.Title, c.Detail)
+			}
+		}
+	}
+	fmt.Println("================================")
+	verdict := "ناسالم"
+	if r.Healthy {
+		verdict = "سالم"
+	}
+	fmt.Printf("جمع‌بندی: %d موفق، %d هشدار، %d شکست — وضعیت: %s\n",
+		r.Passed, r.Warnings, r.Failed, verdict)
 }
 
 // handlePeriod مدیریت دوره مالی: فهرست، بستن و بازگشایی.
@@ -940,7 +860,7 @@ func printUsage() {
   partner-credential  مدیریت اعتبارنامهٔ شریک سطح /partner/v1 (issue, rotate, revoke)
   backup        پشتیبان‌گیری از دیتابیس
   restore       بازیابی از پشتیبان
-  health-check  بررسی سلامت سیستم
+  health-check  بررسی سلامت سیستم (--json برای خروجی ساخت‌یافته)
   version       نمایش نسخه
   help          نمایش این راهنما
 

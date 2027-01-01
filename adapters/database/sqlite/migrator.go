@@ -275,6 +275,136 @@ func (m *Migrator) Status() ([]MigrationStatus, error) {
 	return statuses, nil
 }
 
+// MigrationValidation نتیجهٔ اعتبارسنجی فقط‌خواندنی مهاجرت‌ها.
+type MigrationValidation struct {
+	Applied    []MigrationStatus // اجراشده و سازگار با فایل
+	Pending    []MigrationStatus // فایل موجود ولی اجرانشده
+	Missing    []MigrationStatus // در لجر ثبت شده ولی فایلش در پوشه نیست
+	Renamed    []MigrationStatus // نام ثبت‌شده با نام فایل متفاوت
+	Modified   []MigrationStatus // checksum ذخیره‌شده با محتوای فایل مغایر است
+	Duplicates []string          // نسخه‌های تکراری بین فایل‌ها
+	Errors     []string          // خطای خواندن دیتابیس/فایل یا تاریخچهٔ غیر یکنوا
+	Healthy    bool              // بدون Missing/Renamed/Modified/Duplicate/Error
+}
+
+// Validate وضعیت مهاجرت‌ها را بدون هیچ اثر جانبی می‌سنجد.
+//
+// قرارداد P0: هیچ جدولی ساخته نمی‌شود، هیچ checksumی ارتقا نمی‌یابد و هیچ
+// مایگریشنی اجرا نمی‌شود — این کار فقط Up() مجاز است. خطای خواندن دیتابیس یا
+// فایل هرگز به‌عنوان سلامت تفسیر نمی‌شود. Pending مشکل صحت نیست و فقط گزارش
+// می‌شود؛ مصرف‌کننده (health-check) خودش تصمیم می‌گیرد چگونه طبقه‌بندی کند.
+func (m *Migrator) Validate(ctx context.Context) MigrationValidation {
+	v := MigrationValidation{Healthy: true}
+
+	// نسخه‌های تکراری: readMigrationFiles روی تکرار خطای سخت می‌دهد؛ برای
+	// گزارش ساخت‌یافته، نام فایل‌ها را جداگانه پیش‌اسکن می‌کنیم.
+	if v.Duplicates = m.scanDuplicateVersions(); len(v.Duplicates) > 0 {
+		v.Healthy = false
+		return v
+	}
+
+	files, err := m.readMigrationFiles()
+	if err != nil {
+		v.Errors = append(v.Errors, err.Error())
+		v.Healthy = false
+		return v
+	}
+
+	applied, err := m.getAppliedMigrations()
+	if err != nil {
+		v.Errors = append(v.Errors, err.Error())
+		v.Healthy = false
+		return v
+	}
+
+	filesByVersion := make(map[int]migrationFile, len(files))
+	for _, file := range files {
+		filesByVersion[file.Version] = file
+	}
+
+	for version, info := range applied {
+		st := MigrationStatus{Version: version, Name: info.Name, Applied: true, AppliedAt: info.AppliedAt}
+		file, ok := filesByVersion[version]
+		if !ok {
+			v.Missing = append(v.Missing, st)
+			continue
+		}
+		if info.Name != file.Name {
+			v.Renamed = append(v.Renamed, st)
+			continue
+		}
+		if !checksumMatches(info.Checksum, file.Content) {
+			v.Modified = append(v.Modified, st)
+			continue
+		}
+		v.Applied = append(v.Applied, st)
+	}
+
+	for _, file := range files {
+		if _, ok := applied[file.Version]; ok {
+			continue
+		}
+		v.Pending = append(v.Pending, MigrationStatus{Version: file.Version, Name: file.Name})
+		// تاریخچهٔ غیر یکنوا: همان شرط fail-closed اجرای Up().
+		firstLaterApplied := 0
+		for version := range applied {
+			if version > file.Version && (firstLaterApplied == 0 || version < firstLaterApplied) {
+				firstLaterApplied = version
+			}
+		}
+		if firstLaterApplied != 0 {
+			v.Errors = append(v.Errors, fmt.Sprintf(
+				"unapplied migration %04d (%s) precedes already applied migration %04d",
+				file.Version, file.Name, firstLaterApplied))
+		}
+	}
+
+	sortMigrationStatuses(v.Applied)
+	sortMigrationStatuses(v.Pending)
+	sortMigrationStatuses(v.Missing)
+	sortMigrationStatuses(v.Renamed)
+	sortMigrationStatuses(v.Modified)
+
+	if len(v.Missing) > 0 || len(v.Renamed) > 0 || len(v.Modified) > 0 || len(v.Errors) > 0 {
+		v.Healthy = false
+	}
+	return v
+}
+
+// scanDuplicateVersions نسخه‌های تکراری بین نام فایل‌های *.sql را برمی‌گرداند.
+func (m *Migrator) scanDuplicateVersions() []string {
+	entries, err := os.ReadDir(m.migrationsDir)
+	if err != nil {
+		return nil // نبود پوشه توسط readMigrationFiles با پیام دقیق گزارش می‌شود
+	}
+	seen := make(map[int]string)
+	var dups []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		parts := strings.SplitN(entry.Name(), "_", 2)
+		if len(parts) < 2 {
+			continue // نام نامعتبر توسط readMigrationFiles گزارش می‌شود
+		}
+		version, err := strconv.Atoi(parts[0])
+		if err != nil || version <= 0 {
+			continue
+		}
+		if first, ok := seen[version]; ok {
+			dups = append(dups, fmt.Sprintf("duplicate migration version %04d: %s and %s", version, first, entry.Name()))
+			continue
+		}
+		seen[version] = entry.Name()
+	}
+	sort.Strings(dups)
+	return dups
+}
+
+func sortMigrationStatuses(s []MigrationStatus) {
+	sort.Slice(s, func(i, j int) bool { return s[i].Version < s[j].Version })
+}
+
 // migrationFile فایل Migration
 type migrationFile struct {
 	Version int

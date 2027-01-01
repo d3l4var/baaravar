@@ -9,7 +9,7 @@
 [![CI](https://github.com/d3l4var/baaravar/actions/workflows/ci.yml/badge.svg)](https://github.com/d3l4var/baaravar/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/d3l4var/baaravar?label=release)](https://github.com/d3l4var/baaravar/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![SQLite](https://img.shields.io/badge/SQLite-STRICT%20%2B%20WAL-003B57?logo=sqlite&logoColor=white)](migrations/)
 
 ---
