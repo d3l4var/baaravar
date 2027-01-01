@@ -144,7 +144,7 @@ func TestStocktakeListDetailAndTransferAPI(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stocktake detail: status %d body %v", resp.StatusCode, body)
 	}
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/stocktakes/"+takeID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stocktakes/"+takeID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post stocktake: status %d body %v", resp.StatusCode, body)
 	}
@@ -231,7 +231,7 @@ func TestPeriodsCloseReopenAPI(t *testing.T) {
 		t.Fatalf("create sale draft: status %d body %v", resp.StatusCode, body)
 	}
 	saleID, _ := body["saleId"].(string)
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post sale: status %d body %v", resp.StatusCode, body)
 	}
@@ -241,7 +241,7 @@ func TestPeriodsCloseReopenAPI(t *testing.T) {
 		t.Fatalf("list periods: status %d rows %d", resp.StatusCode, len(rows))
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/periods/"+testsupport.PeriodID+"/close", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/periods/"+testsupport.PeriodID+"/close", map[string]any{
 		"reason": "بستن تست", "user": "tester",
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -261,7 +261,7 @@ func TestPeriodsCloseReopenAPI(t *testing.T) {
 		t.Fatalf("period not closed in list: %v", rows)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/periods/"+testsupport.PeriodID+"/reopen", map[string]any{
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/periods/"+testsupport.PeriodID+"/reopen", map[string]any{
 		"reason": "بازگشایی تست", "user": "tester",
 	})
 	if resp.StatusCode != http.StatusNoContent {
