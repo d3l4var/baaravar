@@ -20,6 +20,7 @@ import (
 	"github.com/d3l4var/baaravar/internal/cash"
 	"github.com/d3l4var/baaravar/internal/cheques"
 	"github.com/d3l4var/baaravar/internal/costing"
+	domainerrors "github.com/d3l4var/baaravar/internal/core/errors"
 	"github.com/d3l4var/baaravar/internal/fiscal"
 	"github.com/d3l4var/baaravar/internal/products"
 )
@@ -237,8 +238,12 @@ func periodCheck(ctx context.Context, db *sql.DB, now time.Time) Check {
 	today := now.Format("2006-01-02")
 	p, err := fiscal.ForDate(ctx, db, today)
 	if err != nil {
+		if domainerrors.Is(err, domainerrors.CodePeriodClosed) {
+			return Check{ID: id, Title: title, Status: StatusFail,
+				Error: fmt.Sprintf("برای تاریخ %s هیچ دورهٔ مالی تعریف نشده است", today)}
+		}
 		return Check{ID: id, Title: title, Status: StatusFail,
-			Error: fmt.Sprintf("برای تاریخ %s هیچ دورهٔ مالی تعریف نشده است", today)}
+			Error: fmt.Sprintf("خواندن دورهٔ مالی برای تاریخ %s ناموفق بود: %v", today, err)}
 	}
 	if !p.IsOpen() {
 		return Check{ID: id, Title: title, Status: StatusFail,
