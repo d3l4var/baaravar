@@ -100,7 +100,7 @@ func TestStocktakeLocationAwareAPI(t *testing.T) {
 		}
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/stocktakes/"+takeID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/stocktakes/"+takeID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post stocktake: status %d body %v", resp.StatusCode, body)
 	}

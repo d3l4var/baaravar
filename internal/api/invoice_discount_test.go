@@ -42,7 +42,7 @@ func TestSaleInvoiceDiscountAPI(t *testing.T) {
 		t.Fatalf("sale total/discount = %d/%d, want 150000/50000", total, discountTotal)
 	}
 
-	resp, body = doJSON(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
+	resp, body = doJSONWithKey(t, http.MethodPost, f.srv.URL+"/api/sales/"+saleID+"/post", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post sale: %d (%v)", resp.StatusCode, body)
 	}
