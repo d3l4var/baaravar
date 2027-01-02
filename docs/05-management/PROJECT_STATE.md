@@ -21,7 +21,7 @@
 | آزمون Go | ۳۱ بستهٔ دارای تست، ۱۳۴ فایل تست، ۴۱۲ تابع Test؛ `go test -race -count=1 ./...` = EXIT=0 |
 | آزمون مرورگری | ۱۰۵ سناریوی Playwright (روی دادهٔ نمایشی تازه: 105 passed) |
 | پوشش کلیدی | accounting 89.6% · reconcile 85.3% · partner 82.2% · journal 81.2% · products 80.7% · contacts 79.8% · reporting 78.4% · sqlite 76.3% · api 74.3% |
-| CI | سبز روی `664ed988` (Go vet/gofmt + race، UI build+E2E، Desktop/Xvfb، Linux package و Gitleaks) |
+| CI | سبز روی `bc0029d` (run `53237835618`): Go vet/gofmt + race، UI build+E2E، Desktop/Xvfb، Linux package و Gitleaks |
 | اصلاحات UI (دور ۱۰۶–۱۱۱) | برگشت تاریخ اعتبار قواعد ثبت برای اسناد پیش از ۲۰۲۶ (Migration 0076، PR #26)؛ دکمه‌های تم تیره، تقویم شناور، سقف ۱۲ رقمی مبلغ و placeholder یکسان (PR #27)؛ انتقال کلیدهای ذخیره/حذف طرف حساب به سرصفحهٔ سکشن (PR #28)؛ کارت‌بندی بخش تسویهٔ فروش/خرید (PR #29)؛ حذف کلید نیم‌پد اقلام فروش و چیدمان فشرده (PR #30)؛ فشرده‌سازی کارت اقدام‌های تسویه (PR #31) |
 | مستندات | FEATURE_AUDIT، ROADMAP، README، CHANGELOG و این سند در همین دور همگام شدند |
 | ریسک‌های باز | R-11 (ویندوز واقعی)، R-17 (رمزنگاری در حال سکون، ADR-012)، R-18 (مؤدیان، ADR-011) |
