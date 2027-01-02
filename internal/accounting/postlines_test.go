@@ -167,7 +167,7 @@ func TestACC011PostLinesValidation(t *testing.T) {
 		{"unknown account", func(r *accounting.PostLinesRequest) { r.Lines[1].AccountCode = "9999" }, domainerrors.CodeAccountNotFound},
 		{"unbalanced", func(r *accounting.PostLinesRequest) { r.Lines[1].Credit = 900 }, domainerrors.CodeUnbalancedJournal},
 		{"unknown period", func(r *accounting.PostLinesRequest) { r.PeriodID = "fp-missing" }, domainerrors.CodeNotFound},
-		{"date outside period", func(r *accounting.PostLinesRequest) { r.FinancialDate = "2027-06-15" }, domainerrors.CodePeriodClosed},
+		{"date outside period", func(r *accounting.PostLinesRequest) { r.FinancialDate = "2099-06-15" }, domainerrors.CodePeriodClosed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

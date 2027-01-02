@@ -498,7 +498,9 @@ test('دوره مالی در تنظیمات دیده می‌شود و قابل �
   const panel = page.locator('section.settings-tab-panel')
   await expect(panel).toContainText('دوره‌های مالی')
   await expect(panel.locator('table tbody tr').first()).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'بستن دوره' })).toBeVisible()
+  // ممکن است بیش از یک دورهٔ باز وجود داشته باشد (دورهٔ نمایشی + دورهٔ سال جاری که
+  // سرور در ابتدای سال جدید خودکار می‌سازد)؛ وجود دست‌کم یک دکمهٔ «بستن دوره» کافی است.
+  await expect(panel.getByRole('button', { name: 'بستن دوره' }).first()).toBeVisible()
 })
 
 test('پشتیبان‌گیری از رابط کاربری', async ({ page }) => {
